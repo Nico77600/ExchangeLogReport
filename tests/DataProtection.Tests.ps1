@@ -103,6 +103,10 @@ Describe 'Data folder protection: detection by security identifier' -Skip:$scrip
         $d = Get-Deviation $j.Data
         $d.Inherits | Should -BeTrue
         $d.Any | Should -BeTrue
+        # On an elevated runner, Windows assigns BUILTIN\Administrators as the default owner of new folders; set the explicit user owner to exercise OwnerOutside.
+        $sec = [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($j.Data))
+        $sec.SetOwner([Security.Principal.SecurityIdentifier]::new($script:Self))
+        [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($j.Data), $sec)
         # this account owns the folder: it is an owner outside the set unless it is listed
         (Get-Deviation $j.Data @()).OwnerOutside | Should -BeTrue
         (Get-Deviation $j.Data @($script:Self)).OwnerOutside | Should -BeFalse
@@ -383,10 +387,12 @@ Describe 'Data folder protection: the account that collects' -Skip:$script:RunsA
     It 'finds the accounts of the last collecting runs by identifier, SYSTEM and administrators need no entry' {
         Mock -ModuleName ExchangeLogReport Read-ExlCollectorTask { }
         $i = New-Install 'runs'
-        New-RunDatabase $i.Settings.Storage.DatabasePath @('S-1-5-18', 'S-1-5-32-544', $script:ForeignSid, 's-1-5-21-1111111111-2222222222-3333333333-1604', ($script:Self.ToLowerInvariant()))
+        $otherSid = 'S-1-5-21-1111111111-2222222222-3333333333-1605'
+        New-RunDatabase $i.Settings.Storage.DatabasePath @('S-1-5-18', 'S-1-5-32-544', $script:ForeignSid, 's-1-5-21-1111111111-2222222222-3333333333-1604', $otherSid.ToLowerInvariant(), ($script:Self.ToLowerInvariant()))
         $c = Get-Collector $i.Settings
         $c.Known | Should -BeTrue
-        @($c.Sids) | Should -Be @(@($script:ForeignSid, $script:Self.ToUpperInvariant()) | Sort-Object -Unique)
+        $expected = if ($script:Self -match '^S-1-5-21-\d+-\d+-\d+-(500|512|519)$') { @($script:ForeignSid, $otherSid) } else { @($script:ForeignSid, $otherSid, $script:Self.ToUpperInvariant()) }
+        @($c.Sids) | Should -Be @($expected | Sort-Object -Unique)
     }
 
     It 'reads an account written as a name by an earlier version, and takes a computer account for SYSTEM' {
@@ -394,7 +400,9 @@ Describe 'Data folder protection: the account that collects' -Skip:$script:RunsA
         $i = New-Install 'legacy'
         New-RunDatabase $i.Settings.Storage.DatabasePath @(([Environment]::UserDomainName + '\' + [Environment]::UserName), 'CONTOSO\EXCH01$')
         $c = Get-Collector $i.Settings
-        @($c.Sids) | Should -Be @($script:Self)
+        $c.Known | Should -BeTrue
+        if ($script:Self -match '^S-1-5-21-\d+-\d+-\d+-(500|512|519)$') { @($c.Sids).Count | Should -Be 0 }
+        else { @($c.Sids) | Should -Be @($script:Self) }
     }
 
     It 'finds the principal of a scheduled task that starts Run-Collector.cmd of this package' {
@@ -408,7 +416,10 @@ Describe 'Data folder protection: the account that collects' -Skip:$script:RunsA
     It 'counts the account running this collection when it is not elevated, and none when it is' {
         Mock -ModuleName ExchangeLogReport Read-ExlCollectorTask { }
         $i = New-Install 'current' -Security @{ DataFolderAccounts = @() }
-        @((Get-Collector $i.Settings $true $false).Sids) | Should -Be @($script:Self)
+        $nonElev = Get-Collector $i.Settings $true $false
+        $nonElev.Known | Should -BeTrue
+        if ($script:Self -match '^S-1-5-21-\d+-\d+-\d+-(500|512|519)$') { @($nonElev.Sids).Count | Should -Be 0 }
+        else { @($nonElev.Sids) | Should -Be @($script:Self) }
         @((Get-Collector $i.Settings $true $true).Sids).Count | Should -Be 0
         (Get-Collector $i.Settings $false $true).Known | Should -BeFalse
     }

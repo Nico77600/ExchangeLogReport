@@ -77,6 +77,7 @@ Describe 'Engine sources, hashed once and locked' {
 
     It 'keeps every source closed to writers, renames and deletion until it is released, and open to readers' {
         $pkg = New-Package 'lock'
+        Set-Verified $pkg (Get-Listed $pkg)
         $file = Join-Path $pkg 'src\Engine.Text.cs'
         $locked = Lock-Sources $pkg
         try {
@@ -93,6 +94,7 @@ Describe 'Engine sources, hashed once and locked' {
 
     It 'refuses a source that is open for writing elsewhere, and releases the others' {
         $pkg = New-Package 'open'
+        Set-Verified $pkg (Get-Listed $pkg)
         $writer = [IO.File]::Open((Join-Path $pkg 'src\Engine.Text.cs'), 'Open', 'ReadWrite', 'ReadWrite')
         try {
             { Lock-Sources $pkg } | Should -Throw '*Engine.Text.cs cannot be locked for reading*'
@@ -134,6 +136,7 @@ Describe 'Engine sources, hashed once and locked' {
 
     It 'refuses a source that is a symbolic link, whatever its content, and releases the others' {
         $pkg = New-Package 'link'
+        Set-Verified $pkg (Get-Listed $pkg)
         $file = Join-Path $pkg 'src\Engine.Text.cs'
         $copy = Join-Path $TestDrive 'link-target.cs'
         Move-Item -LiteralPath $file -Destination $copy
