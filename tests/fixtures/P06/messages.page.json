@@ -1,0 +1,543 @@
+{
+  "schema": 1,
+  "source": "documented",
+  "note": "Data for the page module \"messages\": the cells that the result model and the chronology add to a message (names as in the messages dataset), a hostile case and the cells of the list. The times are wall-clock seconds.",
+  "rich": {
+    "Sender": "alice@contoso.com",
+    "Subject": "Salary grid 2027",
+    "First event": 1763568130,
+    "Size (KB)": 184,
+    "Result": "to 1 of 34 recipients: rejected by a transport rule. 32 delivered, 1 sent to next hop.",
+    "Result code": "RejectedByTransportRule",
+    "Family": "Not delivered",
+    "Sendings": 1,
+    "Marks": 0,
+    "Message ID": "<58CD495F121E8A3585A76392@contoso.com>",
+    "Servers": "EXCH01 > EXCH02",
+    "Recipient results": [
+      {
+        "address": "bob@contoso.com",
+        "code": 100,
+        "when": 1763568133,
+        "where": "EXCH02"
+      },
+      {
+        "address": "all-staff@contoso.com",
+        "code": "ListExpanded",
+        "detail": "Replaced by its 31 members.",
+        "when": 1763568134,
+        "where": "EXCH01 and EXCH02"
+      },
+      {
+        "address": "carol@partner.example",
+        "code": "NextHopOutside",
+        "detail": "Sent to mx.partner.example through the connector \"Outbound to Internet\", outside the organization.",
+        "when": 1763568136,
+        "where": "EXCH01"
+      },
+      {
+        "address": "edge-user@fabrikam.example",
+        "code": "NextHopEdge",
+        "detail": "Sent to edge01.contoso.com, an Edge server of your organization.",
+        "when": 1763568136,
+        "where": "EXCH01"
+      },
+      {
+        "address": "payroll-ext@contoso.com",
+        "code": "RejectedByTransportRule",
+        "detail": "Rejected by a transport rule. Reason given by the rule: \"Salary data stays internal\".",
+        "when": 1763568130,
+        "where": "EXCH01"
+      },
+      {
+        "address": "member1@contoso.com",
+        "code": "DeliveredToMailbox",
+        "detail": "Delivered to the mailbox.",
+        "memberOf": "all-staff@contoso.com"
+      }
+    ],
+    "Chronology": {
+      "sendings": [
+        {
+          "n": 1,
+          "start": 1763568130,
+          "blocks": [
+            {
+              "kind": "server",
+              "server": "EXCH01",
+              "header": "EXCH01 received the message — 16:02:10, from the mailbox of alice@contoso.com",
+              "time": 1763568130,
+              "steps": [
+                {
+                  "id": "SubmittedByMailbox",
+                  "mark": "done",
+                  "time": 1763568130,
+                  "ms": 210,
+                  "text": "The mailbox of alice@contoso.com submitted the message for 3 recipients.",
+                  "sub": "",
+                  "tech": [
+                    {
+                      "event": "SUBMIT",
+                      "source": "STOREDRIVER",
+                      "id": "5514291044",
+                      "detail": "STOREDRIVER | alice@contoso.com"
+                    },
+                    {
+                      "event": "RECEIVE",
+                      "source": "STOREDRIVER",
+                      "id": "5514291044",
+                      "detail": "STOREDRIVER | alice@contoso.com"
+                    }
+                  ]
+                },
+                {
+                  "id": "RuleApplied",
+                  "mark": "done",
+                  "time": 1763568130,
+                  "ms": 260,
+                  "text": "The transport rule Salary data stays internal was applied: RejectMessage.",
+                  "sub": "",
+                  "tech": [
+                    {
+                      "event": "AGENTINFO",
+                      "source": "AGENT",
+                      "id": "5514291044",
+                      "detail": "AGENT | Transport Rule Agent"
+                    }
+                  ]
+                },
+                {
+                  "id": "Failed",
+                  "mark": "problem",
+                  "time": 1763568130,
+                  "ms": 260,
+                  "text": "Rejected by a transport rule for payroll-ext@contoso.com.",
+                  "sub": "Reason given by the server: \"Salary data stays internal\".",
+                  "tech": [
+                    {
+                      "event": "FAIL",
+                      "source": "AGENT",
+                      "id": "5514291044",
+                      "detail": "AGENT | payroll-ext@contoso.com | 550 5.7.1 TRANSPORT.RULES.RejectMessage; Salary data stays internal"
+                    }
+                  ]
+                },
+                {
+                  "id": "ReportSent",
+                  "mark": "done",
+                  "time": 1763568130,
+                  "ms": 300,
+                  "text": "A non-delivery report was sent to alice@contoso.com.",
+                  "sub": "",
+                  "tech": [
+                    {
+                      "event": "DSN",
+                      "source": "DSN",
+                      "id": "5514291044",
+                      "detail": "DSN | alice@contoso.com"
+                    }
+                  ]
+                },
+                {
+                  "id": "ListExpanded",
+                  "mark": "done",
+                  "time": 1763568130,
+                  "ms": 310,
+                  "text": "The distribution list all-staff@contoso.com was replaced by its 31 members.",
+                  "sub": "all-staff@contoso.com → 31 mailboxes: 19 on EXCH01, 12 on EXCH02. The list itself receives nothing: this is normal.",
+                  "tech": [
+                    {
+                      "event": "EXPAND",
+                      "source": "ROUTING",
+                      "id": "5514291044",
+                      "detail": "ROUTING | related all-staff@contoso.com"
+                    },
+                    {
+                      "event": "DROP",
+                      "source": "ROUTING",
+                      "id": "5514291044",
+                      "detail": "ROUTING | all-staff@contoso.com | 250 2.1.5 RESOLVER.GRP.Expanded"
+                    }
+                  ],
+                  "members": {
+                    "total": 31,
+                    "list": [
+                      "member1@contoso.com",
+                      "member2@contoso.com",
+                      "member3@contoso.com",
+                      "member4@contoso.com",
+                      "member5@contoso.com",
+                      "member6@contoso.com",
+                      "member7@contoso.com",
+                      "member8@contoso.com",
+                      "member9@contoso.com",
+                      "member10@contoso.com",
+                      "member11@contoso.com",
+                      "member12@contoso.com",
+                      "member13@contoso.com",
+                      "member14@contoso.com",
+                      "member15@contoso.com",
+                      "member16@contoso.com",
+                      "member17@contoso.com",
+                      "member18@contoso.com",
+                      "member19@contoso.com",
+                      "member20@contoso.com",
+                      "member21@contoso.com",
+                      "member22@contoso.com",
+                      "member23@contoso.com",
+                      "member24@contoso.com",
+                      "member25@contoso.com",
+                      "member26@contoso.com",
+                      "member27@contoso.com",
+                      "member28@contoso.com",
+                      "member29@contoso.com",
+                      "member30@contoso.com",
+                      "member31@contoso.com"
+                    ]
+                  }
+                },
+                {
+                  "id": "Delivered",
+                  "mark": "done",
+                  "time": 1763568131,
+                  "ms": 20,
+                  "text": "Delivered to 19 mailboxes on this server.",
+                  "sub": "",
+                  "tech": [
+                    {
+                      "event": "DELIVER",
+                      "source": "STOREDRIVER",
+                      "id": "5514291044",
+                      "detail": "STOREDRIVER | member1@contoso.com; member2@contoso.com; member3@contoso.com (+16)"
+                    }
+                  ]
+                },
+                {
+                  "id": "PassedToServer",
+                  "mark": "done",
+                  "time": 1763568131,
+                  "ms": 50,
+                  "text": "Passed to EXCH02 for 13 recipients.",
+                  "sub": "",
+                  "tech": [
+                    {
+                      "event": "SEND",
+                      "source": "SMTP",
+                      "id": "5514291044",
+                      "detail": "SMTP | to exch02.contoso.com | connector Intra-Organization SMTP Send Connector"
+                    }
+                  ]
+                },
+                {
+                  "id": "Deferred",
+                  "mark": "waiting",
+                  "time": 1763568131,
+                  "ms": 400,
+                  "text": "Could not reach mx.partner.example: delayed. Tried 2 times over 4 s.",
+                  "sub": "Reason: the other server did not answer, or closed the connection. Then sent at 16:02:16.",
+                  "tech": [
+                    {
+                      "event": "DEFER",
+                      "source": "SMTP",
+                      "id": "5514291044",
+                      "detail": "SMTP | connector Outbound to Internet | carol@partner.example"
+                    },
+                    {
+                      "event": "DEFER",
+                      "source": "SMTP",
+                      "id": "5514291044",
+                      "detail": "SMTP | connector Outbound to Internet | carol@partner.example"
+                    }
+                  ]
+                },
+                {
+                  "id": "HandedToUncollectedServer",
+                  "mark": "done",
+                  "time": 1763568136,
+                  "ms": 80,
+                  "text": "Sent outside the organization for carol@partner.example: mx.partner.example accepted it.",
+                  "sub": "What happens next is not in your logs.",
+                  "tech": [
+                    {
+                      "event": "SENDEXTERNAL",
+                      "source": "SMTP",
+                      "id": "5514291044",
+                      "detail": "SMTP | to mx.partner.example | connector Outbound to Internet"
+                    }
+                  ]
+                },
+                {
+                  "id": "FoldedTechnical",
+                  "mark": "done",
+                  "time": 1763568137,
+                  "ms": 0,
+                  "text": "",
+                  "sub": "",
+                  "fold": true,
+                  "tech": [
+                    {
+                      "event": "PROCESS",
+                      "source": "AGENT",
+                      "id": "5514291044",
+                      "detail": "AGENT | Meeting Message Processing"
+                    },
+                    {
+                      "event": "LOAD",
+                      "source": "AGENT",
+                      "id": "5514291044",
+                      "detail": "AGENT | Load"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "server",
+              "server": "EXCH02",
+              "header": "EXCH02 received it from EXCH01 — 16:02:11",
+              "time": 1763568131,
+              "steps": [
+                {
+                  "id": "ReceivedFromServer",
+                  "mark": "done",
+                  "time": 1763568131,
+                  "ms": 900,
+                  "text": "",
+                  "sub": "",
+                  "fold": true,
+                  "tech": [
+                    {
+                      "event": "RECEIVE",
+                      "source": "SMTP",
+                      "id": "7730118822",
+                      "detail": "SMTP | from exch01.contoso.com"
+                    }
+                  ]
+                },
+                {
+                  "id": "Delivered",
+                  "mark": "done",
+                  "time": 1763568133,
+                  "ms": 470,
+                  "text": "Delivered to 13 mailboxes on this server.",
+                  "sub": "1 moved to \"Finance\" by a rule of the mailbox.",
+                  "tech": [
+                    {
+                      "event": "DELIVER",
+                      "source": "STOREDRIVER",
+                      "id": "7730118822",
+                      "detail": "STOREDRIVER | 13 recipients"
+                    }
+                  ]
+                },
+                {
+                  "id": "HandedToUncollectedServer",
+                  "mark": "done",
+                  "time": 1763568133,
+                  "ms": 900,
+                  "text": "Sent to relay-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… through the connector \"Outbound to Internet\". Its logs are not collected.",
+                  "sub": "The end of the route is not visible.",
+                  "tech": [
+                    {
+                      "event": "SEND",
+                      "source": "SMTP",
+                      "id": "7730118822",
+                      "detail": "SMTP | to relay-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.net"
+                    }
+                  ],
+                  "hover": "Sent to relay-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.net through the connector \"Outbound to Internet\". Its logs are not collected.\nThe end of the route is not visible."
+                }
+              ]
+            },
+            {
+              "kind": "outside",
+              "server": "mx.partner.example",
+              "header": "mx.partner.example — outside your organization, no logs",
+              "steps": [
+                {
+                  "id": "EndOfRoute",
+                  "mark": "unknown",
+                  "time": null,
+                  "text": "The end of the route for carol@partner.example is on that server.",
+                  "sub": "",
+                  "tech": []
+                }
+              ]
+            },
+            {
+              "kind": "notCollected",
+              "server": "edge01.contoso.com",
+              "header": "edge01.contoso.com — not collected",
+              "steps": [
+                {
+                  "id": "EndOfRoute",
+                  "mark": "unknown",
+                  "time": null,
+                  "text": "The end of the route for edge-user@fabrikam.example is on that server.",
+                  "sub": "",
+                  "tech": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "marks": [
+        {
+          "id": "SeveralSendings",
+          "text": "This Message-ID was used for 2 sendings. They are shown separately."
+        }
+      ],
+      "reports": [
+        {
+          "kind": "NonDeliveryReport",
+          "identity": "<b41f0000@contoso.com>",
+          "direction": "received"
+        }
+      ],
+      "above": "Received 16:02:10, not delivered 16:02:16 (6.0 s)."
+    }
+  },
+  "hostile": {
+    "Sender": "<script>alert(1)</script>@contoso.com",
+    "Subject": "<img src=x onerror=alert(1)> & <b>bold</b>",
+    "First event": 1763568130,
+    "Size (KB)": 1,
+    "Result": "<img src=x onerror=alert(1)> & <b>bold</b>",
+    "Result code": "CouldNotBeDelivered",
+    "Family": "Not delivered",
+    "Sendings": 1,
+    "Marks": 0,
+    "Message ID": "<<img src=x onerror=alert(1)> & <b>bold</b>>",
+    "Servers": "EXCH01",
+    "Recipient results": [
+      {
+        "address": "<img src=x onerror=alert(1)> & <b>bold</b>",
+        "code": "CouldNotBeDelivered",
+        "detail": "<img src=x onerror=alert(1)> & <b>bold</b>"
+      }
+    ],
+    "Chronology": {
+      "sendings": [
+        {
+          "n": 1,
+          "start": 1763568130,
+          "blocks": [
+            {
+              "kind": "server",
+              "server": "EXCH01",
+              "header": "<img src=x onerror=alert(1)> & <b>bold</b> received the message",
+              "time": 1763568130,
+              "steps": [
+                {
+                  "id": "Failed",
+                  "mark": "problem",
+                  "time": 1763568130,
+                  "ms": 0,
+                  "text": "Could not be delivered to <img src=x onerror=alert(1)> & <b>bold</b>.",
+                  "sub": "Reason given by the server: \"<img src=x onerror=alert(1)> & <b>bold</b>\".",
+                  "tech": [
+                    {
+                      "event": "FAIL",
+                      "source": "SMTP",
+                      "id": "1",
+                      "detail": "<img src=x onerror=alert(1)> & <b>bold</b>"
+                    }
+                  ]
+                },
+                {
+                  "id": "ListExpanded",
+                  "mark": "done",
+                  "time": 1763568130,
+                  "ms": 0,
+                  "text": "The distribution list x was replaced by its 3 members.",
+                  "sub": "<img src=x onerror=alert(1)> & <b>bold</b>",
+                  "tech": [],
+                  "members": {
+                    "total": 3000,
+                    "list": [
+                      "<img src=x onerror=alert(1)> & <b>bold</b>",
+                      "member2@contoso.com"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "marks": [
+        {
+          "id": "NotSure",
+          "text": "<img src=x onerror=alert(1)> & <b>bold</b>"
+        }
+      ],
+      "reports": []
+    }
+  },
+  "list": [
+    {
+      "Result": "to 31 mailboxes",
+      "Result code": "DeliveredToMailbox",
+      "Family": "Delivered",
+      "Marks": 0,
+      "Sendings": 1
+    },
+    {
+      "Result": "to 1 of 3: rejected by a transport rule. 2 delivered",
+      "Result code": "RejectedByTransportRule",
+      "Family": "Not delivered",
+      "Marks": 0,
+      "Sendings": 1
+    },
+    {
+      "Result": "to edge01.contoso.com. Its logs are not in this report",
+      "Result code": "NextHopEdge",
+      "Family": "Sent to next hop",
+      "Marks": 0,
+      "Sendings": 1
+    },
+    {
+      "Result": "to relay.example.net. Its logs are not collected",
+      "Result code": "NextHop",
+      "Family": "Sent to next hop",
+      "Marks": 0,
+      "Sendings": 1
+    },
+    {
+      "Result": "received; no later event",
+      "Result code": "ReceivedNoLaterEvent",
+      "Family": "No later event",
+      "Marks": 0,
+      "Sendings": 1
+    },
+    {
+      "Result": "still in a queue on EXCH02 at the end of the logs",
+      "Result code": "DelayedInQueue",
+      "Family": "Pending",
+      "Marks": 4,
+      "Sendings": 1
+    },
+    {
+      "Result": "automatic reply not sent outside the organization",
+      "Result code": "SuppressedByDesign",
+      "Family": "Not sent, by design",
+      "Marks": 0,
+      "Sendings": 1
+    },
+    {
+      "Result": "relay denied for 10.30.9.50",
+      "Result code": "SmtpRejected",
+      "Family": "Refused (SMTP)",
+      "Marks": 0,
+      "Sendings": 1
+    },
+    {
+      "Result": "delivered after a delay of 12 min (3 retries). Sent 3 times with this identifier",
+      "Result code": 100,
+      "Family": "Delivered",
+      "Marks": 3,
+      "Sendings": 3
+    }
+  ]
+}

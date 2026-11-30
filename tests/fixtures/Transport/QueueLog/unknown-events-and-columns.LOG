@@ -1,0 +1,9 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Transport Queue Log
+#Date: 2026-11-19T00:00:00.000Z
+#Fields: Timestamp,EventId,SequenceNumber,QueueIdentity,Status,ExtraColumnA,MessageCount,DeferredMessageCount,Data,ExtraColumnB
+2026-11-19T09:00:28.640Z,SUMMARY,,,,a,,,TotalMessageCount = 3; PoisonMessageCount = 0,
+2026-11-19T09:01:28.640Z,CHECKPOINT,,,,,,,a future event id,b
+2026-11-19T09:01:30.000Z,QUEUE,1,EXCH01\Submission,Ready,,3,0,,
+2026-11-19T09:02:28.640Z,SUMMARY,,,,,,,TotalMessageCount = 1; PoisonMessageCount = 0; NewCounter = 7,

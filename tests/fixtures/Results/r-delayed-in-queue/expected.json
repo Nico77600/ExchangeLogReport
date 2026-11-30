@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "id": "r-delayed-in-queue",
+  "kind": "result",
+  "source": "documented",
+  "description": "Four deferrals, the last one 10 minutes before the end of the logs: still in a queue.",
+  "covers": [
+    "DelayedInQueue"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T15:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111914-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-delayed-in-queue.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Pending",
+      "familyValue": 4,
+      "code": "DelayedInQueue",
+      "codeValue": 400,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "partner@fabrikam.example",
+          "code": "DelayedInQueue",
+          "codeValue": 400,
+          "family": "Pending",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:Deferred"
+      ],
+      "links": [],
+      "delay": {
+        "deferrals": 4,
+        "firstUtc": "2026-11-19T14:05:00Z",
+        "lastUtc": "2026-11-19T14:50:00Z",
+        "ended": false
+      }
+    }
+  ],
+  "smtpSessions": []
+}

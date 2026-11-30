@@ -163,7 +163,7 @@ namespace ExchangeLogReport
         }
 
         /// <summary>
-        /// Explicit maintenance validation of committed schema 13, never called by Serve or collection.
+        /// Explicit maintenance validation of committed schema 14, never called by Serve or collection.
         /// The derived rows are recomputed in a read-only snapshot by a merge scan: the tracking events and the SMTP transactions are each read once,
         /// sorted by their BINARY Message-ID, and compared with message_rollup read in the same order (RollupMergeScan); every row is checked on the way.
         /// The sort files go to the folder of the database (about 15 % of its size must be free there). A default run has no row budget: it is stopped
@@ -299,7 +299,7 @@ namespace ExchangeLogReport
             var clock = Stopwatch.StartNew();
             bool explicitDeadline = timeoutSeconds > 0;
             int stall = VerificationStallSeconds;
-            var result = new ServeRollupVerification { SchemaVersion = 13, ReadOnlySnapshot = true, CacheKilobytes = MergeVerification ? VerificationCacheKilobytes : 16384,
+            var result = new ServeRollupVerification { SchemaVersion = 14, ReadOnlySnapshot = true, CacheKilobytes = MergeVerification ? VerificationCacheKilobytes : 16384,
                 DeadlineExplicit = explicitDeadline, DeadlineSeconds = explicitDeadline ? timeoutSeconds : MaxVerificationDeadlineSeconds, StallSeconds = stall,
                 Method = MergeVerification ? "merge-scan" : "per-identity" };
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -381,6 +381,8 @@ namespace ExchangeLogReport
                         // Schema 12: the mail flow per hour, recomputed from the tracking events and the SMTP transactions.
                         result.MailFlowRows = VerifyMailFlowCore(sql => read.Command(sql), () => { read.Progress(); deadline.Token.ThrowIfCancellationRequested(); });
                         result.MailFlowVerified = true;
+                        // Schema 14: the result of every message, recomputed from its events with the context the database holds.
+                        VerifyResultsCore(sql => read.Command(sql), () => { read.Progress(); deadline.Token.ThrowIfCancellationRequested(); });
                         deadline.Token.ThrowIfCancellationRequested();
                         result.SourceHashesVerified = true; result.Verified = true;
                         result.SortPeakBytes = watch.SortPeakBytes; result.MaxProgressGapMs = watch.MaxProgressGapMs;
@@ -628,36 +630,47 @@ namespace ExchangeLogReport
         }
 
         /// <summary>
-        /// Exact check that mail_flow_hour equals the recomputation of every hour and server from the rows (MailFlowRecomputeSql), compared both ways, and
-        /// that no bucket waits in mail_flow_dirty. Throws InvalidDataException at the first difference; returns the number of rows. Read-only.
+        /// Exact check that the result columns of every message_rollup row (family, result, sendings, marks) equal the result the model gives from the events
+        /// of its identity, with the context the database holds (the stored rules, the Discover snapshots, the end of the logs of each server, the expiry
+        /// time). The queue of the rows to reconcile must be empty. Throws InvalidDataException at the first difference; returns the rows checked. Read-only.
         /// </summary>
-        internal static long VerifyMailFlowCore(Func<string, SqliteCommand> command, Action tick)
+        internal static long VerifyResultsCore(Func<string, SqliteCommand> command, Action tick)
         {
-            Action step = () => { if (tick != null) tick(); };
-            using (var c = command("SELECT EXISTS(SELECT 1 FROM mail_flow_dirty);"))
-                if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 0) throw new InvalidDataException("InvalidMailFlow: unreconciled mail flow work is queued.");
-            step();
-            // Both sides are projected column by column with the spelling of the server as its bytes (hex): the spelling is part of the proof in both
-            // directions, whatever the collation of the column the operands come from.
-            int width;
-            using (var c = command("SELECT COUNT(*) FROM pragma_table_info('mail_flow_hour');")) width = Convert.ToInt32(c.ExecuteScalar(), CultureInfo.InvariantCulture);
-            string names = string.Join(",", Enumerable.Range(1, width).Select(i => "c" + i.ToString(CultureInfo.InvariantCulture)));
-            string projected = string.Join(",", Enumerable.Range(1, width).Select(i => i == 2 ? "hex(c2)" : "c" + i.ToString(CultureInfo.InvariantCulture)));
-            string sides = "WITH recomputed(" + names + ") AS (" + MailFlowRecomputeSql + "), stored(" + names + ") AS (SELECT * FROM mail_flow_hour) ";
-            using (var c = command(sides + "SELECT EXISTS(SELECT " + projected + " FROM recomputed EXCEPT SELECT " + projected + " FROM stored);"))
-                if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 0) throw new InvalidDataException("InvalidMailFlow: mail_flow_hour differs from the rows.");
-            step();
-            using (var c = command(sides + "SELECT EXISTS(SELECT " + projected + " FROM stored EXCEPT SELECT " + projected + " FROM recomputed);"))
-                if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 0) throw new InvalidDataException("InvalidMailFlow: mail_flow_hour differs from the rows.");
-            step();
-            using (var c = command("SELECT COUNT(*) FROM mail_flow_hour;")) return Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture);
+            using (var c = command("SELECT COUNT(*) FROM pragma_table_info('message_rollup') WHERE name IN('family','result','sendings','marks');"))
+                if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 4) return 0;
+            using (var c = command("SELECT EXISTS(SELECT 1 FROM message_rollup_dirty);"))
+                if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 0) throw new InvalidDataException("InvalidServeRollup: unreconciled message work is queued.");
+            long expiry = 0;
+            using (var c = command("SELECT value FROM metadata WHERE key='" + MessageExpiryKey + "';"))
+            { long value; if (long.TryParse(c.ExecuteScalar() as string, NumberStyles.None, CultureInfo.InvariantCulture, out value)) expiry = value; }
+            var ends = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            using (var c = command("SELECT server,MAX(last_ms) FROM source_file WHERE kind='Tracking' AND last_ms IS NOT NULL GROUP BY server;"))
+            using (var r = c.ExecuteReader())
+                while (r.Read()) if (!r.IsDBNull(0) && !r.IsDBNull(1)) ends[r.GetString(0)] = r.GetInt64(1);
+            var calculation = new ReportBuilder.ResultReads(ReportBuilder.ResultReads.Context(MailFlowRules.Read(command), DirectoryLookup.ReadFrom(command), expiry, ends));
+            long rows = 0;
+            using (var reads = new VerificationReads(command, true))
+            using (var stored = command("SELECT r.kind,r.identity,r.msg_hash,r.events_count,s.text,r.family,r.result,r.sendings,r.marks FROM message_rollup r LEFT JOIN message_rollup_value s ON s.id=r.status ORDER BY r.id;"))
+            using (var r = stored.ExecuteReader())
+                while (r.Read())
+                {
+                    bool smtp = r.GetInt64(0) == MessageKindSmtp;
+                    string identity = r.GetString(1);
+                    reads.Identity(smtp ? "smtp" : "message", identity, r.IsDBNull(2) ? (object)DBNull.Value : r.GetInt64(2));
+                    var expected = calculation.Compute(reads.Command, smtp ? "smtp" : "message", r.IsDBNull(4) ? null : r.GetString(4), r.GetInt64(3));
+                    if (r.IsDBNull(5) || r.IsDBNull(6) || r.GetInt64(5) != expected.Family || r.GetInt64(6) != expected.Code || r.GetInt64(7) != expected.Sendings || r.GetInt64(8) != expected.Marks)
+                        throw new InvalidDataException("InvalidServeRollup: the result of a message differs from the one its events give.");
+                    rows++;
+                    if (tick != null && (rows & 255) == 0) tick();
+                }
+            return rows;
         }
 
         static void VerifyServeSchema(ServeRead read)
         {
             var expected = new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
-                { "message_rollup", new[] { "table", "message_rollup", ServeRollupTableSql } },
+                { "message_rollup", new[] { "table", "message_rollup", Schema14RollupTableSql } },
                 { "message_rollup_dirty", new[] { "table", "message_rollup_dirty", ServeRollupDirtyTableSql } },
                 { "message_rollup_value", new[] { "table", "message_rollup_value", ServeRollupValueTableSql } },
                 { "sqlite_autoindex_message_rollup_value_1", new[] { "index", "message_rollup_value", (string)null } },
@@ -674,6 +687,9 @@ namespace ExchangeLogReport
             foreach (var trigger in SmtpClientTriggers) expected.Add(trigger[0], new[] { "trigger", "smtp_transaction", trigger[1] });
             foreach (var table in MailFlowTables) expected.Add(table[0], new[] { "table", table[0], table[1] });
             foreach (var trigger in MailFlowTriggers) expected.Add(trigger[0], new[] { "trigger", trigger[1], trigger[2] });
+            foreach (var table in Schema14Tables) expected.Add(table[0], new[] { "table", table[0], table[1] });
+            foreach (var index in Schema14AutoIndexes) expected.Add(index[0], new[] { "index", index[1], (string)null });
+            foreach (var trigger in Schema14Triggers) expected.Add(trigger[0], new[] { "trigger", trigger[1], trigger[2] });
             foreach (string table in new[] { "message_event", "smtp_transaction" })
             {
                 foreach (string operation in new[] { "INSERT", "UPDATE", "DELETE" })
@@ -693,6 +709,14 @@ namespace ExchangeLogReport
                         throw new InvalidDataException("InvalidServeSchema: missing or noncanonical object: " + entry.Key + ".");
                 }
             }
+            // The columns schema 14 added to the tables that are not derived (the text of those tables is not compared): present with their declared type.
+            foreach (var column in Schema14Columns.Where(col => col[0] != "message_rollup"))
+                using (var c = read.Command("SELECT type FROM pragma_table_info(@t) WHERE name=@n;"))
+                {
+                    c.Parameters.AddWithValue("@t", column[0]); c.Parameters.AddWithValue("@n", column[1]);
+                    if (!string.Equals(c.ExecuteScalar() as string, column[2].Split(' ')[0], StringComparison.Ordinal))
+                        throw new InvalidDataException("InvalidServeSchema: " + column[0] + "." + column[1] + " is missing.");
+                }
             bool clientId = false;
             using (var c = read.Command("PRAGMA table_info(smtp_transaction);"))
             using (var r = c.ExecuteReader()) while (r.Read()) if (string.Equals(r.GetString(1), "client_id", StringComparison.Ordinal) && string.Equals(r.GetString(2), "INTEGER", StringComparison.Ordinal)) clientId = true;

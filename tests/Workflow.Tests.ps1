@@ -93,7 +93,7 @@ Describe 'Public workflow contracts' {
         $product.visibility | Should -BeExactly 'public'
         $product.status | Should -BeExactly 'release'
         $product.name | Should -BeExactly 'ExchangeLogReport'
-        $product.version | Should -BeExactly '3.1.0'
+        $product.version | Should -BeExactly '3.2.0'
     }
 
     It 'declares the actual package runtime and existing validation paths without inventing required checks' {
@@ -106,10 +106,14 @@ Describe 'Public workflow contracts' {
             Test-Path -LiteralPath (Join-Path $script:Root $path.Replace('/', '\')) | Should -BeTrue -Because $path
         }
         # The two -PackageRoot suites and the legacy comparison need a built package or a measured baseline, the browser suite (Serve.Page, tag Browser)
-        # needs Microsoft Edge: they run on demand.
+        # needs Microsoft Edge: they run on demand. So does every Page.*.Tests.ps1 (tagged Browser).
         $onDemand = @('Serve.Package.Tests.ps1', 'Storage.Package.Tests.ps1', 'LegacyComparison.Tests.ps1', 'Serve.Page.Tests.ps1')
-        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $script:Root 'tests') -Filter '*.Tests.ps1' -File | Where-Object { $_.Name -cnotin $onDemand }) {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $script:Root 'tests') -Filter '*.Tests.ps1' -File | Where-Object { $_.Name -cnotin $onDemand -and $_.Name -cnotlike 'Page.*' }) {
             $profile.tests | Should -Contain ('tests/' + $file.Name)
+        }
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $script:Root 'tests') -Filter 'Page.*.Tests.ps1' -File) {
+            $profile.tests | Should -Not -Contain ('tests/' + $file.Name)
+            [IO.File]::ReadAllText($file.FullName) | Should -Match "-Tag 'Browser'" -Because $file.Name
         }
     }
 
@@ -327,6 +331,10 @@ Describe 'Public workflow contracts' {
     }
 
     It 'accepts only complete hash-verified packages with the report page in synthetic in-memory ZIPs' {
+        if (-not (Get-Command python -CommandType Application -ErrorAction Ignore) -and $env:GITHUB_ACTIONS -ne 'true') {
+            Set-ItResult -Skipped -Because 'python is not installed on this machine; a GitHub runner has it'
+            return
+        }
         $python = Get-Command python -ErrorAction Stop
         $test = @'
 import hashlib

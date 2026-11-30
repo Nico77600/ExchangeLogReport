@@ -18,6 +18,8 @@ function Start-ExlEdge {
     $arguments = @('--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
         '--allow-file-access-from-files', "--user-data-dir=`"$profileFolder`"", "--window-size=$Width,$Height", '--force-device-scale-factor=1',
         "--remote-debugging-port=$port", 'about:blank')
+    # A machine whose sessions are not interactive (a server in a lab) runs the browser as a task: EXL_EDGE_EXTRA adds the switches it needs (such as --no-sandbox).
+    if ($env:EXL_EDGE_EXTRA) { $arguments += @($env:EXL_EDGE_EXTRA -split '\s+' | Where-Object { $_ }) }
     $process = Start-Process -FilePath $edge -ArgumentList $arguments -PassThru -WindowStyle Hidden
     $target = $null
     for ($i = 0; $i -lt 100 -and -not $target; $i++) {

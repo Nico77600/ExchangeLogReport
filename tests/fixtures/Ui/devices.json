@@ -1,0 +1,548 @@
+{
+  "schema": 1,
+  "module": "devices",
+  "source": "documented",
+  "note": "Device identifiers are the first 12 hexadecimal characters of SHA-256 of the device key (lower case). Letters follow decreasing activity inside one account. The counts are those of a two-day demonstration, not exact figures.",
+  "columns": {
+    "clients": [
+      {
+        "name": "Device",
+        "kind": "text",
+        "grid": true,
+        "class": "device"
+      },
+      {
+        "name": "Device id",
+        "kind": "text",
+        "grid": false,
+        "class": "device"
+      },
+      {
+        "name": "Identified by",
+        "kind": "text",
+        "grid": false,
+        "class": "none"
+      }
+    ],
+    "sessions": [
+      {
+        "name": "Device",
+        "kind": "text",
+        "grid": true,
+        "class": "device"
+      },
+      {
+        "name": "Device id",
+        "kind": "text",
+        "grid": false,
+        "class": "device"
+      }
+    ]
+  },
+  "fragment": {
+    "accounts": [
+      {
+        "user": "contoso\\user00141",
+        "case": "five devices: two PCs of one Outlook build, an iPhone, an Android phone, a browser",
+        "devices": [
+          {
+            "id": "94dcc54b3cf1",
+            "letter": "A",
+            "kind": "Outlook",
+            "label": "Windows PC - Outlook 16.0 - 10.2.86.239",
+            "identifiedBy": "address + Outlook build",
+            "version": "16.0.17928",
+            "protocols": {
+              "Mapi": 72,
+              "Ews": 24,
+              "Autodiscover": 24,
+              "Oab": 24
+            },
+            "sessions": 61,
+            "failures": 0,
+            "basic": false,
+            "servers": [
+              "DEMO01"
+            ],
+            "addresses": [
+              "10.2.86.239"
+            ],
+            "first": 1795075200,
+            "last": 1795219200
+          },
+          {
+            "id": "cb85f0d31259",
+            "letter": "B",
+            "kind": "ActiveSync",
+            "label": "iPhone - iPhone15C2 ...5678",
+            "identifiedBy": "ActiveSync device ID",
+            "version": "2107.102",
+            "protocols": {
+              "Eas": 72
+            },
+            "sessions": 44,
+            "failures": 0,
+            "basic": true,
+            "servers": [
+              "DEMO01"
+            ],
+            "addresses": [
+              "198.51.100.23"
+            ],
+            "first": 1795075200,
+            "last": 1795219200
+          },
+          {
+            "id": "03f11bd049a6",
+            "letter": "C",
+            "kind": "ActiveSync",
+            "label": "Android - SM-A515F ...0718",
+            "identifiedBy": "ActiveSync device ID",
+            "version": "101.10",
+            "protocols": {
+              "Eas": 72
+            },
+            "sessions": 39,
+            "failures": 0,
+            "basic": true,
+            "servers": [
+              "DEMO01"
+            ],
+            "addresses": [
+              "203.0.113.52",
+              "198.51.100.77"
+            ],
+            "first": 1795075200,
+            "last": 1795219200
+          },
+          {
+            "id": "07ceed0d9b44",
+            "letter": "D",
+            "kind": "Outlook",
+            "label": "Windows PC - Outlook 16.0 - 10.3.220.61",
+            "identifiedBy": "address + Outlook build",
+            "version": "16.0.17928",
+            "protocols": {
+              "Mapi": 36,
+              "Ews": 18,
+              "Autodiscover": 18
+            },
+            "sessions": 27,
+            "failures": 7,
+            "basic": false,
+            "servers": [
+              "DEMO01"
+            ],
+            "addresses": [
+              "10.3.220.61"
+            ],
+            "first": 1795075200,
+            "last": 1795219200
+          },
+          {
+            "id": "3011ea76f8fa",
+            "letter": "E",
+            "kind": "Browser",
+            "label": "Browser - Edge - 10.8.121.179",
+            "identifiedBy": "address + user agent",
+            "version": "129",
+            "protocols": {
+              "Owa": 18
+            },
+            "sessions": 6,
+            "failures": 0,
+            "basic": false,
+            "servers": [
+              "DEMO01"
+            ],
+            "addresses": [
+              "10.8.121.179"
+            ],
+            "first": 1795075200,
+            "last": 1795219200
+          }
+        ],
+        "timeline": {
+          "from": 1795075200,
+          "to": 1795248000,
+          "mode": "spans",
+          "capped": false,
+          "devices": [
+            {
+              "id": "94dcc54b3cf1",
+              "spans": [
+                [
+                  1795075200,
+                  1795075200,
+                  1800,
+                  0,
+                  88001
+                ],
+                [
+                  1795096800,
+                  1795096800,
+                  1800,
+                  0,
+                  88002
+                ],
+                [
+                  1795118400,
+                  1795118400,
+                  1800,
+                  0,
+                  88003
+                ],
+                [
+                  1795140000,
+                  1795140000,
+                  1800,
+                  0,
+                  88004
+                ],
+                [
+                  1795161600,
+                  1795161600,
+                  1800,
+                  0,
+                  88005
+                ],
+                [
+                  1795183200,
+                  1795183200,
+                  1800,
+                  0,
+                  88006
+                ]
+              ]
+            },
+            {
+              "id": "cb85f0d31259",
+              "spans": [
+                [
+                  1795078800,
+                  1795078800,
+                  1800,
+                  0,
+                  88007
+                ],
+                [
+                  1795100400,
+                  1795100400,
+                  1800,
+                  0,
+                  88008
+                ],
+                [
+                  1795122000,
+                  1795122000,
+                  1800,
+                  0,
+                  88009
+                ],
+                [
+                  1795143600,
+                  1795143600,
+                  1800,
+                  0,
+                  88010
+                ],
+                [
+                  1795165200,
+                  1795165200,
+                  1800,
+                  0,
+                  88011
+                ],
+                [
+                  1795186800,
+                  1795186800,
+                  1800,
+                  0,
+                  88012
+                ]
+              ]
+            },
+            {
+              "id": "03f11bd049a6",
+              "spans": [
+                [
+                  1795082400,
+                  1795082400,
+                  1800,
+                  0,
+                  88013
+                ],
+                [
+                  1795104000,
+                  1795104000,
+                  1800,
+                  0,
+                  88014
+                ],
+                [
+                  1795125600,
+                  1795125600,
+                  1800,
+                  0,
+                  88015
+                ],
+                [
+                  1795147200,
+                  1795147200,
+                  1800,
+                  0,
+                  88016
+                ],
+                [
+                  1795168800,
+                  1795168800,
+                  1800,
+                  0,
+                  88017
+                ],
+                [
+                  1795190400,
+                  1795190400,
+                  1800,
+                  0,
+                  88018
+                ]
+              ]
+            },
+            {
+              "id": "07ceed0d9b44",
+              "spans": [
+                [
+                  1795086000,
+                  1795086000,
+                  1800,
+                  0,
+                  88019
+                ],
+                [
+                  1795107600,
+                  1795107600,
+                  1800,
+                  0,
+                  88020
+                ],
+                [
+                  1795129200,
+                  1795129200,
+                  1800,
+                  2,
+                  88021
+                ],
+                [
+                  1795150800,
+                  1795150800,
+                  1800,
+                  0,
+                  88022
+                ],
+                [
+                  1795172400,
+                  1795172400,
+                  1800,
+                  0,
+                  88023
+                ],
+                [
+                  1795194000,
+                  1795194000,
+                  1800,
+                  0,
+                  88024
+                ]
+              ]
+            },
+            {
+              "id": "3011ea76f8fa",
+              "spans": [
+                [
+                  1795089600,
+                  1795089600,
+                  1800,
+                  0,
+                  88025
+                ],
+                [
+                  1795111200,
+                  1795111200,
+                  1800,
+                  0,
+                  88026
+                ],
+                [
+                  1795132800,
+                  1795132800,
+                  1800,
+                  0,
+                  88027
+                ],
+                [
+                  1795154400,
+                  1795154400,
+                  1800,
+                  0,
+                  88028
+                ],
+                [
+                  1795176000,
+                  1795176000,
+                  1800,
+                  0,
+                  88029
+                ],
+                [
+                  1795197600,
+                  1795197600,
+                  1800,
+                  0,
+                  88030
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "user": "contoso\\user00142",
+        "case": "two phones of the same model and a PC",
+        "devices": [
+          {
+            "id": "cd9a618e7128",
+            "letter": "A",
+            "kind": "Outlook",
+            "label": "Windows PC - Outlook 16.0 - 10.5.14.8",
+            "identifiedBy": "address + Outlook build",
+            "sessions": 40,
+            "failures": 0,
+            "addresses": [
+              "10.5.14.8"
+            ]
+          },
+          {
+            "id": "3b0b88faae3b",
+            "letter": "B",
+            "kind": "ActiveSync",
+            "label": "iPhone - iPhone15C2 ...6A7B",
+            "identifiedBy": "ActiveSync device ID",
+            "sessions": 44,
+            "failures": 0,
+            "addresses": [
+              "198.51.100.41"
+            ]
+          },
+          {
+            "id": "9efece1c6464",
+            "letter": "C",
+            "kind": "ActiveSync",
+            "label": "iPhone - iPhone15C2 ...3F2E",
+            "identifiedBy": "ActiveSync device ID",
+            "sessions": 38,
+            "failures": 0,
+            "addresses": [
+              "198.51.100.42"
+            ]
+          }
+        ]
+      },
+      {
+        "user": "contoso\\user00143",
+        "case": "a laptop that changes address: told apart by address, so two devices",
+        "note": "Computers are told apart by their address",
+        "devices": [
+          {
+            "id": "758352d59811",
+            "letter": "A",
+            "kind": "Outlook",
+            "label": "Windows PC - Outlook 16.0 - 10.4.5.20",
+            "identifiedBy": "address + Outlook build",
+            "sessions": 20,
+            "failures": 0,
+            "addresses": [
+              "10.4.5.20"
+            ]
+          },
+          {
+            "id": "5e0099d32ef5",
+            "letter": "B",
+            "kind": "Outlook",
+            "label": "Windows PC - Outlook 16.0 - 10.99.8.31",
+            "identifiedBy": "address + Outlook build",
+            "sessions": 20,
+            "failures": 0,
+            "addresses": [
+              "10.99.8.31"
+            ]
+          }
+        ]
+      },
+      {
+        "user": "contoso\\user00144",
+        "case": "two accounts behind one address: never merged",
+        "devices": [
+          {
+            "id": "47f38bbd9676",
+            "letter": "A",
+            "kind": "Outlook",
+            "label": "Windows PC - Outlook 16.0 - 10.50.0.1",
+            "identifiedBy": "address + Outlook build",
+            "sessions": 30,
+            "failures": 0,
+            "addresses": [
+              "10.50.0.1"
+            ]
+          }
+        ]
+      },
+      {
+        "user": "contoso\\user00145",
+        "case": "two accounts behind one address: never merged",
+        "devices": [
+          {
+            "id": "a97ef8e0c333",
+            "letter": "A",
+            "kind": "Outlook",
+            "label": "Windows PC - Outlook 16.0 - 10.50.0.1",
+            "identifiedBy": "address + Outlook build",
+            "sessions": 30,
+            "failures": 0,
+            "addresses": [
+              "10.50.0.1"
+            ]
+          }
+        ]
+      }
+    ],
+    "bucketed": {
+      "from": 1795075200,
+      "to": 1797753600,
+      "mode": "buckets",
+      "capped": true,
+      "devices": [
+        {
+          "id": "224b7862748f",
+          "buckets": [
+            [
+              1795075200,
+              120,
+              3
+            ],
+            [
+              1795078800,
+              118,
+              0
+            ],
+            [
+              1795082400,
+              125,
+              1
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}

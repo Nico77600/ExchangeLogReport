@@ -344,6 +344,37 @@ jobs:
                       "report_script_bytes": len(main.encode("utf-8")),
                   }
 
+          def check_cyclonedx(document, spdx_document, zip_sha256, version):
+              def as_list(value):
+                  return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+              def sha256_values(component):
+                  return sorted(str(item.get("content", "")).lower() for item in as_list(component.get("hashes")) if item.get("alg") == "SHA-256")
+
+              if not isinstance(document, dict) or document.get("bomFormat") != "CycloneDX" or document.get("specVersion") != "1.6":
+                  fail("The CycloneDX asset is not a CycloneDX 1.6 document")
+              metadata = document.get("metadata")
+              root = metadata.get("component") if isinstance(metadata, dict) else None
+              if not isinstance(root, dict):
+                  fail("The CycloneDX document must describe exactly one root component")
+              components = [root] + as_list(document.get("components"))
+              if zip_sha256 not in sha256_values(root) or root.get("version") != version:
+                  fail("The CycloneDX document does not describe the ZIP bytes and version of this release")
+              references = [component.get("bom-ref") for component in components]
+              if any(not isinstance(reference, str) or not reference for reference in references) or len(set(references)) != len(references):
+                  fail("The CycloneDX components need unique references")
+              for dependency in as_list(document.get("dependencies")):
+                  targets = dependency.get("dependsOn", [])
+                  if dependency.get("ref") not in references or not isinstance(targets, list) or any(target not in references for target in targets):
+                      fail("A CycloneDX dependency names a component that is not in the document")
+              if spdx_document is not None:
+                  expected = sorted(repr((package.get("name"), package.get("versionInfo"), sorted(
+                      str(item.get("checksumValue", "")).lower() for item in as_list(package.get("checksums")) if item.get("algorithm") == "SHA256")))
+                      for package in as_list(spdx_document.get("packages")))
+                  listed = sorted(repr((component.get("name"), component.get("version"), sha256_values(component))) for component in components)
+                  if expected != listed:
+                      fail("The CycloneDX document does not list the same components as the SPDX document of this ZIP")
+
           # Runtime entrypoint: no checkout, build, package execution or arbitrary workflow artifacts.
           repository = os.environ["GITHUB_REPOSITORY"]
           if repository != "Nico77600/ExchangeLogReport":
@@ -407,6 +438,7 @@ jobs:
                   fail("The release has no distributed assets; no source archive fallback")
               selected = {}
               sboms = {}
+              cdx_boms = {}
               seen = set()
               for asset in assets:
                   if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
@@ -418,32 +450,35 @@ jobs:
                   name = asset["name"]
                   is_zip = name.lower().endswith(".zip")
                   is_sbom = name.lower().endswith(".zip.spdx.json")
-                  if not is_zip and not is_sbom:
+                  is_cdx = name.lower().endswith(".zip.cdx.json")
+                  if not is_zip and not is_sbom and not is_cdx:
                       continue
-                  if is_sbom and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.zip\.spdx\.json", name):
+                  if (is_sbom or is_cdx) and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.zip\.(spdx|cdx)\.json", name):
                       fail("Unsafe SBOM asset name")
                   if asset.get("state") != "uploaded":
                       fail("A ZIP or SBOM asset is not fully uploaded")
                   size = positive_integer(asset.get("size"), "asset size")
-                  if is_sbom and size > 16 * 1024 * 1024:
+                  if (is_sbom or is_cdx) and size > 16 * 1024 * 1024:
                       fail("The SBOM asset exceeds the reviewed size")
                   digest = asset.get("digest")
                   if digest is not None and (
                       not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest)
                   ):
                       fail("Invalid or unsupported asset digest")
-                  (sboms if is_sbom else selected)[asset_id] = (name, size, digest.lower() if digest else None)
+                  (sboms if is_sbom else cdx_boms if is_cdx else selected)[asset_id] = (name, size, digest.lower() if digest else None)
               if not selected:
                   fail("The release has no distributed ZIP assets")
-              if len(selected) + len(sboms) > 1024:
+              if len(selected) + len(sboms) + len(cdx_boms) > 1024:
                   fail("The release exceeds the attestation action's 1024-subject limit")
               zip_names = {name for name, _, _ in selected.values()}
               if any(name[:-len(".spdx.json")] not in zip_names for name, _, _ in sboms.values()):
                   fail("An SBOM asset has no matching ZIP asset on the release")
-              return selected, sboms
+              if any(name[:-len(".cdx.json")] not in zip_names for name, _, _ in cdx_boms.values()):
+                  fail("An SBOM asset has no matching ZIP asset on the release")
+              return selected, sboms, cdx_boms
 
           release_id = release()
-          assets, sbom_assets = release_assets(release_id)
+          assets, sbom_assets, cdx_assets = release_assets(release_id)
           zip_digests = {}
           Path("dist").mkdir()
           for asset_id, (name, expected_size, expected_digest) in sorted(assets.items()):
@@ -473,6 +508,7 @@ jobs:
                   raise
           # The SBOM of a ZIP is a subject too when the release carries it: SPDX 2.3 only, bound to the ZIP bytes it describes.
           Path("dist-sbom").mkdir()
+          spdx_by_zip = {}
           for asset_id, (name, expected_size, expected_digest) in sorted(sbom_assets.items()):
               target = Path("dist-sbom") / name
               try:
@@ -501,12 +537,41 @@ jobs:
                   checksums = {item.get("checksumValue", "").lower() for item in roots[0].get("checksums", []) if item.get("algorithm") == "SHA256"}
                   if zip_digests.get(name[:-len(".spdx.json")]) not in checksums or roots[0].get("versionInfo") != tag[1:]:
                       fail("The SBOM does not describe the ZIP bytes and version of this release")
+                  spdx_by_zip[name[:-len(".spdx.json")]] = document
                   print(json.dumps({"asset_id": asset_id, "release_name": name, "subject": str(target), "size": expected_size, "digest": digest,
                                     "github_digest_verified": expected_digest is not None, "spdx_packages": len(document["packages"])}, ensure_ascii=True))
               except BaseException:
                   target.unlink(missing_ok=True)
                   raise
-          if release() != release_id or release_assets(release_id) != (assets, sbom_assets):
+          # The second format of the SBOM is a subject too when the release carries it: CycloneDX 1.6, bound to the ZIP bytes and version and
+          # listing the same components as the SPDX document of the same ZIP.
+          Path("dist-cdx").mkdir()
+          for asset_id, (name, expected_size, expected_digest) in sorted(cdx_assets.items()):
+              target = Path("dist-cdx") / name
+              zip_name = name[:-len(".cdx.json")]
+              try:
+                  with target.open("xb") as output:
+                      api(f"{base}/releases/assets/{asset_id}", output=output)
+                  if target.stat().st_size != expected_size:
+                      fail(f"Size mismatch for SBOM asset {asset_id}")
+                  hasher = hashlib.sha256()
+                  with target.open("rb") as stream:
+                      for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                          hasher.update(chunk)
+                  digest = f"sha256:{hasher.hexdigest()}"
+                  if expected_digest is not None and digest != expected_digest:
+                      fail(f"SHA-256 mismatch for SBOM asset {asset_id}")
+                  document = json.loads(target.read_text(encoding="utf-8"))
+                  check_cyclonedx(document, spdx_by_zip.get(zip_name), zip_digests.get(zip_name), tag[1:])
+                  print(json.dumps({"asset_id": asset_id, "release_name": name, "subject": str(target), "size": expected_size, "digest": digest,
+                                    "github_digest_verified": expected_digest is not None, "cdx_components": len(document["components"]) + 1}, ensure_ascii=True))
+              except BaseException:
+                  target.unlink(missing_ok=True)
+                  raise
+          for zip_name in sorted(spdx_by_zip):
+              if zip_name + ".cdx.json" not in {name for name, _, _ in cdx_assets.values()}:
+                  print(f"::warning::{zip_name} has an SPDX SBOM and no CycloneDX one; only the SPDX document is attested")
+          if release() != release_id or release_assets(release_id) != (assets, sbom_assets, cdx_assets):
               fail("Release ZIP or SBOM assets changed during download; do not attest an unstable release")
           if api(f"{base}/git/ref/tags/{encoded_tag}") != reference:
               fail("The release tag changed during verification")
@@ -522,6 +587,7 @@ jobs:
               fail("The ZIP bytes to attest are not the bytes that were compared with the tagged source")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"sbom_count={len(sbom_assets)}\n")
+              output.write(f"cdx_count={len(cdx_assets)}\n")
           PY
 
       # The subject is the actual ZIP bytes; not proof of its original build. The Authenticode signatures are validated on Windows at launch.
@@ -537,6 +603,14 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: 'dist-sbom/*.spdx.json'
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Generate attestation for the verified CycloneDX SBOM
+        if: ${{ steps.verify.outputs.cdx_count != '0' }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: 'dist-cdx/*.cdx.json'
           push-to-registry: false
           create-storage-record: false
 

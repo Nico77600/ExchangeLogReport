@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "id": "r-not-allowed",
+  "kind": "result",
+  "source": "documented",
+  "description": "Restrictions of the recipient: a group that requires sign-in, a size limit, authentication required.",
+  "covers": [
+    "NotAllowed"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-not-allowed.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "NotAllowed",
+      "codeValue": 504,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "all-staff@contoso.com",
+          "code": "NotAllowed",
+          "codeValue": 504,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed"
+      ],
+      "links": []
+    },
+    {
+      "messageId": "<r-not-allowed.2@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "NotAllowed",
+      "codeValue": 504,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "NotAllowed",
+          "codeValue": 504,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed"
+      ],
+      "links": []
+    },
+    {
+      "messageId": "<r-not-allowed.3@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "NotAllowed",
+      "codeValue": 504,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "carol@contoso.com",
+          "code": "NotAllowed",
+          "codeValue": 504,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

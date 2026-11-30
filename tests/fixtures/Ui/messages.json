@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "module": "messages",
+  "source": "documented",
+  "note": "The chronology of the messages detail for two sets of Results/: a rejection by a transport rule and a mailbox that submits for a recipient on another server. Sentences are placeholders; mark is done, problem, waiting or unknown; kind is server, notCollected or outside.",
+  "fragment": {
+    "messages": [
+      {
+        "set": "r-rejected-by-transport-rule",
+        "messageId": "<r-rejected-by-transport-rule.1@mail.fabrikam.example>",
+        "family": "NotDelivered",
+        "code": "RejectedByTransportRule",
+        "chronology": {
+          "sendings": [
+            {
+              "n": 1,
+              "start": 1795082400,
+              "blocks": [
+                {
+                  "kind": "server",
+                  "server": "EXCH01",
+                  "header": "DRAFT: EXCH01 received the message from outside",
+                  "steps": [
+                    {
+                      "mark": "done",
+                      "time": 1795082400,
+                      "text": "DRAFT: received",
+                      "sub": "",
+                      "tech": [
+                        {
+                          "event": "RECEIVE",
+                          "source": "SMTP",
+                          "id": "1"
+                        }
+                      ]
+                    },
+                    {
+                      "mark": "done",
+                      "time": 1795082400,
+                      "text": "DRAFT: a transport rule applied",
+                      "sub": "DRAFT: action RejectMessage",
+                      "tech": [
+                        {
+                          "event": "AGENTINFO",
+                          "source": "AGENT",
+                          "id": "2"
+                        }
+                      ]
+                    },
+                    {
+                      "mark": "problem",
+                      "time": 1795082400,
+                      "text": "DRAFT: not delivered",
+                      "sub": "Reason given by the server: \"the message was rejected by organization policy\"",
+                      "tech": [
+                        {
+                          "event": "FAIL",
+                          "source": "AGENT",
+                          "id": "3"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "marks": [],
+          "reports": []
+        }
+      },
+      {
+        "set": "s-submitted-passed-received",
+        "messageId": "<s-submitted-passed-received.1@mail.fabrikam.example>",
+        "family": "Delivered",
+        "code": "DeliveredToMailbox",
+        "chronology": {
+          "sendings": [
+            {
+              "n": 1,
+              "start": 1795082400,
+              "blocks": [
+                {
+                  "kind": "server",
+                  "server": "EXCH01",
+                  "header": "DRAFT: EXCH01 received the message from a mailbox",
+                  "steps": [
+                    {
+                      "mark": "done",
+                      "time": 1795082400,
+                      "text": "DRAFT: submitted",
+                      "sub": "",
+                      "tech": []
+                    },
+                    {
+                      "mark": "done",
+                      "time": 1795082400,
+                      "text": "DRAFT: passed to EXCH02",
+                      "sub": "",
+                      "tech": []
+                    }
+                  ]
+                },
+                {
+                  "kind": "server",
+                  "server": "EXCH02",
+                  "header": "DRAFT: EXCH02 received it from EXCH01",
+                  "steps": [
+                    {
+                      "mark": "done",
+                      "time": 1795082400,
+                      "text": "DRAFT: delivered",
+                      "sub": "",
+                      "tech": []
+                    }
+                  ]
+                },
+                {
+                  "kind": "notCollected",
+                  "server": "relay.northwind.example",
+                  "header": "DRAFT: not collected",
+                  "steps": []
+                }
+              ]
+            }
+          ],
+          "marks": [
+            {
+              "id": "SeveralSendings",
+              "text": "DRAFT: sent several times"
+            }
+          ],
+          "reports": [
+            {
+              "kind": "NonDeliveryReport",
+              "identity": "<i-non-delivery-report.1@mail.fabrikam.example>",
+              "direction": "received"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

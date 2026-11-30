@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "r-smtp-rejected",
+  "kind": "result",
+  "source": "documented",
+  "description": "The recipient is refused during the SMTP conversation (relay denied).",
+  "covers": [
+    "SmtpRejected"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/FrontEnd/ProtocolLog/SmtpReceive/RECV2026111909-1.LOG"
+  ],
+  "messages": [],
+  "smtpSessions": [
+    {
+      "sessionId": "08DE000000000A01",
+      "status": "refused",
+      "response": "550",
+      "enhanced": "5.7.1",
+      "code": "SmtpRejected",
+      "codeValue": 700,
+      "detail": "RCPT TO answered with a permanent refusal"
+    }
+  ]
+}

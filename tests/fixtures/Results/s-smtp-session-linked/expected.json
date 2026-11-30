@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "id": "s-smtp-session-linked",
+  "kind": "sentence",
+  "source": "documented",
+  "description": "The SMTP session that carried the message is linked by its Message-ID (exact text) and folded into the first step.",
+  "covers": [
+    "SmtpSessionLinked"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG",
+    "EXCH01/FrontEnd/ProtocolLog/SmtpReceive/RECV2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<s-smtp-session-linked.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:SmtpSessionLinked",
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": [
+    {
+      "sessionId": "08DE000000000B01",
+      "linkedMessageId": "<s-smtp-session-linked.1@mail.fabrikam.example>",
+      "linkedBy": "exact"
+    }
+  ]
+}

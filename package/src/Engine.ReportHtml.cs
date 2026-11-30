@@ -24,8 +24,8 @@ namespace ExchangeLogReport
     {
         // ------------------------------------------------------------------ template
         // templates\Report.template.html holds three markers, each exactly once: the report description (META), the data files of a single-file
-        // report (CHUNKS) and the main script (SCRIPT), which is the file of the same name with the extension .js (Report.template.js). A static
-        // report copies the script into the page; the portal serves it as report.js (ServedPage).
+        // report (CHUNKS) and the page script (SCRIPT): the page modules, then the core script, the file of the same name with the extension
+        // .js (Report.template.js). A static report copies the script into the page; the portal serves it as report.js (ServedPage).
 
         internal const string TemplateName = "Report.template.html";
         internal static readonly string[] TemplateMarkers = { "%%META%%", "%%CHUNKS%%", "%%SCRIPT%%" };
@@ -33,6 +33,80 @@ namespace ExchangeLogReport
         // lets run only the scripts carrying the nonce (and the scripts they create); the portal sends its own policy header and drops both.
         internal const string NonceMarker = "%%NONCE%%";
         internal static string TemplateScriptPath(string templatePath) { return Path.ChangeExtension(templatePath, ".js"); }
+
+        // The page script is one text: the page modules (Report.module.<name>.js, each registers itself in __exl.modules), then the core script.
+        // The static report copies it into its one nonced script element and the portal serves it as report.js, so neither policy changes.
+        internal static readonly string[] TemplateModules = { "devices", "onboarding", "mailstats", "chronology", "messages", "queues" };
+        // The help and reasons data of the page: read once, validated as JSON and embedded in the report description as "help" and "reasons".
+        internal const string HelpFileName = "Report.help.json", ReasonsFileName = "Report.reasons.json";
+
+        internal static string TemplateModulePath(string templatePath, string module)
+        {
+            return Path.Combine(Path.GetDirectoryName(templatePath) ?? "", "Report.module." + module + ".js");
+        }
+
+        // The template files of a verified package: the SHA256 that the signed manifest lists for each, by full path. A file under the folder is read through
+        // ReadTemplateText, which hashes the bytes it decodes: a file that is not listed or that differs is refused, so the page that is written or served is
+        // made of the verified bytes. Null (a source tree, a template of another folder): nothing is compared.
+        static Dictionary<string, string> _verifiedTemplates;
+        static string _verifiedTemplateFolder, _verifiedTemplateRefusal;
+        /// <summary>Sets the hashes the template files are compared with when they are read; refusal ends the message of a refused file.</summary>
+        public static void SetVerifiedTemplates(string folder, IDictionary<string, string> hashes, string refusal)
+        {
+            if (hashes == null || string.IsNullOrEmpty(folder)) { _verifiedTemplates = null; _verifiedTemplateFolder = null; return; }
+            var copy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in hashes) copy[Path.GetFullPath(pair.Key)] = pair.Value;
+            _verifiedTemplateFolder = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar; _verifiedTemplateRefusal = refusal; _verifiedTemplates = copy;
+        }
+        /// <summary>The text of a template file, as File.ReadAllText reads it, after the hash of its bytes was compared with the verified one.</summary>
+        internal static string ReadTemplateText(string path)
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            var listed = _verifiedTemplates;
+            string full = Path.GetFullPath(path), folder = _verifiedTemplateFolder;
+            if (listed != null && folder != null && full.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+            {
+                string expected;
+                string actual = BitConverter.ToString(System.Security.Cryptography.SHA256.HashData(bytes)).Replace("-", "");
+                if (!listed.TryGetValue(full, out expected) || !string.Equals(actual, expected, StringComparison.Ordinal))
+                    throw new InvalidDataException("Package integrity: " + full.Substring(folder.Length - "templates\\".Length) + " is not the file the signed manifest lists; " + _verifiedTemplateRefusal);
+            }
+            using (var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, true)) return reader.ReadToEnd();
+        }
+
+        static string ReadTemplateScriptPart(string path)
+        {
+            if (!File.Exists(path)) throw new InvalidDataException("The report page needs this file next to its template: " + path);
+            string text = ReadTemplateText(path);
+            if (text.IndexOf("</script", StringComparison.OrdinalIgnoreCase) >= 0)
+                throw new InvalidDataException("The main script of the template must not contain </script: " + path);
+            return text;
+        }
+
+        /// <summary>The page script: the modules in the order of <see cref="TemplateModules"/>, then the core script of the template.</summary>
+        internal static string TemplateScript(string templatePath)
+        {
+            string core = ReadTemplateScriptPart(TemplateScriptPath(templatePath));
+            var text = new StringBuilder();
+            foreach (var module in TemplateModules)
+            {
+                string part = ReadTemplateScriptPart(TemplateModulePath(templatePath, module));
+                text.Append(part);
+                if (part.Length == 0 || part[part.Length - 1] != '\n') text.Append("\r\n");
+            }
+            return text.Append(core).ToString();
+        }
+
+        /// <summary>The text of a data file of the template (help or reasons), checked to be one JSON document.</summary>
+        internal static string TemplateData(string templatePath, string fileName)
+        {
+            string path = Path.Combine(Path.GetDirectoryName(templatePath) ?? "", fileName);
+            if (!File.Exists(path)) throw new InvalidDataException("The report page needs this file next to its template: " + path);
+            string text = ReadTemplateText(path);
+            try { using (var doc = JsonDocument.Parse(text)) if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("The report page data file must hold one JSON object: " + path); }
+            catch (JsonException e) { throw new InvalidDataException("The report page data file is not valid JSON (" + e.Message + "): " + path); }
+            return text;
+        }
 
         /// <summary>The markers of the template, each exactly once, and a main script that can be copied into a script element.</summary>
         internal static void CheckTemplate(string template, string script, string path)
@@ -101,7 +175,7 @@ namespace ExchangeLogReport
         // A block of detail rows is cut at this many rows or uncompressed bytes: the page decodes a whole block to open one row.
         const int DetailBlockRows = 500, DetailBlockBytes = 512 * 1024;
 
-        sealed class HtmlBatch { public List<object[]> Rows; public int First; }
+        sealed class HtmlBatch { public List<object[]> Rows; public int First; public long Bytes; }
         sealed class DetailBlock { public int First, Count; public string Data; }
         sealed class HtmlBlocks { public string Summary; public int First, Count; public List<DetailBlock> Details = new List<DetailBlock>(); }
 
@@ -183,19 +257,19 @@ namespace ExchangeLogReport
             return result;
         }
 
-        static IEnumerable<HtmlBatch> HtmlBatches(Dataset d, int limit, long maxBytes, TranscriptCache cache)
+        static IEnumerable<HtmlBatch> HtmlBatches(Dataset d, int limit, long maxBytes, TranscriptCache cache, CsvSink csv = null)
         {
             var batch = new HtmlBatch { Rows = new List<object[]>() };
             long bytes = 0; int next = 0;
-            foreach (var source in d.Rows.Take(limit))
+            foreach (var source in csv == null ? d.Rows.Take(limit) : csv.Tee(d.Rows, limit))
             {
                 var row = cache.Row(source);
                 long size = ReportMemory.Bytes(row);
-                if (batch.Rows.Count > 0 && size > maxBytes - bytes) { next += batch.Rows.Count; yield return batch; batch = new HtmlBatch { Rows = new List<object[]>(), First = next }; bytes = 0; }
+                if (batch.Rows.Count > 0 && size > maxBytes - bytes) { next += batch.Rows.Count; batch.Bytes = bytes; yield return batch; batch = new HtmlBatch { Rows = new List<object[]>(), First = next }; bytes = 0; }
                 batch.Rows.Add(row); bytes += size;
-                if (batch.Rows.Count >= 5000 || bytes >= maxBytes) { next += batch.Rows.Count; yield return batch; batch = new HtmlBatch { Rows = new List<object[]>(), First = next }; bytes = 0; }
+                if (batch.Rows.Count >= 5000 || bytes >= maxBytes) { next += batch.Rows.Count; batch.Bytes = bytes; yield return batch; batch = new HtmlBatch { Rows = new List<object[]>(), First = next }; bytes = 0; }
             }
-            if (batch.Rows.Count > 0) yield return batch;
+            if (batch.Rows.Count > 0) { batch.Bytes = bytes; yield return batch; }
         }
 
 
@@ -387,7 +461,15 @@ namespace ExchangeLogReport
             return true;
         }
 
-        static string HtmlMeta(ReportRequest q, List<Dataset> htmlSets, ReportResult result, int limit, HtmlDataWriter data, string id, string folderName)
+        // A data file of the template as a value of the description. The value is written through the JSON writer, which escapes < and >, so
+        // a text of the file cannot end the script element that holds the description.
+        static void WriteTemplateData(Utf8JsonWriter w, string name, string json)
+        {
+            w.WritePropertyName(name);
+            using (var doc = JsonDocument.Parse(json)) doc.RootElement.WriteTo(w);
+        }
+
+        static string HtmlMeta(ReportRequest q, List<Dataset> htmlSets, ReportResult result, int limit, HtmlDataWriter data, string id, string folderName, string help, string reasons)
         {
             using (var ms = new MemoryStream())
             {
@@ -408,6 +490,7 @@ namespace ExchangeLogReport
                     w.WritePropertyName("users"); WriteValue(w, (q.Users ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray());
                     w.WritePropertyName("servers"); WriteValue(w, (q.Servers ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray());
                     w.WritePropertyName("configuredServers"); WriteValue(w, q.ConfiguredServers ?? new string[0]);
+                    w.WritePropertyName("longRunningPatterns"); WriteValue(w, q.LongRunningPatterns ?? new string[0]);
                     w.WritePropertyName("notes"); WriteValue(w, result.Notes.ToArray());
                     w.WritePropertyName("datasets");
                     w.WriteStartObject();
@@ -422,7 +505,7 @@ namespace ExchangeLogReport
                         w.WriteStartArray();
                         foreach (var c in d.Columns)
                         {
-                            w.WriteStartObject(); w.WriteString("name", c.Name); w.WriteString("kind", c.Kind); w.WriteBoolean("grid", c.Grid); w.WriteEndObject();
+                            w.WriteStartObject(); w.WriteString("name", c.Name); w.WriteString("kind", c.Kind); w.WriteBoolean("grid", c.Grid); w.WriteString("class", c.Class); w.WriteEndObject();
                         }
                         w.WriteEndArray();
                         var detailColumns = DetailColumns(d);
@@ -436,6 +519,10 @@ namespace ExchangeLogReport
                         w.WriteEndObject();
                     }
                     w.WriteEndObject();
+                    // Help and reasons of the page, and the data of its modules (each module is filled by the code that owns it).
+                    WriteTemplateData(w, "help", help);
+                    WriteTemplateData(w, "reasons", reasons);
+                    w.WritePropertyName("ext"); JsonSerializer.Serialize(w, result.Ext);
                     // Every data file in the order the page reads them; folder is null when the files were copied into the page.
                     w.WritePropertyName("data");
                     w.WriteStartObject();
@@ -462,7 +549,7 @@ namespace ExchangeLogReport
 
         // Every dataset goes to the data writer first, one dataset after the other (its summary and detail packs side by
         // side); only the block being written is kept.
-        static void WriteHtmlData(Store store, ReportRequest q, List<Dataset> htmlSets, int limit, HtmlDataWriter data)
+        static void WriteHtmlData(Store store, ReportRequest q, List<Dataset> htmlSets, int limit, HtmlDataWriter data, Dictionary<string, CsvSink> csv = null, Dictionary<string, ReportFile> csvFiles = null)
         {
             var cache = new TranscriptCache(store, Math.Min(16L * 1048576, q.WorkingBudgetBytes / 8));
             try
@@ -471,13 +558,16 @@ namespace ExchangeLogReport
                 foreach (var d in htmlSets)
                 {
                     var detailColumns = DetailColumns(d);
-                    foreach (var blocks in OrderedWork(HtmlBatches(d, limit, chunkBytes, cache),
-                        q, batch => batch.Rows.Sum(row => ReportMemory.Bytes(row)) * 8, batch => Blocks(d.Name, batch, detailColumns), cache.LimitBytes))
+                    CsvSink sink = null;
+                    if (csv != null) csv.TryGetValue(d.Name, out sink);
+                    foreach (var blocks in OrderedWork(HtmlBatches(d, limit, chunkBytes, cache, sink),
+                        q, batch => batch.Bytes * 8, batch => Blocks(d.Name, batch, detailColumns), cache.LimitBytes))
                     {
                         data.Add('c', d.Name, blocks.First, blocks.Count, blocks.Summary);
                         foreach (var block in blocks.Details) data.Add('d', d.Name, block.First, block.Count, block.Data);
                     }
                     data.Close(d.Name);
+                    if (sink != null) csvFiles[d.Name] = sink.Finish();
                 }
             }
             finally { cache.Clear(); }
@@ -489,12 +579,13 @@ namespace ExchangeLogReport
             stream.Write(bytes, 0, bytes.Length);
         }
 
-        static ReportFile WriteHtml(Store store, ReportRequest q, List<Dataset> sets, ReportResult result, string path)
+        static ReportFile WriteHtml(Store store, ReportRequest q, List<Dataset> sets, ReportResult result, string path, Dictionary<string, CsvSink> csv = null, Dictionary<string, ReportFile> csvFiles = null)
         {
-            string template = File.ReadAllText(q.TemplatePath, Encoding.UTF8);
+            string template = ReadTemplateText(q.TemplatePath);
             CheckTemplate(template, null, q.TemplatePath);
-            string script = File.ReadAllText(TemplateScriptPath(q.TemplatePath), Encoding.UTF8);
+            string script = TemplateScript(q.TemplatePath);
             CheckTemplate(template, script, q.TemplatePath);
+            string help = TemplateData(q.TemplatePath, HelpFileName), reasons = TemplateData(q.TemplatePath, ReasonsFileName);
             bool nonced = template.IndexOf(NonceMarker, StringComparison.Ordinal) >= 0;
             string nonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18));
             if (nonced) template = template.Replace(NonceMarker, nonce);
@@ -512,7 +603,7 @@ namespace ExchangeLogReport
             try
             {
                 File.WriteAllText(Path.Combine(folderPartial, HtmlDataMarker), id + "\r\n" + q.Generated + "\r\n", new UTF8Encoding(false));
-                WriteHtmlData(store, q, htmlSets, limit, data);
+                WriteHtmlData(store, q, htmlSets, limit, data, csv, csvFiles);
                 data.Dispose();
                 // Summary packs first, in the order the page opens the tables, then the detail packs.
                 foreach (var f in data.Files) { int r = Array.IndexOf(HtmlDatasetOrder, f.Set); f.Rank = (f.Kind == "c" ? 0 : 1000) + (r < 0 ? 999 : r); }
@@ -522,7 +613,7 @@ namespace ExchangeLogReport
                 string layout = q.HtmlLayout ?? "Auto";
                 inline = string.Equals(layout, "SingleFile", StringComparison.OrdinalIgnoreCase)
                     || (string.Equals(layout, "Auto", StringComparison.OrdinalIgnoreCase) && dataBytes <= (long)q.SingleFileMaxMB * 1048576);
-                string meta = HtmlMeta(q, htmlSets, result, limit, data, id, inline ? null : folderName);
+                string meta = HtmlMeta(q, htmlSets, result, limit, data, id, inline ? null : folderName, help, reasons);
                 using (var page = new FileStream(pagePartial, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
                 {
                     int start = 0;

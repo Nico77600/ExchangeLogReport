@@ -1,0 +1,454 @@
+{
+  "schema": 1,
+  "source": "documented",
+  "note": "The result vocabulary (the numbers are stored and never renumbered) and the step identifiers of the chronology fixtures. The wording of the sentences is not fixed yet and is never in a fixture. FoldedTechnical stands for a group of events that the chronology folds into the technical details; it has no sentence of its own.",
+  "families": [
+    {
+      "name": "None",
+      "value": 0
+    },
+    {
+      "name": "Delivered",
+      "value": 1
+    },
+    {
+      "name": "SentToNextHop",
+      "value": 2
+    },
+    {
+      "name": "EndNotVisible",
+      "value": 3
+    },
+    {
+      "name": "Pending",
+      "value": 4
+    },
+    {
+      "name": "NotDelivered",
+      "value": 5
+    },
+    {
+      "name": "NotSentByDesign",
+      "value": 6
+    },
+    {
+      "name": "RefusedAtTheDoor",
+      "value": 7
+    },
+    {
+      "name": "NotARecipient",
+      "value": 8
+    }
+  ],
+  "codes": [
+    {
+      "name": "Unknown",
+      "value": 0,
+      "family": 0
+    },
+    {
+      "name": "DeliveredToMailbox",
+      "value": 100,
+      "family": 1
+    },
+    {
+      "name": "DuplicateIgnored",
+      "value": 101,
+      "family": 1
+    },
+    {
+      "name": "NextHop",
+      "value": 200,
+      "family": 2
+    },
+    {
+      "name": "NextHopOutside",
+      "value": 201,
+      "family": 2
+    },
+    {
+      "name": "NextHopExchangeOnline",
+      "value": 202,
+      "family": 2
+    },
+    {
+      "name": "NextHopEdge",
+      "value": 210,
+      "family": 2
+    },
+    {
+      "name": "CollectedServerNoEvent",
+      "value": 300,
+      "family": 3
+    },
+    {
+      "name": "ReceivedNoLaterEvent",
+      "value": 301,
+      "family": 3
+    },
+    {
+      "name": "DelayedInQueue",
+      "value": 400,
+      "family": 4
+    },
+    {
+      "name": "AwaitingModeration",
+      "value": 401,
+      "family": 4
+    },
+    {
+      "name": "InProgress",
+      "value": 402,
+      "family": 4
+    },
+    {
+      "name": "RejectedByTransportRule",
+      "value": 500,
+      "family": 5
+    },
+    {
+      "name": "RejectedByDestination",
+      "value": 501,
+      "family": 5
+    },
+    {
+      "name": "RecipientNotFound",
+      "value": 502,
+      "family": 5
+    },
+    {
+      "name": "MailboxFull",
+      "value": 503,
+      "family": 5
+    },
+    {
+      "name": "NotAllowed",
+      "value": 504,
+      "family": 5
+    },
+    {
+      "name": "Expired",
+      "value": 505,
+      "family": 5
+    },
+    {
+      "name": "ModeratorRejected",
+      "value": 506,
+      "family": 5
+    },
+    {
+      "name": "ModerationExpired",
+      "value": 507,
+      "family": 5
+    },
+    {
+      "name": "DeletedByRuleOrAgent",
+      "value": 508,
+      "family": 5
+    },
+    {
+      "name": "Poison",
+      "value": 509,
+      "family": 5
+    },
+    {
+      "name": "CouldNotBeDelivered",
+      "value": 599,
+      "family": 5
+    },
+    {
+      "name": "SuppressedByDesign",
+      "value": 600,
+      "family": 6
+    },
+    {
+      "name": "SmtpRejected",
+      "value": 700,
+      "family": 7
+    },
+    {
+      "name": "SmtpRetryAsked",
+      "value": 701,
+      "family": 7
+    },
+    {
+      "name": "SmtpNotCompleted",
+      "value": 702,
+      "family": 7
+    },
+    {
+      "name": "ListExpanded",
+      "value": 800,
+      "family": 8
+    },
+    {
+      "name": "AddressResolved",
+      "value": 801,
+      "family": 8
+    },
+    {
+      "name": "Redirected",
+      "value": 802,
+      "family": 8
+    }
+  ],
+  "marks": [
+    {
+      "name": "SeveralSendings",
+      "value": 1
+    },
+    {
+      "name": "DifferentMessages",
+      "value": 2
+    },
+    {
+      "name": "NotSure",
+      "value": 4
+    },
+    {
+      "name": "ContradictoryEvents",
+      "value": 8
+    },
+    {
+      "name": "CutInStorage",
+      "value": 16
+    },
+    {
+      "name": "SmtpLinkedIgnoringCase",
+      "value": 32
+    },
+    {
+      "name": "NonDeliveryReport",
+      "value": 256
+    },
+    {
+      "name": "DelayReport",
+      "value": 512
+    },
+    {
+      "name": "JournalReport",
+      "value": 1024
+    },
+    {
+      "name": "ApprovalRequest",
+      "value": 2048
+    },
+    {
+      "name": "HasReport",
+      "value": 4096
+    }
+  ],
+  "headlineOrder": [
+    "NotDelivered",
+    "Pending",
+    "EndNotVisible",
+    "SentToNextHop",
+    "Delivered",
+    "NotSentByDesign"
+  ],
+  "steps": [
+    {
+      "id": "SubmittedByMailbox",
+      "events": [
+        "SUBMIT",
+        "RECEIVE(STOREDRIVER)"
+      ]
+    },
+    {
+      "id": "ReceivedFromOutside",
+      "events": [
+        "RECEIVE(SMTP)"
+      ]
+    },
+    {
+      "id": "ReceivedFromServer",
+      "events": [
+        "RECEIVE(SMTP)"
+      ]
+    },
+    {
+      "id": "NewCopyCreated",
+      "events": [
+        "RECEIVE(AGENT)",
+        "RECEIVE(ROUTING)",
+        "RESUBMIT"
+      ]
+    },
+    {
+      "id": "RuleApplied",
+      "events": [
+        "AGENTINFO"
+      ]
+    },
+    {
+      "id": "ListExpanded",
+      "events": [
+        "EXPAND",
+        "DROP"
+      ]
+    },
+    {
+      "id": "ListEmpty",
+      "events": [
+        "EXPAND"
+      ]
+    },
+    {
+      "id": "AddressResolved",
+      "events": [
+        "RESOLVE"
+      ]
+    },
+    {
+      "id": "Redirected",
+      "events": [
+        "REDIRECT"
+      ]
+    },
+    {
+      "id": "SplitIntoCopies",
+      "events": [
+        "TRANSFER"
+      ]
+    },
+    {
+      "id": "PassedToServer",
+      "events": [
+        "SEND",
+        "RECEIVE(SMTP)"
+      ]
+    },
+    {
+      "id": "HandedToUncollectedServer",
+      "events": [
+        "SEND"
+      ]
+    },
+    {
+      "id": "SentOutsideAccepted",
+      "events": [
+        "SENDEXTERNAL"
+      ]
+    },
+    {
+      "id": "Deferred",
+      "events": [
+        "DEFER"
+      ]
+    },
+    {
+      "id": "Delivered",
+      "events": [
+        "DELIVER"
+      ]
+    },
+    {
+      "id": "DuplicateIgnored",
+      "events": [
+        "DUPLICATEDELIVER"
+      ]
+    },
+    {
+      "id": "Failed",
+      "events": [
+        "FAIL"
+      ]
+    },
+    {
+      "id": "ReportSent",
+      "events": [
+        "DSN"
+      ]
+    },
+    {
+      "id": "DeletedByRuleOrAgent",
+      "events": [
+        "DROP"
+      ]
+    },
+    {
+      "id": "NotSentByDesign",
+      "events": [
+        "DROP"
+      ]
+    },
+    {
+      "id": "AwaitingModerator",
+      "events": [
+        "INITMESSAGECREATED"
+      ]
+    },
+    {
+      "id": "ModeratorApproved",
+      "events": [
+        "MODERATORAPPROVE"
+      ]
+    },
+    {
+      "id": "ModeratorRejected",
+      "events": [
+        "MODERATORREJECT"
+      ]
+    },
+    {
+      "id": "ModerationExpired",
+      "events": [
+        "MODERATIONEXPIRE"
+      ]
+    },
+    {
+      "id": "PoisonSetAside",
+      "events": [
+        "POISONMESSAGE"
+      ]
+    },
+    {
+      "id": "BadMail",
+      "events": [
+        "BADMAIL"
+      ]
+    },
+    {
+      "id": "MailboxSubmitDelayed",
+      "events": [
+        "SUBMITDEFER",
+        "RESUBMITDEFER"
+      ]
+    },
+    {
+      "id": "MailboxSubmitFailed",
+      "events": [
+        "SUBMITFAIL",
+        "RESUBMITFAIL"
+      ]
+    },
+    {
+      "id": "Throttled",
+      "events": [
+        "THROTTLE"
+      ]
+    },
+    {
+      "id": "FoldedTechnical",
+      "events": [
+        "PROCESS",
+        "PROCESSMEETINGMESSAGE",
+        "NOTIFYMAPI",
+        "LOAD",
+        "SUPPRESSED"
+      ]
+    },
+    {
+      "id": "UnknownEvent",
+      "events": [
+        "(any event the model does not know)"
+      ]
+    },
+    {
+      "id": "SmtpSessionLinked",
+      "events": [
+        "SMTP session of the protocol log"
+      ]
+    }
+  ]
+}

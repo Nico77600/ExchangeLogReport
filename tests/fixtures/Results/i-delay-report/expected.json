@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "id": "i-delay-report",
+  "kind": "identity",
+  "source": "documented",
+  "description": "A delay report (the message is still being retried) is linked to the original like a non-delivery report.",
+  "covers": [
+    "DelayReport"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T14:30:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<i-delay-report.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Pending",
+      "familyValue": 4,
+      "code": "DelayedInQueue",
+      "codeValue": 400,
+      "sendings": 1,
+      "marks": [
+        "HasReport"
+      ],
+      "marksValue": 4096,
+      "recipients": [
+        {
+          "address": "partner@fabrikam.example",
+          "code": "DelayedInQueue",
+          "codeValue": 400,
+          "family": "Pending",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:Deferred",
+        "EXCH01:ReportSent"
+      ],
+      "links": [
+        {
+          "type": "ReportedBy",
+          "messageId": "<dly.i-delay-report.1@exch01.contoso.com>"
+        }
+      ]
+    },
+    {
+      "messageId": "<dly.i-delay-report.1@exch01.contoso.com>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "DelayReport"
+      ],
+      "marksValue": 512,
+      "recipients": [
+        {
+          "address": "alice@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:Delivered"
+      ],
+      "links": [
+        {
+          "type": "ReportOf",
+          "messageId": "<i-delay-report.1@mail.fabrikam.example>"
+        }
+      ]
+    }
+  ],
+  "smtpSessions": []
+}

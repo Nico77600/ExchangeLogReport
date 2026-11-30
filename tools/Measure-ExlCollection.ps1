@@ -93,7 +93,7 @@ $result = & $module {
     param($ConfigPath, $Root, $Report, $PageSize)
     $settings = Import-ExlConfiguration -Path $ConfigPath -Root $Root
     [void](Start-ExlLog -Directory $settings.Logging.Path -RetentionDays $settings.Logging.RetentionDays)
-    Initialize-ExlEngine -Root $Root
+    Initialize-ExlEngine -Root $Root -Collection:(-not $Report)
     if ($PageSize) { [ExchangeLogReport.Store]::PageSize = $PageSize }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $store = Open-ExlStore -Settings $settings

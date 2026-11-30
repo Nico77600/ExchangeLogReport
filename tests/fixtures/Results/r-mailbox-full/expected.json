@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "r-mailbox-full",
+  "kind": "result",
+  "source": "documented",
+  "description": "The store refuses the delivery: quota exceeded.",
+  "covers": [
+    "MailboxFull"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-mailbox-full.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "MailboxFull",
+      "codeValue": 503,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "MailboxFull",
+          "codeValue": 503,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

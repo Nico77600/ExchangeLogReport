@@ -1,0 +1,8 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Message Tracking Log
+#Date: 2026-11-17T10:00:00.100Z
+#Fields: date-time,client-ip,client-hostname,server-ip,server-hostname,source-context,connector-id,source,event-id,internal-message-id,message-id,network-message-id,recipient-address,recipient-status,total-bytes,recipient-count,related-recipient-address,reference,message-subject,sender-address,return-path,message-info,directionality,tenant-id,original-client-ip,original-server-ip,custom-data,transport-traffic-type,log-id,schema-version
+2026-11-17T10:00:00.100Z,198.51.100.10,mx1.fabrikam.example,10.20.0.11,exch01.contoso.com,08DED2555E5BCB17;2026-11-17T10:00:00.100Z;0,EXCH01\Default EXCH01,SMTP,RECEIVE,17852111,<r-moderation-expired.1@mail.fabrikam.example>,bfc05f85-607a-acb0-c0d1-7e83757cf651,sales-list@contoso.com,,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,b7c477ac-1030-1730-4221-23f905123891,15.02.1544.004
+2026-11-17T10:00:00.900Z,,,10.20.0.11,exch01.contoso.com,Approval Agent,,AGENT,INITMESSAGECREATED,17852111,<r-moderation-expired.1@mail.fabrikam.example>,bfc05f85-607a-acb0-c0d1-7e83757cf651,sales-list@contoso.com,,4096,1,sales-list@contoso.com,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,8d0c55d7-6093-cd2f-bd96-6125f53ac653,15.02.1544.004
+2026-11-19T10:00:00.000Z,,,10.20.0.11,exch01.contoso.com,Approval Agent,,AGENT,MODERATIONEXPIRE,17852111,<r-moderation-expired.1@mail.fabrikam.example>,bfc05f85-607a-acb0-c0d1-7e83757cf651,sales-list@contoso.com,,4096,1,sales-list@contoso.com,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,45626942-e815-bd65-5929-b89dc9ec3915,15.02.1544.004

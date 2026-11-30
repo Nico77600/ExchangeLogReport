@@ -204,7 +204,7 @@ namespace ExchangeLogReport
         static ServeView _messages, _sessions, _issues;
         internal static ServeView Get(string view)
         {
-            if (view == "messages") return _messages ??= new ServeView("messages", ReportBuilder.ServeMessageColumns, ServeRead.MessageColumns, new[] { "Status", "Direction" }, "Last event");
+            if (view == "messages") return _messages ??= new ServeView("messages", ReportBuilder.ServeMessageColumns.Concat(ServeRead.ResultColumnNames).ToArray(), ServeRead.MessageColumns, new[] { "Status", "Direction" }, "Last event");
             if (view == "sessions") return _sessions ??= new ServeView("sessions", ReportBuilder.SessionColumns, ServeRead.SessionColumns, new[] { "Outcome", "Protocol", "Client", "Front ends", "Back ends", "Authentication" }, "Start");
             if (view == "issues") return _issues ??= new ServeView("issues", ReportBuilder.IssueColumns, ServeColumn.Parse(ReportBuilder.IssueColumns), new[] { "Server", "Protocol", "Outcome", "Resolution" }, "Time");
             return null;

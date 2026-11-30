@@ -1,0 +1,928 @@
+{
+  "schema": 1,
+  "source": "documented",
+  "description": "Reference figures of the mail fixture, computed from the rows that were written. Outcome numbers are those of smtp_connection_hour (1 a session that carried mail, 2 a session that carried none, or only refused, deferred or unfinished mail, a probe included); the class of a delivery time or a size is deliberately not given: the statistics code fixes the rule for a value that sits on a bound.",
+  "server": "EXCH01",
+  "files": [
+    "EXCH01/FrontEnd/ProtocolLog/SmtpReceive/RECV2026111908-1.LOG",
+    "EXCH01/FrontEnd/ProtocolLog/SmtpSend/SEND2026111908-1.LOG",
+    "EXCH01/MessageTracking/MSGTRK2026111908-1.LOG"
+  ],
+  "sessions": [
+    {
+      "id": "08DE000000000101",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T08:00:10.000Z",
+      "remote": "198.51.100.10:50001",
+      "helo": "mx1.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000101.1@fabrikam.example>"
+      ],
+      "note": "TLS 1.2, AES-256; sender domain in mixed case; size 10 KB; 850 ms."
+    },
+    {
+      "id": "08DE000000000102",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T08:10:20.000Z",
+      "remote": "198.51.100.11:50002",
+      "helo": "mx2.northwind.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.3",
+        "raw": "SP_PROT_TLS1_3_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.3",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000102.1@fabrikam.example>"
+      ],
+      "note": "TLS 1.3; size 100 KB; 4.2 s."
+    },
+    {
+      "id": "08DE000000000103",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T09:00:30.000Z",
+      "remote": "203.0.113.20:50003",
+      "helo": "old.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.0",
+        "raw": "SP_PROT_TLS1_0_SERVER",
+        "cipher": "CALG_AES_128",
+        "bits": 128,
+        "hash": "CALG_SHA1",
+        "hashBits": 160,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 256,
+        "tlsDetail": "cipher=CALG_AES_128;bits=128;kex=CALG_ECDH_EPHEM;hash=CALG_SHA1"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.0",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000103.1@fabrikam.example>",
+        "<mail.08DE000000000103.2@fabrikam.example>"
+      ],
+      "note": "TLS 1.0 (old); two messages in one session; 5 MB at 30 s; 1 MB at 29.999 s."
+    },
+    {
+      "id": "08DE000000000104",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T09:20:40.000Z",
+      "remote": "203.0.113.21:50004",
+      "helo": "legacy.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_3DES",
+        "bits": 168,
+        "hash": "CALG_SHA1",
+        "hashBits": 160,
+        "kex": "CALG_RSA_KEYX",
+        "kexBits": 2048,
+        "tlsDetail": "cipher=CALG_3DES;bits=168;kex=CALG_RSA_KEYX;hash=CALG_SHA1"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000104.1@fabrikam.example>"
+      ],
+      "note": "TLS 1.2 with 3DES and RSA key exchange (weak cipher); 25 MB; 61 s."
+    },
+    {
+      "id": "08DE000000000105",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T10:00:05.000Z",
+      "remote": "10.30.9.50:50005",
+      "helo": "scan-legacy01.contoso.com",
+      "authenticated": false,
+      "tls": null,
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000105.1@fabrikam.example>"
+      ],
+      "note": "No TLS (a scanner); 2 KB; 299.999 s."
+    },
+    {
+      "id": "08DE000000000106",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T10:10:15.000Z",
+      "remote": "198.51.100.12:50006",
+      "helo": "mail.xn--bcher-kva.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_128",
+        "bits": 128,
+        "hash": "CALG_SHA_256",
+        "hashBits": 256,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 256,
+        "tlsDetail": "cipher=CALG_AES_128;bits=128;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_256"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000106.1@fabrikam.example>"
+      ],
+      "note": "Sender domain in its ASCII (punycode) form; 15 min."
+    },
+    {
+      "id": "08DE000000000107",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T10:20:25.000Z",
+      "remote": "198.51.100.13:50007",
+      "helo": "mail.xn--bcher-kva.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_128",
+        "bits": 128,
+        "hash": "CALG_SHA_256",
+        "hashBits": 256,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 256,
+        "tlsDetail": "cipher=CALG_AES_128;bits=128;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_256"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000107.1@fabrikam.example>"
+      ],
+      "note": "SMTPUTF8: the sender address and domain in Unicode; 1 h and 1 ms."
+    },
+    {
+      "id": "08DE000000000108",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T10:30:35.000Z",
+      "remote": "198.51.100.14:50008",
+      "helo": "mx1.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000108.1@fabrikam.example>"
+      ],
+      "note": "Empty sender (MAIL FROM:<>): a bounce; 1 s."
+    },
+    {
+      "id": "08DE000000000109",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Client Frontend EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T11:00:45.000Z",
+      "remote": "198.51.100.15:50009",
+      "helo": "client.fabrikam.example",
+      "authenticated": true,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000109.1@fabrikam.example>"
+      ],
+      "note": "Client submission on the Client Frontend connector (port 587), authenticated; counted as any session that carried mail."
+    },
+    {
+      "id": "08DE00000000010A",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T08:40:00.000Z",
+      "remote": "198.51.100.30:51001",
+      "helo": "spam1.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 2,
+      "refusal": {
+        "code": "550",
+        "enhanced": "5.7.1",
+        "at": "RCPT"
+      },
+      "messages": [],
+      "note": "Relay denied at RCPT TO."
+    },
+    {
+      "id": "08DE00000000010B",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T09:40:00.000Z",
+      "remote": "198.51.100.31:51002",
+      "helo": "spam2.fabrikam.example",
+      "authenticated": false,
+      "tls": null,
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "",
+      "outcome": 2,
+      "refusal": {
+        "code": "554",
+        "enhanced": "5.7.1",
+        "at": "MAIL"
+      },
+      "messages": [],
+      "note": "Sender refused at MAIL FROM (blocked host)."
+    },
+    {
+      "id": "08DE00000000010C",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T10:40:00.000Z",
+      "remote": "198.51.100.32:51003",
+      "helo": "busy.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 2,
+      "refusal": {
+        "code": "451",
+        "enhanced": "4.7.0",
+        "at": "MAIL"
+      },
+      "messages": [],
+      "note": "Asked to retry later."
+    },
+    {
+      "id": "08DE00000000010D",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Client Frontend EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T11:10:00.000Z",
+      "remote": "198.51.100.33:51004",
+      "helo": "anon.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 2,
+      "refusal": {
+        "code": "530",
+        "enhanced": "5.7.57",
+        "at": "MAIL"
+      },
+      "messages": [],
+      "note": "Authentication required."
+    },
+    {
+      "id": "08DE00000000010E",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T11:20:00.000Z",
+      "remote": "198.51.100.34:51005",
+      "helo": "idle.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_SERVER",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 2,
+      "refusal": null,
+      "messages": [],
+      "note": "Connected, negotiated TLS, said QUIT: a session without mail and without refusal."
+    },
+    {
+      "id": "08DE00000000010F",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T11:30:00.000Z",
+      "remote": "198.51.100.35:51006",
+      "helo": "broken.fabrikam.example",
+      "authenticated": false,
+      "tls": null,
+      "starttlsWithoutNegotiation": true,
+      "tlsVersion": "STARTTLS",
+      "outcome": 2,
+      "refusal": null,
+      "messages": [],
+      "note": "STARTTLS accepted, no negotiation line, then the connection drops."
+    },
+    {
+      "id": "08DE000000000110",
+      "log": "SmtpReceive",
+      "connector": "EXCH01\\Default EXCH01",
+      "direction": "Inbound",
+      "startUtc": "2026-11-19T11:40:00.000Z",
+      "remote": "10.20.0.5:51007",
+      "helo": "",
+      "authenticated": false,
+      "tls": null,
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "",
+      "outcome": 2,
+      "refusal": null,
+      "messages": [],
+      "note": "Load balancer probe: connection, banner, disconnection."
+    },
+    {
+      "id": "08DE000000000111",
+      "log": "SmtpSend",
+      "connector": "Outbound to Internet",
+      "direction": "Outbound",
+      "startUtc": "2026-11-19T08:20:00.000Z",
+      "remote": "198.51.100.10:25",
+      "helo": "mx1.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_CLIENT",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000111.1@contoso.com>"
+      ],
+      "note": "Recipient domain in mixed case."
+    },
+    {
+      "id": "08DE000000000112",
+      "log": "SmtpSend",
+      "connector": "Outbound to Internet",
+      "direction": "Outbound",
+      "startUtc": "2026-11-19T09:10:00.000Z",
+      "remote": "203.0.113.40:25",
+      "helo": "mail.northwind.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_CLIENT",
+        "cipher": "CALG_AES_128",
+        "bits": 128,
+        "hash": "CALG_SHA_256",
+        "hashBits": 256,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 256,
+        "tlsDetail": "cipher=CALG_AES_128;bits=128;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_256"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000112.1@contoso.com>"
+      ],
+      "note": "Upper-case recipient address and domain."
+    },
+    {
+      "id": "08DE000000000113",
+      "log": "SmtpSend",
+      "connector": "Outbound to Internet",
+      "direction": "Outbound",
+      "startUtc": "2026-11-19T10:15:00.000Z",
+      "remote": "198.51.100.12:25",
+      "helo": "mail.xn--bcher-kva.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_CLIENT",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000113.1@contoso.com>"
+      ],
+      "note": "Recipient domain in its ASCII form; 2 min."
+    },
+    {
+      "id": "08DE000000000114",
+      "log": "SmtpSend",
+      "connector": "Outbound to Internet",
+      "direction": "Outbound",
+      "startUtc": "2026-11-19T10:50:00.000Z",
+      "remote": "198.51.100.10:25",
+      "helo": "mx1.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_CLIENT",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000114.1@contoso.com>"
+      ],
+      "note": "Empty sender: a bounce going out."
+    },
+    {
+      "id": "08DE000000000115",
+      "log": "SmtpSend",
+      "connector": "Outbound to Internet",
+      "direction": "Outbound",
+      "startUtc": "2026-11-19T11:05:00.000Z",
+      "remote": "203.0.113.40:25",
+      "helo": "relay.northwind.example",
+      "authenticated": false,
+      "tls": null,
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "",
+      "outcome": 1,
+      "refusal": null,
+      "messages": [
+        "<mail.08DE000000000115.1@contoso.com>"
+      ],
+      "note": "No TLS to a relay; 20 min."
+    },
+    {
+      "id": "08DE000000000116",
+      "log": "SmtpSend",
+      "connector": "Outbound to Internet",
+      "direction": "Outbound",
+      "startUtc": "2026-11-19T11:15:00.000Z",
+      "remote": "198.51.100.10:25",
+      "helo": "mx1.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_CLIENT",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 2,
+      "refusal": {
+        "code": "550",
+        "enhanced": "5.7.1",
+        "at": "RCPT"
+      },
+      "messages": [],
+      "note": "The remote server refuses the recipient."
+    },
+    {
+      "id": "08DE000000000117",
+      "log": "SmtpSend",
+      "connector": "Outbound to Internet",
+      "direction": "Outbound",
+      "startUtc": "2026-11-19T11:25:00.000Z",
+      "remote": "198.51.100.10:25",
+      "helo": "mx1.fabrikam.example",
+      "authenticated": false,
+      "tls": {
+        "version": "TLS 1.2",
+        "raw": "SP_PROT_TLS1_2_CLIENT",
+        "cipher": "CALG_AES_256",
+        "bits": 256,
+        "hash": "CALG_SHA_384",
+        "hashBits": 384,
+        "kex": "CALG_ECDH_EPHEM",
+        "kexBits": 384,
+        "tlsDetail": "cipher=CALG_AES_256;bits=256;kex=CALG_ECDH_EPHEM;hash=CALG_SHA_384"
+      },
+      "starttlsWithoutNegotiation": false,
+      "tlsVersion": "TLS 1.2",
+      "outcome": 2,
+      "refusal": {
+        "code": "451",
+        "enhanced": "4.4.0",
+        "at": "MAIL"
+      },
+      "messages": [],
+      "note": "The remote server defers."
+    }
+  ],
+  "messages": [
+    {
+      "messageId": "<mail.08DE000000000101.1@fabrikam.example>",
+      "session": "08DE000000000101",
+      "direction": "Inbound",
+      "sender": "bob@Fabrikam.Example",
+      "recipients": [
+        "alice@contoso.com"
+      ],
+      "sizeBytes": 10240,
+      "startUtc": "2026-11-19T08:00:10.540Z",
+      "endUtc": "2026-11-19T08:00:11.390Z",
+      "durationMs": 850,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000102.1@fabrikam.example>",
+      "session": "08DE000000000102",
+      "direction": "Inbound",
+      "sender": "carol@northwind.example",
+      "recipients": [
+        "bob@contoso.com"
+      ],
+      "sizeBytes": 102400,
+      "startUtc": "2026-11-19T08:10:20.540Z",
+      "endUtc": "2026-11-19T08:10:24.740Z",
+      "durationMs": 4200,
+      "tls": "TLS 1.3"
+    },
+    {
+      "messageId": "<mail.08DE000000000103.1@fabrikam.example>",
+      "session": "08DE000000000103",
+      "direction": "Inbound",
+      "sender": "sales@fabrikam.example",
+      "recipients": [
+        "alice@contoso.com",
+        "carol@contoso.com"
+      ],
+      "sizeBytes": 5242880,
+      "startUtc": "2026-11-19T09:00:30.600Z",
+      "endUtc": "2026-11-19T09:01:00.600Z",
+      "durationMs": 30000,
+      "tls": "TLS 1.0"
+    },
+    {
+      "messageId": "<mail.08DE000000000103.2@fabrikam.example>",
+      "session": "08DE000000000103",
+      "direction": "Inbound",
+      "sender": "sales@fabrikam.example",
+      "recipients": [
+        "bob@contoso.com"
+      ],
+      "sizeBytes": 1048576,
+      "startUtc": "2026-11-19T09:00:30.810Z",
+      "endUtc": "2026-11-19T09:01:00.809Z",
+      "durationMs": 29999,
+      "tls": "TLS 1.0"
+    },
+    {
+      "messageId": "<mail.08DE000000000104.1@fabrikam.example>",
+      "session": "08DE000000000104",
+      "direction": "Inbound",
+      "sender": "archive@fabrikam.example",
+      "recipients": [
+        "alice@contoso.com"
+      ],
+      "sizeBytes": 26214400,
+      "startUtc": "2026-11-19T09:20:40.540Z",
+      "endUtc": "2026-11-19T09:21:41.540Z",
+      "durationMs": 61000,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000105.1@fabrikam.example>",
+      "session": "08DE000000000105",
+      "direction": "Inbound",
+      "sender": "scanner@contoso.com",
+      "recipients": [
+        "alice@contoso.com"
+      ],
+      "sizeBytes": 2048,
+      "startUtc": "2026-11-19T10:00:05.330Z",
+      "endUtc": "2026-11-19T10:05:05.329Z",
+      "durationMs": 299999,
+      "tls": ""
+    },
+    {
+      "messageId": "<mail.08DE000000000106.1@fabrikam.example>",
+      "session": "08DE000000000106",
+      "direction": "Inbound",
+      "sender": "info@xn--bcher-kva.example",
+      "recipients": [
+        "alice@contoso.com"
+      ],
+      "sizeBytes": 3072,
+      "startUtc": "2026-11-19T10:10:15.540Z",
+      "endUtc": "2026-11-19T10:25:15.540Z",
+      "durationMs": 900000,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000107.1@fabrikam.example>",
+      "session": "08DE000000000107",
+      "direction": "Inbound",
+      "sender": "jürgen@bücher.example",
+      "recipients": [
+        "bob@contoso.com"
+      ],
+      "sizeBytes": 3000,
+      "startUtc": "2026-11-19T10:20:25.540Z",
+      "endUtc": "2026-11-19T11:20:25.541Z",
+      "durationMs": 3600001,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000108.1@fabrikam.example>",
+      "session": "08DE000000000108",
+      "direction": "Inbound",
+      "sender": "",
+      "recipients": [
+        "alice@contoso.com"
+      ],
+      "sizeBytes": 2500,
+      "startUtc": "2026-11-19T10:30:35.540Z",
+      "endUtc": "2026-11-19T10:30:36.540Z",
+      "durationMs": 1000,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000109.1@fabrikam.example>",
+      "session": "08DE000000000109",
+      "direction": "Inbound",
+      "sender": "alice@contoso.com",
+      "recipients": [
+        "partner@fabrikam.example"
+      ],
+      "sizeBytes": 20480,
+      "startUtc": "2026-11-19T11:00:45.630Z",
+      "endUtc": "2026-11-19T11:00:46.330Z",
+      "durationMs": 700,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000111.1@contoso.com>",
+      "session": "08DE000000000111",
+      "direction": "Outbound",
+      "sender": "alice@contoso.com",
+      "recipients": [
+        "Bob@Fabrikam.Example"
+      ],
+      "sizeBytes": 20480,
+      "startUtc": "2026-11-19T08:19:59.010Z",
+      "endUtc": "2026-11-19T08:20:00.510Z",
+      "durationMs": 1500,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000112.1@contoso.com>",
+      "session": "08DE000000000112",
+      "direction": "Outbound",
+      "sender": "bob@contoso.com",
+      "recipients": [
+        "DAN@NORTHWIND.EXAMPLE"
+      ],
+      "sizeBytes": 51200,
+      "startUtc": "2026-11-19T09:09:58.010Z",
+      "endUtc": "2026-11-19T09:10:00.510Z",
+      "durationMs": 2500,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000113.1@contoso.com>",
+      "session": "08DE000000000113",
+      "direction": "Outbound",
+      "sender": "carol@contoso.com",
+      "recipients": [
+        "info@xn--bcher-kva.example"
+      ],
+      "sizeBytes": 7168,
+      "startUtc": "2026-11-19T10:13:00.510Z",
+      "endUtc": "2026-11-19T10:15:00.510Z",
+      "durationMs": 120000,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000114.1@contoso.com>",
+      "session": "08DE000000000114",
+      "direction": "Outbound",
+      "sender": "",
+      "recipients": [
+        "partner@fabrikam.example"
+      ],
+      "sizeBytes": 3000,
+      "startUtc": "2026-11-19T10:50:00.010Z",
+      "endUtc": "2026-11-19T10:50:00.510Z",
+      "durationMs": 500,
+      "tls": "TLS 1.2"
+    },
+    {
+      "messageId": "<mail.08DE000000000115.1@contoso.com>",
+      "session": "08DE000000000115",
+      "direction": "Outbound",
+      "sender": "alice@contoso.com",
+      "recipients": [
+        "dan@northwind.example"
+      ],
+      "sizeBytes": 1024,
+      "startUtc": "2026-11-19T10:45:00.300Z",
+      "endUtc": "2026-11-19T11:05:00.300Z",
+      "durationMs": 1200000,
+      "tls": ""
+    }
+  ],
+  "totals": {
+    "sessions": 23,
+    "sessionsByOutcome": {
+      "Inbound|1": 9,
+      "Inbound|2": 7,
+      "Outbound|1": 5,
+      "Outbound|2": 2
+    },
+    "messages": 15,
+    "inboundMessages": 10,
+    "outboundMessages": 5,
+    "bytes": 32732468,
+    "durationMs": {
+      "min": 500.0,
+      "median": 29999.0,
+      "p95": 3600001.0,
+      "max": 3600001.0,
+      "method": "nearest rank on the sorted values"
+    },
+    "sizeBytes": {
+      "min": 1024.0,
+      "median": 10240.0,
+      "p95": 26214400.0,
+      "max": 26214400.0,
+      "method": "nearest rank on the sorted values"
+    },
+    "senderDomainsInbound": {
+      "bücher.example": 1,
+      "contoso.com": 2,
+      "fabrikam.example": 4,
+      "northwind.example": 1,
+      "xn--bcher-kva.example": 1
+    },
+    "inboundMessagesWithEmptySender": 1,
+    "recipientDomainsOutbound": {
+      "fabrikam.example": 2,
+      "northwind.example": 2,
+      "xn--bcher-kva.example": 1
+    },
+    "tlsSessions": {
+      "Inbound|TLS 1.0|CALG_AES_128|CALG_ECDH_EPHEM": 1,
+      "Inbound|TLS 1.2|CALG_3DES|CALG_RSA_KEYX": 1,
+      "Inbound|TLS 1.2|CALG_AES_128|CALG_ECDH_EPHEM": 2,
+      "Inbound|TLS 1.2|CALG_AES_256|CALG_ECDH_EPHEM": 7,
+      "Inbound|TLS 1.3|CALG_AES_256|CALG_ECDH_EPHEM": 1,
+      "Outbound|TLS 1.2|CALG_AES_128|CALG_ECDH_EPHEM": 1,
+      "Outbound|TLS 1.2|CALG_AES_256|CALG_ECDH_EPHEM": 5
+    },
+    "connectionsByHour": {
+      "2026-11-19T08:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.2|1": 1,
+      "2026-11-19T08:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.2|2": 1,
+      "2026-11-19T08:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.3|1": 1,
+      "2026-11-19T08:00:00Z|Outbound|Outbound to Internet|TLS 1.2|1": 1,
+      "2026-11-19T09:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.0|1": 1,
+      "2026-11-19T09:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.2|1": 1,
+      "2026-11-19T09:00:00Z|Inbound|EXCH01\\Default EXCH01||2": 1,
+      "2026-11-19T09:00:00Z|Outbound|Outbound to Internet|TLS 1.2|1": 1,
+      "2026-11-19T10:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.2|1": 3,
+      "2026-11-19T10:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.2|2": 1,
+      "2026-11-19T10:00:00Z|Inbound|EXCH01\\Default EXCH01||1": 1,
+      "2026-11-19T10:00:00Z|Outbound|Outbound to Internet|TLS 1.2|1": 2,
+      "2026-11-19T11:00:00Z|Inbound|EXCH01\\Client Frontend EXCH01|TLS 1.2|1": 1,
+      "2026-11-19T11:00:00Z|Inbound|EXCH01\\Client Frontend EXCH01|TLS 1.2|2": 1,
+      "2026-11-19T11:00:00Z|Inbound|EXCH01\\Default EXCH01|STARTTLS|2": 1,
+      "2026-11-19T11:00:00Z|Inbound|EXCH01\\Default EXCH01|TLS 1.2|2": 1,
+      "2026-11-19T11:00:00Z|Inbound|EXCH01\\Default EXCH01||2": 1,
+      "2026-11-19T11:00:00Z|Outbound|Outbound to Internet|TLS 1.2|2": 2,
+      "2026-11-19T11:00:00Z|Outbound|Outbound to Internet||1": 1
+    },
+    "refusals": {
+      "Inbound|451|4.7.0": 1,
+      "Inbound|530|5.7.57": 1,
+      "Inbound|550|5.7.1": 1,
+      "Inbound|554|5.7.1": 1,
+      "Outbound|451|4.4.0": 1,
+      "Outbound|550|5.7.1": 1
+    }
+  }
+}

@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-    Writes the SPDX 2.3 (JSON) software bill of materials of a built package, next to its ZIP.
+    Writes the SPDX 2.3 and CycloneDX 1.6 (JSON) software bills of materials of a built package, next to its ZIP.
 
 .DESCRIPTION
     Reads product.json and PackageIntegrity.psd1 of the built package folder and lists what the ZIP ships: the package itself,
@@ -9,7 +9,9 @@
     the SQLitePCLRaw packages. Every checksum is the SHA-256 of the shipped bytes, taken from the folder.
     Release build: each shipped file used here must equal its entry in the signed manifest and its pin in product.json, or the
     script stops. -Unsigned (continuous integration): the committed manifest is not authoritative and is not compared.
-    The output is <zip name>.spdx.json by default; an existing file is never overwritten. The path written is returned.
+    The SPDX output is <zip name>.spdx.json by default; its path is returned. The CycloneDX 1.6 document is written next to it as
+    <zip name>.cdx.json (-CycloneDxPath changes it). Both are built from the same component list, so they always name the same components
+    with the same versions and checksums. An existing file is never overwritten, and nothing is written when either file exists.
 
 .NOTES
     Author  : Nicolas Fabert
@@ -20,6 +22,7 @@ param(
     [Parameter(Mandatory)][string]$PackageRoot,
     [Parameter(Mandatory)][string]$ZipPath,
     [string]$OutputPath,
+    [string]$CycloneDxPath,
     [switch]$Unsigned,
     [datetime]$Created = (Get-Date).ToUniversalTime()
 )
@@ -31,7 +34,14 @@ $ZipPath = [IO.Path]::GetFullPath($ZipPath)
 if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) { throw "The ZIP does not exist: $ZipPath" }
 if (-not $OutputPath) { $OutputPath = "$ZipPath.spdx.json" }
 $OutputPath = [IO.Path]::GetFullPath($OutputPath)
-if (Test-Path -LiteralPath $OutputPath) { throw "The SBOM already exists; existing files are never overwritten: $OutputPath" }
+if (-not $CycloneDxPath) {
+    $CycloneDxPath = if ($OutputPath.EndsWith('.spdx.json', [StringComparison]::OrdinalIgnoreCase)) { $OutputPath.Substring(0, $OutputPath.Length - '.spdx.json'.Length) + '.cdx.json' } else { "$ZipPath.cdx.json" }
+}
+$CycloneDxPath = [IO.Path]::GetFullPath($CycloneDxPath)
+if ($CycloneDxPath -ieq $OutputPath) { throw 'The SPDX and CycloneDX documents need different paths.' }
+foreach ($existing in $OutputPath, $CycloneDxPath) {
+    if (Test-Path -LiteralPath $existing) { throw "The SBOM already exists; existing files are never overwritten: $existing" }
+}
 
 $product = Get-Content -LiteralPath (Join-Path $PackageRoot 'product.json') -Raw | ConvertFrom-Json
 $manifestPath = Join-Path $PackageRoot 'PackageIntegrity.psd1'
@@ -80,6 +90,38 @@ function New-SpdxPackage {
     if ($references.Count) { $package['externalRefs'] = $references.ToArray() }
     if ($Comment) { $package['comment'] = $Comment }
     $package
+}
+
+# The CycloneDX component of an SPDX package: the same name, version, supplier, checksum, license, identifiers and download location.
+function ConvertTo-CycloneDxComponent($Package, [string]$ZipSha512, [string]$Repository) {
+    $component = [ordered]@{
+        type = $(if ([string]$Package['primaryPackagePurpose'] -ceq 'APPLICATION') { 'application' } else { 'library' })
+        'bom-ref' = [string]$Package['SPDXID']
+    }
+    if ([string]$Package['supplier'] -cne 'NOASSERTION') { $component['supplier'] = [ordered]@{ name = ([string]$Package['supplier'] -replace '^(Organization|Person): ', '') } }
+    $component['name'] = [string]$Package['name']
+    if ($Package.Contains('versionInfo')) { $component['version'] = [string]$Package['versionInfo'] }
+    if ($Package.Contains('comment')) { $component['description'] = [string]$Package['comment'] }
+    $hashes = [Collections.Generic.List[object]]::new()
+    if ($Package.Contains('checksums')) {
+        foreach ($checksum in $Package['checksums']) { $hashes.Add([ordered]@{ alg = 'SHA-256'; content = [string]$checksum['checksumValue'] }) }
+    }
+    if ($ZipSha512) { $hashes.Add([ordered]@{ alg = 'SHA-512'; content = $ZipSha512 }) }
+    if ($hashes.Count) { $component['hashes'] = $hashes.ToArray() }
+    $license = [string]$Package['licenseDeclared']
+    if ($license -ceq 'LicenseRef-PublicDomain') { $component['licenses'] = @([ordered]@{ license = [ordered]@{ name = 'Public domain' } }) }
+    elseif ($license -cne 'NOASSERTION') { $component['licenses'] = @([ordered]@{ license = [ordered]@{ id = $license } }) }
+    if ($Package.Contains('externalRefs')) {
+        foreach ($reference in $Package['externalRefs']) {
+            if ($reference['referenceType'] -ceq 'purl') { $component['purl'] = [string]$reference['referenceLocator'] }
+            elseif ($reference['referenceType'] -ceq 'cpe23Type') { $component['cpe'] = [string]$reference['referenceLocator'] }
+        }
+    }
+    $links = [Collections.Generic.List[object]]::new()
+    if ([string]$Package['downloadLocation'] -cne 'NOASSERTION') { $links.Add([ordered]@{ type = 'distribution'; url = [string]$Package['downloadLocation'] }) }
+    if ($Repository) { $links.Add([ordered]@{ type = 'vcs'; url = $Repository }) }
+    if ($links.Count) { $component['externalReferences'] = $links.ToArray() }
+    $component
 }
 
 $zipName = [IO.Path]::GetFileName($ZipPath)
@@ -164,6 +206,40 @@ $document = [ordered]@{
     })
     relationships = $relationships.ToArray()
 }
+
+$zipSha512 = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA512).Hash.ToLowerInvariant()
+$createdText = $Created.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+$cycloneDxComponents = [Collections.Generic.List[object]]::new()
+foreach ($package in $packages) {
+    if ($package['SPDXID'] -cne $rootId) { $cycloneDxComponents.Add((ConvertTo-CycloneDxComponent $package $null $null)) }
+}
+$contained = [Collections.Generic.Dictionary[string, Collections.Generic.List[string]]]::new([StringComparer]::Ordinal)
+foreach ($package in $packages) { $contained[[string]$package['SPDXID']] = [Collections.Generic.List[string]]::new() }
+foreach ($relationship in $relationships) {
+    if ($relationship['relationshipType'] -ceq 'CONTAINS') { $contained[[string]$relationship['spdxElementId']].Add([string]$relationship['relatedSpdxElement']) }
+}
+$cycloneDxDependencies = foreach ($package in $packages) {
+    [ordered]@{ ref = [string]$package['SPDXID']; dependsOn = @($contained[[string]$package['SPDXID']]) }
+}
+$serial = $zipSha256.Substring(0, 32)
+$cycloneDx = [ordered]@{
+    '$schema' = 'http://cyclonedx.org/schema/bom-1.6.schema.json'
+    bomFormat = 'CycloneDX'
+    specVersion = '1.6'
+    serialNumber = 'urn:uuid:{0}-{1}-{2}-{3}-{4}' -f $serial.Substring(0, 8), $serial.Substring(8, 4), $serial.Substring(12, 4), $serial.Substring(16, 4), $serial.Substring(20, 12)
+    version = 1
+    metadata = [ordered]@{
+        timestamp = $createdText
+        lifecycles = @([ordered]@{ phase = 'build' })
+        tools = [ordered]@{ components = @([ordered]@{ type = 'application'; name = 'ExchangeLogReport-New-Sbom'; version = $version }) }
+        component = ConvertTo-CycloneDxComponent ($packages | Where-Object { $_['SPDXID'] -ceq $rootId }) $zipSha512 'https://github.com/Nico77600/ExchangeLogReport'
+        properties = @([ordered]@{ name = 'exl:generation-context'; value = $(if ($Unsigned) { 'unsigned continuous-integration build' } else { 'release build from the signed manifest' }) })
+    }
+    components = $cycloneDxComponents.ToArray()
+    dependencies = @($cycloneDxDependencies)
+}
 $json = ConvertTo-Json -InputObject $document -Depth 10
+$cycloneDxJson = ConvertTo-Json -InputObject $cycloneDx -Depth 12
 [IO.File]::WriteAllText($OutputPath, ($json -replace "`r?`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($CycloneDxPath, ($cycloneDxJson -replace "`r?`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
 $OutputPath

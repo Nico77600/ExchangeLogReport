@@ -1,6 +1,13 @@
 #Requires -Version 7.4
 # Build and supply-chain controls: the SQLite assemblies and their upstream pins, the SBOM, the CI module pins and the informational
 # .NET security analyzers. Nothing here uses the network or the owner's signing key.
+BeforeDiscovery {
+    # The release ZIP comparison runs git and python. A machine without them skips it, with the reason; a GitHub runner has both and never skips.
+    $missingTools = @('git', 'python' | Where-Object { -not (Get-Command $_ -CommandType Application -ErrorAction Ignore) })
+    $script:SkipReleaseZip = ($missingTools.Count -gt 0) -and ($env:GITHUB_ACTIONS -ne 'true')
+    if ($script:SkipReleaseZip) { Write-Warning ('The release ZIP comparison tests are skipped: {0} not found on this machine.' -f ($missingTools -join ' and ')) }
+}
+
 BeforeAll {
     Set-StrictMode -Version Latest
     $script:Root = Split-Path $PSScriptRoot -Parent
@@ -353,7 +360,7 @@ Describe 'Informational .NET security analyzers' {
     }
 }
 
-Describe 'Release ZIP comparison with the tagged source' {
+Describe 'Release ZIP comparison with the tagged source' -Skip:$script:SkipReleaseZip {
     BeforeAll {
         $script:Python = (Get-Command python -ErrorAction Stop).Source
         $script:Comparer = Join-Path $script:Root '.github\scripts\compare_release_source.py'
@@ -634,7 +641,7 @@ Describe 'Attestation workflow: source comparison and SBOM' {
         $script:Attest | Should -Match "subject-path: 'dist-sbom/\*\.spdx\.json'"
         $script:Attest | Should -Match 'sbom_count='
         $script:Attest | Should -Match '"SPDX-2\.3"'
-        $script:Attest | Should -Not -Match '(?i)cyclonedx'
+        $script:Attest | Should -Match 'bomFormat'
         $script:Attest | Should -Match 'An SBOM asset has no matching ZIP asset'
         $script:Attest | Should -Match 'The SBOM does not describe the ZIP bytes and version of this release'
     }

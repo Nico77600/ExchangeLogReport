@@ -50,6 +50,26 @@
     Internet Explorer) and a scanner that still relays mail through it without TLS. The mailboxes are on the
     other servers. For the screenshots of a decommissioning review.
 
+.PARAMETER MultiDevice
+    Adds a small fixed cast of accounts that use several devices, on top of the profile (the volumes of the profile
+    are not changed): one account with five devices (two Windows PCs with the same Outlook build, an Android phone,
+    an iPhone, a browser), one with two phones of the same model, one whose laptop changes address, and two accounts
+    behind one address. Their EWS requests also appear in the new Logging\Ews back-end log. Their user numbers follow
+    the -Users pool (-Users + 101 and up). Without the switch the logs of the profile are unchanged, byte for byte.
+
+.PARAMETER TokenAccounts
+    Adds two accounts that only use OAuth tokens (-Users + 106 and +107): a security identifier in the proxy logs, the
+    mailbox address in the ActiveSync back-end log (and, for EWS, in the Logging\Ews back-end log). Can be combined with
+    -MultiDevice. Without the switch the logs of the profile are unchanged, byte for byte.
+
+.PARAMETER TransportLogs
+    Adds the transport queue log (Hub\QueueViewer) and the connectivity log (Hub\Connectivity) of every server,
+    in the shapes seen on a Mailbox server. Without the switch the logs of the profile are unchanged, byte for byte.
+
+.EXAMPLE
+    .\tests\support\New-ExlSyntheticLogs.ps1 -Path D:\ElrDemo -Server EXCH01,EXCH02,EXCH03 -Days 2 -Scale 0.001 -Users 40 -Profile Decommission -MultiDevice -TransportLogs
+    The demonstration data: the profile, plus the accounts with several devices and the transport logs.
+
 .EXAMPLE
     .\tests\support\New-ExlSyntheticLogs.ps1 -Path D:\ElrSim -Server SIM01,SIM02 -Days 14
     About 8 GB of logs per server, the volume of the production capture.
@@ -64,7 +84,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 2.0.1
+    Version : 2.1.0
 #>
 [CmdletBinding()]
 param(
@@ -75,6 +95,9 @@ param(
     [ValidateRange(0.001, 20)][double]$Scale = 1.0,
     [ValidateRange(10, 1000000)][int]$Users = 4000,
     [ValidateSet('Production', 'Decommission')][string]$Profile = 'Production',
+    [switch]$MultiDevice,
+    [switch]$TokenAccounts,
+    [switch]$TransportLogs,
     [int]$Seed = 1,
     [datetime]$End
 )
@@ -105,6 +128,7 @@ namespace ExlSim
         public DateTime EndUtc;
         public string Domain = "contoso.com", NetBios = "CONTOSO";
         public string Profile = "Production";
+        public bool MultiDevice, TokenAccounts, TransportLogs;
     }
 
     public sealed class Stat
@@ -338,6 +362,7 @@ namespace ExlSim
             var end = new DateTime(_o.EndUtc.Year, _o.EndUtc.Month, _o.EndUtc.Day, _o.EndUtc.Hour, 0, 0, DateTimeKind.Utc);
             var start = end.AddDays(-_o.Days);
             int hours = (int)(end - start).TotalHours;
+            _hours = hours;
             string lastDay = null;
             for (int h = 0; h < hours; h++)
             {
@@ -347,8 +372,9 @@ namespace ExlSim
                 lastDay = day;
                 var backEnd = new List<Line>[_servers.Length];
                 var easBackEnd = new List<Line>[_servers.Length];
-                for (int s = 0; s < _servers.Length; s++) { backEnd[s] = new List<Line>(); easBackEnd[s] = new List<Line>(); }
-                for (int s = 0; s < _servers.Length; s++) ClientAccess(s, h, hour, backEnd, easBackEnd);
+                var ewsBackEnd = new List<Line>[_servers.Length];
+                for (int s = 0; s < _servers.Length; s++) { backEnd[s] = new List<Line>(); easBackEnd[s] = new List<Line>(); ewsBackEnd[s] = new List<Line>(); }
+                for (int s = 0; s < _servers.Length; s++) ClientAccess(s, h, hour, backEnd, easBackEnd, ewsBackEnd);
                 for (int s = 0; s < _servers.Length; s++)
                 {
                     MapiBackEnd(s, h, hour, backEnd[s]);
@@ -356,6 +382,8 @@ namespace ExlSim
                     SmtpReceive(s, h, hour);
                     SmtpSend(s, h, hour);
                     Tracking(s, h, hour);
+                    if (_o.MultiDevice || _o.TokenAccounts) EwsBackEnd(s, h, hour, ewsBackEnd[s]);
+                    if (_o.TransportLogs) { QueueLog(s, h, hour); Connectivity(s, h, hour); }
                 }
                 CloseBefore("hour|");
                 if (Progress != null && (h % 24 == 23 || h == hours - 1)) Progress(string.Format(Inv, "{0} ({1}/{2} days)", hour.ToString("yyyy-MM-dd", Inv), (h + 1) / 24, _o.Days));
@@ -388,7 +416,7 @@ namespace ExlSim
             }
         }
 
-        void ClientAccess(int s, int h, DateTime hour, List<Line>[] backEnd, List<Line>[] easBackEnd)
+        void ClientAccess(int s, int h, DateTime hour, List<Line>[] backEnd, List<Line>[] easBackEnd, List<Line>[] ewsBackEnd)
         {
             var r = Rng(s, h, 1);
             long h0 = new DateTimeOffset(hour).ToUnixTimeMilliseconds();
@@ -504,6 +532,8 @@ namespace ExlSim
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36", 200, 0, 0, r.Next(0, 30))));
             }
 
+            if (_o.MultiDevice || _o.TokenAccounts) MultiDeviceRequests(s, h, hour, h0, proxy, iis, backEnd, easBackEnd, ewsBackEnd);
+
             string stamp = hour.ToString("yyyyMMddHH", Inv);
             foreach (var kv in proxy)
             {
@@ -571,7 +601,7 @@ namespace ExlSim
 
         readonly string[] _mx = new string[MapiNames.Length];
 
-        string MapiBackEndLine(Random r, long t, string reqId, string type, int u, UserInfo ui, string cafe, long ms)
+        string MapiBackEndLine(Random r, long t, string reqId, string type, int u, UserInfo ui, string cafe, long ms, string version = null)
         {
             var c = _mx;
             Array.Clear(c, 0, c.Length);
@@ -581,7 +611,7 @@ namespace ExlSim
             c[MX["AuthenticatedUserEmail"]] = Smtp(u); c[MX["UPN"]] = Smtp(u); c[MX["MailboxId"]] = ui.MailboxGuid + "@" + _o.Domain; c[MX["MDBGuid"]] = G(r).ToString("D");
             c[MX["ClientIP"]] = ui.Ip; c[MX["SourceCafeServer"]] = cafe.ToUpperInvariant() + "." + _o.Domain.ToUpperInvariant(); c[MX["SessionCookie"]] = "MAPIAAAAA" + G(r).ToString("N").Substring(0, 12);
             c[MX["SequenceCookie"]] = "MAPIAAAAA" + G(r).ToString("N").Substring(0, 16); c[MX["MapiClientInfo"]] = ui.Instance + ":1"; c[MX["ClientSoftware"]] = "OUTLOOK.EXE";
-            c[MX["ClientSoftwareVersion"]] = "16.0.17928.20114"; c[MX["ClientMode"]] = "Cached"; c[MX["AuthenticationType"]] = "Negotiate"; c[MX["AuthModuleLatency"]] = "0";
+            c[MX["ClientSoftwareVersion"]] = version ?? "16.0.17928.20114"; c[MX["ClientMode"]] = "Cached"; c[MX["AuthenticationType"]] = "Negotiate"; c[MX["AuthModuleLatency"]] = "0";
             c[MX["AuthenticatedUser"]] = "Anonymous";
             c[MX["RopIds"]] = "2|7|18|19|24|25|51|52|66|72|95|97|104|106|107|108|109|126";
             c[MX["OperationSpecific"]] = type == "Connect" ? "Flags=None;CN=" + Account(u) + ";" : "RopCount=" + r.Next(1, 40).ToString(Inv) + ";";
@@ -879,6 +909,305 @@ namespace ExlSim
             string day = hour.ToString("yyyyMMdd", Inv);
             Append(s, "Tracking", "day|" + s + "|trkms", n => System.IO.Path.Combine(folder, "MSGTRKMS" + day + "00-" + n.ToString(Inv) + ".LOG"), header, submission, 10L << 20);
         }
+
+        // ------------------------------------------------------------------ MultiDevice: accounts that use several devices
+        // A small fixed cast on top of the profile. Everything here has its own random streams (seed and hour), so the lines of
+        // the profile are the same with and without the option, and every server writes the same lines whatever -Only says.
+
+        int _hours;
+
+        sealed class Dev
+        {
+            public string Name, Ip, Ip2, Agent, Version, Instance, DeviceId, DeviceType;
+            public string[] Protocols;
+            public int PerHour, FailEvery;
+            public int Switch;                       // 0: one address; 1: the address changes in the middle of the period; 2: two addresses, every six hours
+            public bool Phone, Browser, MixedCase;
+        }
+
+        sealed class Person
+        {
+            public int Slot, User;
+            public string Address, LoggedAddress, Sid, Hint;
+            public bool Token;
+            public Dev[] Devs;
+        }
+
+        const string OutlookAgent = "Microsoft Office/16.0 (Windows NT 10.0; Microsoft Outlook 16.0.17928; Pro)";
+        const string EdgeAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36 Edg/129.0.0.0";
+        const string IphoneAgent = "Apple-iPhone15C2/2107.102";
+        const string TokenAgent = "ExampleMail/0.1.0 (Android 15; Example-Phone)";
+        const string SidPrefix = "S-1-5-21-1004336348-1177238915-682003330-";
+        string SharedMailbox { get { return "shared01@" + _o.Domain; } }
+        Person[] _cast;
+
+        Dev Pc(Random r, string name, string ip, string[] protocols, int perHour)
+        {
+            return new Dev { Name = name, Ip = ip, Agent = OutlookAgent, Version = "16.0.17928.20114", Instance = "{" + G(r).ToString("D").ToUpperInvariant() + "}", Protocols = protocols, PerHour = perHour };
+        }
+
+        Person[] Cast()
+        {
+            if (_cast != null) return _cast;
+            var r = new Random(_o.Seed * 17 + 5);
+            var list = new List<Person>();
+            Func<int, Person> add = slot => { var p = new Person { Slot = slot, User = _o.Users + 100 + slot }; p.Address = Smtp(p.User); list.Add(p); return p; };
+            string[] outlook = { "Mapi", "Mapi", "Ews", "Autodiscover" };
+
+            if (_o.MultiDevice) AddDeviceAccounts(add, r, outlook);
+            AddTokenAccounts(add);
+            _cast = list.ToArray();
+            return _cast;
+        }
+
+        void AddDeviceAccounts(Func<int, Person> add, Random r, string[] outlook)
+        {
+            // 1: one account, five devices (two PCs with the same Outlook build, an Android phone, an iPhone, a browser).
+            var pcB = Pc(r, "PC B", "10.3.220.61", outlook, 3);
+            pcB.FailEvery = 9;
+            add(1).Devs = new[]
+            {
+                Pc(r, "PC A", "10.2.86.239", new[] { "Mapi", "Mapi", "Mapi", "Ews", "Autodiscover", "Oab" }, 6),
+                pcB,
+                new Dev { Name = "Android", Phone = true, Ip = "203.0.113.52", Ip2 = "198.51.100.77", Switch = 2, Agent = "Android-SAMSUNG-SM-A515F/101.10", DeviceId = "A1B2C3D4E5F60718", DeviceType = "Android",
+                    Protocols = new[] { "Eas" }, PerHour = 2, MixedCase = true },
+                new Dev { Name = "iPhone", Phone = true, Ip = "198.51.100.23", Agent = IphoneAgent, DeviceId = "F00DBABE12345678", DeviceType = "iPhone", Protocols = new[] { "Eas" }, PerHour = 2 },
+                new Dev { Name = "Browser", Browser = true, Ip = "10.8.121.179", Agent = EdgeAgent, Protocols = new[] { "Owa" }, PerHour = 3 }
+            };
+
+            // 2: two phones of the same model (two device identifiers) and one PC.
+            add(2).Devs = new[]
+            {
+                Pc(r, "PC", "10.5.14.8", outlook, 4),
+                new Dev { Name = "iPhone 1", Phone = true, Ip = "198.51.100.41", Agent = IphoneAgent, DeviceId = "0A1B2C3D4E5F6A7B", DeviceType = "iPhone", Protocols = new[] { "Eas" }, PerHour = 2 },
+                new Dev { Name = "iPhone 2", Phone = true, Ip = "198.51.100.42", Agent = IphoneAgent, DeviceId = "9F8E7D6C5B4A3F2E", DeviceType = "iPhone", Protocols = new[] { "Eas" }, PerHour = 2, MixedCase = true }
+            };
+
+            // 3: a laptop that changes address in the middle of the period (same Outlook instance).
+            var laptop = Pc(r, "Laptop", "10.4.5.20", new[] { "Mapi", "Mapi", "Ews", "Autodiscover" }, 4);
+            laptop.Ip2 = "10.99.8.31"; laptop.Switch = 1;
+            add(3).Devs = new[] { laptop };
+
+            // 4 and 5: two accounts behind one address (same Outlook build), never to be merged.
+            add(4).Devs = new[] { Pc(r, "Shared address PC", "10.50.0.1", outlook, 3) };
+            add(5).Devs = new[] { Pc(r, "Shared address PC", "10.50.0.1", outlook, 3) };
+        }
+
+        void AddTokenAccounts(Func<int, Person> add)
+        {
+            if (!_o.TokenAccounts) return;
+            // 6 and 7: accounts that only use OAuth tokens. The proxy logs name the security identifier; the ActiveSync back end
+            // names the mailbox address (7: with an underscore and capital letters; half of its requests carry the other account in the URL).
+            var token6 = add(6); token6.Token = true; token6.Sid = SidPrefix + "1106";
+            token6.Devs = new[] { new Dev { Name = "Token application", Phone = true, Ip = "203.0.113.88", Agent = TokenAgent, DeviceId = "5AEBFAC0F20461F4", DeviceType = "ExampleMail", Protocols = new[] { "Eas", "Eas", "Ews" }, PerHour = 3 } };
+            var token7 = add(7); token7.Token = true; token7.Sid = SidPrefix + "1107"; token7.Address = "first_last@" + _o.Domain; token7.LoggedAddress = "First_Last@" + _o.Domain.Substring(0, 1).ToUpperInvariant() + _o.Domain.Substring(1);
+            token7.Hint = token6.Address;
+            token7.Devs = new[] { new Dev { Name = "Token application", Phone = true, Ip = "198.51.100.99", Agent = TokenAgent, DeviceId = "35F1914547153C16", DeviceType = "ExampleMail", Protocols = new[] { "Eas" }, PerHour = 2 } };
+        }
+
+        void MultiDeviceRequests(int s, int h, DateTime hour, long h0, Dictionary<string, List<Line>> proxy, List<Line> iis, List<Line>[] backEnd, List<Line>[] easBackEnd, List<Line>[] ewsBackEnd)
+        {
+            bool weekend = hour.DayOfWeek == DayOfWeek.Saturday || hour.DayOfWeek == DayOfWeek.Sunday;
+            bool office = hour.Hour >= 6 && hour.Hour < 18;
+            int index = 0;
+            foreach (var p in Cast())
+            {
+                foreach (var d in p.Devs)
+                {
+                    int count = d.PerHour;
+                    if (d.Phone) { if (!office || weekend) count = Math.Max(1, count / 2); }
+                    else if (d.Browser) count = !weekend && (hour.Hour == 8 || hour.Hour == 9 || hour.Hour == 14) ? count : 0;
+                    else if (!office || weekend) count = 0;
+                    for (int k = 0; k < count; k++, index++)
+                    {
+                        // The requests of the hour are shared between the front ends in turn; every server computes the same sharing.
+                        if (index % ActiveServers != s) continue;
+                        DeviceRequest(p, d, s, h, k, index, h0, proxy, iis, backEnd, easBackEnd, ewsBackEnd);
+                    }
+                }
+            }
+        }
+
+        void DeviceRequest(Person p, Dev d, int s, int h, int k, int index, long h0, Dictionary<string, List<Line>> proxy, List<Line> iis, List<Line>[] backEnd, List<Line>[] easBackEnd, List<Line>[] ewsBackEnd)
+        {
+            var r = new Random(unchecked(((_o.Seed * 7919 + 4001) * 104729 + h) * 1009 + index));
+            var ui = Info(p.User);
+            string me = _servers[s], fip = ServerIp(s), fqdn = Fqdn(s);
+            int target = ui.Home;
+            string proto = d.Protocols[(k + h) % d.Protocols.Length];
+            long t = h0 + ((index * 2111L + 977) % 3540) * 1000 + r.Next(0, 1000);
+            string ip = d.Switch == 1 ? (h < _hours / 2 ? d.Ip : d.Ip2) : d.Switch == 2 ? ((h / 6) % 2 == 0 ? d.Ip : d.Ip2) : d.Ip;
+            bool mixed = d.MixedCase && (index + h) % 3 == 0;
+            string agent = d.MixedCase && (index + h) % 3 == 1 ? d.Agent.ToUpperInvariant() : d.Agent;
+            string deviceId = d.DeviceId == null ? null : mixed ? d.DeviceId.ToLowerInvariant() : d.DeviceId;
+            string account = mixed ? Account(p.User).ToUpperInvariant() : Account(p.User);
+            string user = p.Token ? p.Sid : account;
+            string who = p.Token ? (p.Hint != null && index % 2 == 1 ? p.Hint : p.Address) : UserName(p.User);
+            string auth = p.Token ? "Bearer" : proto == "Eas" ? "Basic" : "Negotiate";
+            long ms = (long)Math.Exp(3.2 + r.NextDouble() * 1.8);
+            string action = null, clientReq = null, query = null, method = "POST";
+            switch (proto)
+            {
+                case "Mapi":
+                    string[] mapi = { "Execute", "Execute", "NotificationWait", "PING", "Execute", "Connect" };
+                    action = mapi[(k + h) % mapi.Length];
+                    if (action == "NotificationWait") ms = 60000 + r.Next(0, 840000);
+                    clientReq = "R:{" + G(r).ToString("D").ToUpperInvariant() + "}:" + r.Next(1, 900).ToString(Inv) + ";RT:" + action + ";CI:" + d.Instance + ":1;CID:<null>";
+                    query = "?MailboxId=" + ui.MailboxGuid + "@" + _o.Domain;
+                    break;
+                case "Ews":
+                    string[] ews = { "GetItem", "FindItem", "SyncFolderItems", "FindPeople" };
+                    action = ews[(k + h) % ews.Length];
+                    break;
+                case "Eas":
+                    action = (k + h) % 5 < 3 ? "Ping" : "Sync";
+                    if (action == "Ping") ms = 400000 + r.Next(0, 500000);
+                    query = "?Cmd=" + action + "&User=" + Uri.EscapeDataString(who) + "&DeviceId=" + deviceId + "&DeviceType=" + d.DeviceType;
+                    break;
+                case "Owa":
+                    action = (k + h) % 2 == 0 ? "GetItem" : "FindConversation";
+                    query = "?action=" + action + "&app=Mail&n=" + r.Next(1, 300).ToString(Inv);
+                    break;
+                case "Oab": method = "GET"; break;
+            }
+            int status = d.FailEvery > 0 && (index + h) % d.FailEvery == 0 ? (proto == "Eas" ? 503 : 500) : 200;
+            string reqId = G(r).ToString("D");
+            string anchor = p.Token ? (proto == "Eas" ? "OAuthActAsUser~actas1(sid:" + p.Sid + ")" : "Smtp~" + SharedMailbox)
+                : proto == "Mapi" ? "MailboxGuid~" + ui.MailboxGuid : "SMTP:" + p.Address;
+            proxy[proto].Add(new Line(t, ProxyLine(r, t, reqId, proto, user, anchor, agent, ip, me, status, status, method, Fqdn(target), action, clientReq, ms, query,
+                status >= 500 ? "BackEndServerException;" : null, auth)));
+            iis.Add(new Line(t, IisLine(t, fip, method, Stem(proto), (query ?? "").TrimStart('?') + "&CorrelationID=<empty>;&cafeReqId=" + reqId + ";", user, ip, agent, status, 0, 0, ms)));
+            if (status >= 400) return;
+            if (proto == "Mapi")
+                backEnd[target].Add(new Line(t + 2, MapiBackEndLine(r, t + 2, reqId, action, p.User, new UserInfo { Ip = ip, MailboxGuid = ui.MailboxGuid, Instance = d.Instance }, me, ms, d.Version)));
+            else if (proto == "Eas")
+            {
+                string log = p.Token
+                    ? "Log=Ver1:161_HH:mail." + _o.Domain + "_SmtpAdrs:" + Uri.EscapeDataString(p.LoggedAddress ?? p.Address) + "_Fet:38_Mbx:" + Fqdn(target) + "_Cafe:" + fqdn.ToUpperInvariant() + "_Dc:DC1." + _o.Domain +
+                      "_Budget:(A)Owner%3aSid%7e" + p.Sid + "%7eEas%7efalse"
+                    : "Log=SC1:1_PrxFrom:" + fip + "_Ver1:161_As:AllowedG_Mbx:" + Fqdn(target);
+                easBackEnd[target].Add(new Line(t + 2, IisLine(t + 2, ServerIp(target), "POST", "/Microsoft-Server-ActiveSync/Proxy/default.eas",
+                    "Cmd=" + action + "&User=" + Uri.EscapeDataString(who) + "&DeviceId=" + deviceId + "&DeviceType=" + d.DeviceType + "&" + log, user, fip, agent, 200, 0, 0, ms)));
+            }
+            else if (proto == "Ews")
+                ewsBackEnd[target].Add(new Line(t + 1, EwsBackEndLine(r, t + 1, reqId, p, auth, account, agent, ip, fip, fqdn, target, action, ms)));
+        }
+
+        public const string EwsFields = "DateTime,RequestId,MajorVersion,MinorVersion,BuildVersion,RevisionVersion,ClientRequestId,AuthenticationType,IsAuthenticated,AuthenticatedUser,Organization,UserAgent,VersionInfo,ClientIpAddress,ServerHostName,FrontEndServer,SoapAction,HttpStatus,RequestSize,ResponseSize,ErrorCode,ImpersonatedUser";
+
+        string EwsBackEndLine(Random r, long t, string reqId, Person p, string auth, string account, string agent, string clientIp, string frontEndIp, string frontEnd, int target, string soap, long ms)
+        {
+            var c = new string[22];
+            c[0] = Iso(t); c[1] = reqId; c[2] = "15"; c[3] = "2"; c[4] = "1544"; c[5] = "4"; c[6] = G(r).ToString("D"); c[7] = auth; c[8] = "true";
+            c[9] = p.Token ? p.Address : account; c[10] = _o.Domain; c[11] = agent; c[12] = "Exchange2016";
+            c[13] = clientIp + " " + frontEndIp; c[14] = _servers[target]; c[15] = frontEnd.ToUpperInvariant(); c[16] = soap; c[17] = "200";
+            c[18] = r.Next(300, 4000).ToString(Inv); c[19] = r.Next(500, 60000).ToString(Inv); c[20] = "NoError"; c[21] = p.Token ? p.Address : "";
+            return Join(c);
+        }
+
+        void EwsBackEnd(int s, int h, DateTime hour, List<Line> lines)
+        {
+            if (lines.Count == 0) return;
+            long h0 = new DateTimeOffset(hour).ToUnixTimeMilliseconds();
+            lines.Sort((a, b) => a.T.CompareTo(b.T));
+            string folder = System.IO.Path.Combine(ExchangeRoot(s), "Logging", "Ews");
+            string stamp = hour.ToString("yyyyMMddHH", Inv);
+            Append(s, "EWS back end", "hour|" + s + "|ewsbe", n => System.IO.Path.Combine(folder, "Ews_" + stamp + "-" + n.ToString(Inv) + ".LOG"),
+                new[] { "#Software: Microsoft Exchange Server", "#Version: 15.02.1544.004", "#Log-type: Ews Logs", "#Date: " + Iso(h0), "#Fields: " + EwsFields, EwsFields }, lines, 10L << 20);
+        }
+
+        // ------------------------------------------------------------------ TransportLogs: transport queue log and connectivity log
+
+        public const string QueueFields = "Timestamp,SequenceNumber,EventId,QueueIdentity,Status,DeliveryType,NextHopDomain,NextHopKey,MessageCount,DeferredMessageCount,LockedMessageCount,IncomingRate,OutgoingRate,Velocity,NextHopCategory,RiskLevel,OutboundIPPool,NextHopConnector,TlsDomain,LastError,Data,CustomData";
+        public const string ConnectivityFields = "date-time,session,source,Destination,direction,description";
+        const string NoConnector = "00000000-0000-0000-0000-000000000000";
+
+        // A backlog builds up for four hours out of every 29 on every server, and a poison message sits in the poison queue for twenty minutes once in a while.
+        static bool Backlog(int s, int h) { return (h + 3 * s) % 29 >= 25; }
+
+        void QueueLog(int s, int h, DateTime hour)
+        {
+            var r = Rng(s, h, 8);
+            long h0 = new DateTimeOffset(hour).ToUnixTimeMilliseconds();
+            string me = _servers[s];
+            bool backlog = Backlog(s, h);
+            var lines = new List<Line>();
+            Func<long, string, string, string, string, string, string, string, int, int, int, string, string, string, string> queue =(t, id, status, type, domain, key, category, error, count, deferred, locked, a, b, c) =>
+            {
+                var cells = new string[22];
+                cells[0] = Iso(t); cells[1] = ((long)h * 1000 + lines.Count).ToString(Inv); cells[2] = "QUEUE"; cells[3] = id; cells[4] = status; cells[5] = type; cells[6] = domain; cells[7] = key;
+                cells[8] = count.ToString(Inv); cells[9] = deferred.ToString(Inv); cells[10] = locked.ToString(Inv); cells[11] = a; cells[12] = b; cells[13] = c;
+                cells[14] = category; cells[15] = "Normal"; cells[16] = "0"; cells[17] = NoConnector; cells[19] = error;
+                return Join(cells);
+            };
+            if (h % 24 == 0)
+            {
+                var start = new string[22];
+                start[0] = Iso(h0 + 1500); start[2] = "START"; start[20] = "Transport service started";
+                lines.Add(new Line(h0 + 1500, Join(start)));
+            }
+            for (int m = 0; m < 60; m++)
+            {
+                long t = h0 + m * 60000L + 640 + (m * 37) % 400;
+                int total = backlog ? 40 + (m * 7 + h * 3) % 160 : (m % 17 == 0 ? 1 + r.Next(0, 3) : 0);
+                int poison = h % 53 == 41 && m < 20 ? 1 : 0;
+                var summary = new string[22];
+                summary[0] = Iso(t); summary[2] = "SUMMARY";
+                summary[20] = "TotalMessageCount = " + (total + poison).ToString(Inv) + "; PoisonMessageCount = " + poison.ToString(Inv);
+                lines.Add(new Line(t, Join(summary)));
+                if (backlog && m % 5 == 0)
+                {
+                    int deferred = total - total / 4;
+                    lines.Add(new Line(t + 20, queue(t + 20, me + "\\" + (3000 + s), "Retry", "DnsConnectorDelivery", "fabrikam.example", "fabrikam.example::1:0:000000:0::0:0::False;", "External",
+                        "451 4.4.0 Primary target IP address responded with: \"421 4.4.2 Connection dropped\"", total, deferred, 0, "0", "0", (-1 - m / 5).ToString(Inv))));
+                    lines.Add(new Line(t + 30, queue(t + 30, me + "\\Submission", "Ready", "Undefined", "Submission", "(submission)::0:0:000000:0::0:0::False;", "Internal", "", total / 4, 0, total / 8, "3", "2", "1")));
+                }
+                else if (!backlog && total > 0 && m % 17 == 0)
+                    lines.Add(new Line(t + 30, queue(t + 30, me + "\\Submission", "Ready", "Undefined", "Submission", "(submission)::0:0:000000:0::0:0::False;", "Internal", "", total, 0, 0, "1", "1", "0")));
+            }
+            lines.Sort((a, b) => a.T.CompareTo(b.T));
+            string folder = System.IO.Path.Combine(ExchangeRoot(s), "TransportRoles", "Logs", "Hub", "QueueViewer");
+            string day = hour.ToString("yyyyMMdd", Inv);
+            Append(s, "Queue log", "day|" + s + "|queue", n => System.IO.Path.Combine(folder, "TRANSPORTQUEUE" + day + "-" + n.ToString(Inv) + ".LOG"),
+                new[] { "#Software: Microsoft Exchange Server", "#Version: 15.02.1544.004", "#Log-type: Transport Queue Log", "#Date: " + Iso(h0), "#Fields: " + QueueFields }, lines, 10L << 20);
+        }
+
+        void Connectivity(int s, int h, DateTime hour)
+        {
+            var r = Rng(s, h, 9);
+            long h0 = new DateTimeOffset(hour).ToUnixTimeMilliseconds();
+            string me = _servers[s];
+            var lines = new List<Line>();
+            Action<long, string, string, string, string, string> add = (t, id, source, dest, dir, text) =>
+                lines.Add(new Line(t, Iso(t) + "," + id + "," + source + "," + Csv(dest) + "," + dir + "," + Csv(text)));
+            if (h % 24 == 0) add(h0 + 1000, "", "Transport", "", "*", "service started; MaxConcurrentSubmissions=40; MaxConcurrentDeliveries=20; MaxSmtpOutConnections=1000");
+            string[] domains = { "fabrikam.example", "northwind.example", "relay.contoso.com" };
+            int sessions = Count(r, 100 * Weight(hour)) + (Backlog(s, h) ? 6 : 0);
+            long sid = ((long)s << 40) + ((long)h << 20) + 900000;
+            for (int i = 0; i < sessions; i++)
+            {
+                long t = h0 + (long)(r.NextDouble() * 3590000);
+                string dest = Backlog(s, h) && i % 2 == 0 ? domains[0] : domains[r.Next(domains.Length)];
+                string kind = dest == "relay.contoso.com" ? "SmartHostConnectorDelivery" : "DnsConnectorDelivery";
+                string id = (0x08DE100000000000L + sid++).ToString("X16", Inv);
+                int queue = Backlog(s, h) && dest == domains[0] ? 20 + r.Next(0, 150) : r.Next(1, 4);
+                add(t, id, "SMTP", dest, "+", kind + " " + G(r).ToString("D") + ";QueueLength=TQ=" + queue.ToString(Inv) + ";RN=" + r.Next(1, 4).ToString(Inv) + ";.");
+                add(t + 40, id, "SMTP", dest, ">", "Established connection to 203.0.113." + r.Next(2, 250).ToString(Inv));
+                if (r.NextDouble() < 0.08)
+                {
+                    add(t + 600, id, "SMTP", dest, "-", "Messages: 0 Bytes: 0 (Attempting next target)");
+                    string next = (0x08DE100000000000L + sid++).ToString("X16", Inv);
+                    add(t + 650, next, "SMTP", dest, "*", "Session Failover; previous session id = " + id + "; reason = SocketError");
+                    add(t + 900, next, "SMTP", dest, "-", "Messages: " + r.Next(1, 6).ToString(Inv) + " Bytes: " + r.Next(2000, 900000).ToString(Inv) + " ()");
+                }
+                else add(t + 300 + r.Next(0, 900), id, "SMTP", dest, "-", "Messages: " + r.Next(1, 6).ToString(Inv) + " Bytes: " + r.Next(2000, 900000).ToString(Inv) + " ()");
+            }
+            lines.Sort((a, b) => a.T.CompareTo(b.T));
+            string folder = System.IO.Path.Combine(ExchangeRoot(s), "TransportRoles", "Logs", "Hub", "Connectivity");
+            string day = hour.ToString("yyyyMMdd", Inv);
+            Append(s, "Connectivity log", "day|" + s + "|conn", n => System.IO.Path.Combine(folder, "CONNECTLOG" + day + "-" + n.ToString(Inv) + ".LOG"),
+                new[] { "#Software: Microsoft Exchange Server", "#Version: 15.02.1544.004", "#Log-type: Transport Connectivity Log", "#Date: " + Iso(h0), "#Fields: " + ConnectivityFields }, lines, 10L << 20);
+        }
     }
 }
 '@
@@ -891,6 +1220,7 @@ $o.Servers = [string[]]$names
 $o.Only = [string[]]@($Only | Where-Object { $_ } | ForEach-Object { $_.ToUpperInvariant() })
 foreach ($n in $o.Only) { if ($n -notin $names) { throw "-Only $n is not in -Server ($($names -join ', '))." } }
 $o.Days = $Days; $o.Scale = $Scale; $o.Users = $Users; $o.Seed = $Seed; $o.Profile = $Profile
+$o.MultiDevice = [bool]$MultiDevice; $o.TokenAccounts = [bool]$TokenAccounts; $o.TransportLogs = [bool]$TransportLogs
 if ($Profile -eq 'Decommission' -and $names.Count -lt 3) { throw '-Profile Decommission needs 3 servers or more (the last one idle, the one before it residual).' }
 $o.EndUtc = if ($PSBoundParameters.ContainsKey('End')) { $End.ToUniversalTime() } else { [DateTime]::UtcNow.AddHours(-1) }
 $generator = [ExlSim.Generator]::new($o)

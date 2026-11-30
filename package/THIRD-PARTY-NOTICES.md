@@ -8,7 +8,7 @@ The folder `lib\sqlite` contains unmodified binaries from nuget.org. Each file i
 
 | Component | Version | Upstream source | File in the package (file in the NuGet package) | SHA-256 of the file | License |
 |---|---|---|---|---|---|
-| Microsoft.Data.Sqlite.Core (Microsoft) | 10.0.12 | https://www.nuget.org/api/v2/package/Microsoft.Data.Sqlite.Core/10.0.12 | `Microsoft.Data.Sqlite.dll` (`lib/net8.0/Microsoft.Data.Sqlite.dll`) | `b98d957462be432895b00dccca012d3c127e118d3d4262418014b92c7bbd66cf` | MIT: https://github.com/dotnet/efcore/blob/main/LICENSE.txt |
+| Microsoft.Data.Sqlite.Core (Microsoft) | 10.0.15 | https://www.nuget.org/api/v2/package/Microsoft.Data.Sqlite.Core/10.0.15 | `Microsoft.Data.Sqlite.dll` (`lib/net8.0/Microsoft.Data.Sqlite.dll`) | `6db4849bbdfd10a8f675cbd30f188903b9e1c193894c9d30f84bdbc41442e202` | MIT: https://github.com/dotnet/efcore/blob/main/LICENSE.txt |
 | SQLitePCLRaw.core (Eric Sink) | 2.1.14 | https://www.nuget.org/api/v2/package/SQLitePCLRaw.core/2.1.14 | `SQLitePCLRaw.core.dll` (`lib/netstandard2.0/SQLitePCLRaw.core.dll`) | `e60e22452ba79c306a59ecc01a97c29bafe69d9fa612f40253852ed450ad27e8` | Apache-2.0: https://github.com/ericsink/SQLitePCL.raw/blob/master/LICENSE.TXT |
 | SQLitePCLRaw.provider.e_sqlite3 (Eric Sink) | 2.1.14 | https://www.nuget.org/api/v2/package/SQLitePCLRaw.provider.e_sqlite3/2.1.14 | `SQLitePCLRaw.provider.e_sqlite3.dll` (`lib/netstandard2.0/SQLitePCLRaw.provider.e_sqlite3.dll`) | `35a7fb876526e1f1de65d6fd8938f82dbc8e00efccd0ca58f364c68c26ba08a3` | Apache-2.0 |
 | SQLitePCLRaw.bundle_e_sqlite3 (Eric Sink) | 2.1.14 | https://www.nuget.org/api/v2/package/SQLitePCLRaw.bundle_e_sqlite3/2.1.14 | `SQLitePCLRaw.batteries_v2.dll` (`lib/netstandard2.0/SQLitePCLRaw.batteries_v2.dll`) | `29c9cf3060789066682ba5fbf81dea584563e6ab60b5d9861c73ba8b29ed1142` | Apache-2.0 |
@@ -19,7 +19,7 @@ SHA-256 of the NuGet packages themselves (the `.nupkg` downloaded from the URL a
 
 | Package | SHA-256 of the `.nupkg` |
 |---|---|
-| Microsoft.Data.Sqlite.Core 10.0.12 | `5e8ed353006dadf55d5c7f56d237321c20bb10c786262e6b25526756e1036332` |
+| Microsoft.Data.Sqlite.Core 10.0.15 | `56479098121b7d0feb2fed11bec4746b9ae4ae1410601ecb4a954c0b89f937c3` |
 | SQLitePCLRaw.core 2.1.14 | `699d899a12951f8a790cff8cfd03bc4bb4ca5b8b069f8fa3ca1e8d6a5c19360b` |
 | SQLitePCLRaw.provider.e_sqlite3 2.1.14 | `d870df546696a372330d592e462fa48d81dccd21ba38277495112905f2147869` |
 | SQLitePCLRaw.bundle_e_sqlite3 2.1.14 | `68b2e8062a383bdce8a0bccac87d19493d2797fd5f8d2745b464644bbc076a3b` |

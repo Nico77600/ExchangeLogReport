@@ -1,0 +1,8 @@
+#Software: Microsoft Internet Information Services 10.0
+#Version: 1.0
+#Date: @@T0@@
+#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status sc-bytes cs-bytes time-taken
+@@T40@@ 10.60.11.13 OPTIONS /Microsoft-Server-ActiveSync/Proxy/default.eas &Log=Ver1:161_HH:mail.contoso.example_SmtpAdrs:tokenuser%40contoso.example_Fet:38_Mbx:EXCH01.contoso.example_Cafe:EXCH02.CONTOSO.EXAMPLE_Dc:DC01.contoso.example_Budget:(A)Owner%3aSid%7eS-1-5-21-1-2-3-3607%7eEas%7efalse%2c 444 S-1-5-21-1-2-3-3607 10.60.11.13 Android-Mail/1.0 - 200 0 0 300 400 60
+@@T41@@ 10.60.11.13 POST /Microsoft-Server-ActiveSync/Proxy/default.eas Cmd=Ping&User=tokenuser2%40contoso.example&DeviceId=5aebfac0f20461f4&DeviceType=MobileMail&Log=Ver1:161_HH:mail.contoso.example_SmtpAdrs:tokenuser%40contoso.example_Fet:38_Mbx:EXCH01.contoso.example_As:Allowed 444 S-1-5-21-1-2-3-3607 10.60.11.13 MobileMail/0.1.0 - 200 0 0 300 400 60
+@@T42@@ 10.60.11.13 POST /Microsoft-Server-ActiveSync/Proxy/default.eas Cmd=Sync&User=tokenuser%40contoso.example&DeviceId=35f1914547153c16&DeviceType=MobileMail&Log=Ver1:161_HH:mail.contoso.example_SmtpAdrs:tokenuser2%40contoso.example_Fet:38_Mbx:EXCH01.contoso.example_As:Allowed 444 S-1-5-21-1-2-3-15601 10.60.11.13 MobileMail/0.1.0 - 200 0 0 300 400 60
+@@T43@@ 10.60.11.13 POST /Microsoft-Server-ActiveSync/Proxy/default.eas Cmd=Sync&DeviceId=legacy1&DeviceType=iPhone&Log=Ver1:161_HH:mail.contoso.example_SmtpAdrs:legacy1%40contoso.example_Fet:38 444 CONTOSO\legacy1 10.60.11.13 Apple-iPhone16C1/2201.1 - 200 0 0 300 400 60

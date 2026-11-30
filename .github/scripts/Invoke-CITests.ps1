@@ -25,6 +25,8 @@ $env:PATH = $runtime + ';' + $env:PATH
 if (-not $env:CI_MODULE_PATH) { throw 'The pinned CI module path is missing.' }
 Import-Module (Join-Path $env:CI_MODULE_PATH 'Pester\6.1.0\Pester.psd1') -RequiredVersion 6.1.0 -Force
 $testWork = Join-Path $root 'artifacts\ci-test-work'
+# A run starts from an empty work folder: what an earlier run left in it must not decide the result of this one.
+if (Test-Path -LiteralPath $testWork) { Remove-Item -LiteralPath $testWork -Recurse -Force }
 [void][IO.Directory]::CreateDirectory($testWork)
 $env:TEMP = $testWork
 $env:TMP = $testWork
@@ -38,6 +40,12 @@ $configuration.Run.Path = @(
         Join-Path $tests ($name + '.Tests.ps1')
     }
 )
+# Every other test file runs by its name: Storage.*.Tests.ps1 in a child process of their own (below); Page.*.Tests.ps1 (tagged Browser) and the
+# suites that need a package, a browser or a measured baseline only on demand.
+$onDemand = @('Serve.Package.Tests.ps1', 'Storage.Package.Tests.ps1', 'LegacyComparison.Tests.ps1', 'Serve.Page.Tests.ps1')
+$listed = @($configuration.Run.Path.Value | ForEach-Object { Split-Path $_ -Leaf })
+$byName = @(Get-ChildItem -LiteralPath $tests -Filter '*.Tests.ps1' -File | Where-Object { $_.Name -cnotin $listed -and $_.Name -cnotin $onDemand -and $_.Name -cnotlike 'Page.*' -and $_.Name -cnotlike 'Storage.*' } | Sort-Object Name | ForEach-Object FullName)
+$configuration.Run.Path = @($configuration.Run.Path.Value) + $byName
 $configuration.Run.Container = @(
     New-PesterContainer -Path (Join-Path $root 'tests\LegacyComparison.Tests.ps1') -Data @{
         WorkRoot = Join-Path $testWork ('legacy-comparison-' + [guid]::NewGuid().ToString('N'))
@@ -45,14 +53,18 @@ $configuration.Run.Container = @(
 )
 # The storage tool compiles the engine together with the storage sources; a process holds one compiled shape, so its suite
 # runs in a child process of the same packaged runtime.
-$storageRun = & (Join-Path $runtime 'pwsh.exe') -NoLogo -NoProfile -Command "`$ErrorActionPreference = 'Stop'; Import-Module '$(Join-Path $env:CI_MODULE_PATH 'Pester\6.1.0\Pester.psd1')' -RequiredVersion 6.1.0; `$r = Invoke-Pester -Path '$(Join-Path $tests 'Storage.Tests.ps1')' -PassThru -Output Normal; Write-Output ('STORAGE ' + `$r.PassedCount + ' ' + `$r.FailedCount); exit [int](`$r.Result -ne 'Passed')"
-$storageExit = $LASTEXITCODE
-$storageRun | Write-Host
+$storageTests = @(Join-Path $tests 'Storage.Tests.ps1') + @(Get-ChildItem -LiteralPath $tests -Filter 'Storage.*.Tests.ps1' -File | Where-Object Name -CNE 'Storage.Package.Tests.ps1' | Sort-Object Name | ForEach-Object FullName)
+$storageExit = 0
+foreach ($storageTest in $storageTests) {
+    $storageRun = & (Join-Path $runtime 'pwsh.exe') -NoLogo -NoProfile -Command "`$ErrorActionPreference = 'Stop'; Import-Module '$(Join-Path $env:CI_MODULE_PATH 'Pester\6.1.0\Pester.psd1')' -RequiredVersion 6.1.0; `$r = Invoke-Pester -Path '$storageTest' -PassThru -Output Normal; Write-Output ('STORAGE ' + `$r.PassedCount + ' ' + `$r.FailedCount); exit [int](`$r.Result -ne 'Passed')"
+    if ($LASTEXITCODE -ne 0) { $storageExit = $LASTEXITCODE }
+    $storageRun | Write-Host
+}
 $configuration.Run.PassThru = $true
 $configuration.Run.Exit = $false
 $configuration.Output.Verbosity = 'Normal'
 # The tests tagged Measurement measure the memory of fresh processes: they run last and alone, after every other test.
-$configuration.Filter.ExcludeTag = @('Measurement', 'Online')
+$configuration.Filter.ExcludeTag = @('Measurement', 'Online', 'Browser')
 $result = Invoke-Pester -Configuration $configuration
 $measurement = New-PesterConfiguration
 $measurement.Run.Path = $configuration.Run.Path.Value

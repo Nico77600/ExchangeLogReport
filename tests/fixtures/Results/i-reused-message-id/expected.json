@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "id": "i-reused-message-id",
+  "kind": "identity",
+  "source": "documented",
+  "description": "An application reuses one Message-ID for every mail: one row, three sendings, shown as different messages.",
+  "covers": [
+    "SeveralSendings",
+    "DifferentMessages"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111908-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<app-heartbeat@contoso.com>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 3,
+      "marks": [
+        "SeveralSendings",
+        "DifferentMessages"
+      ],
+      "marksValue": 3,
+      "recipients": [
+        {
+          "address": "carol@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "note": "The row shows the latest sending; each sending is its own block of the detail."
+    }
+  ],
+  "smtpSessions": []
+}

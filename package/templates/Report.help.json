@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "panels": {
+    "summary": "What this report says",
+    "howToRead": "How to read this report (1 minute)",
+    "coverage": "What the data covers",
+    "glossary": "Glossary",
+    "warnings": "Warnings",
+    "help": "Help",
+    "more": "More",
+    "less": "Less",
+    "search": "Search"
+  },
+  "terms": [
+    { "id": "source", "term": "Source", "aliases": [ "sources" ], "definition": "One kind of log of one server: HttpProxy, IIS, MAPI, ActiveSync, SMTP receive or send, message tracking.", "more": "" },
+    { "id": "front-end", "term": "Front end", "aliases": [ "front-end", "front ends", "front-ends" ], "definition": "The server that receives the request of the client. It checks the sign-in and passes the request on.", "more": "" },
+    { "id": "back-end", "term": "Back end", "aliases": [ "back-end", "back ends", "back-ends" ], "definition": "The server that holds the mailbox and does the work. One request goes through one front end, then one back end.", "more": "" },
+    { "id": "httpproxy", "term": "HttpProxy", "aliases": [], "definition": "The log of the front end: one line per client request. It is the main source for client access.", "more": "" },
+    { "id": "protocol", "term": "Protocol", "aliases": [ "protocols" ], "definition": "The way a client talks to the server: Mapi, Eas, Ews, Owa, Imap4, Pop3, Autodiscover.", "more": "" },
+    { "id": "mapi", "term": "MAPI", "aliases": [ "Mapi", "RpcHttp" ], "definition": "How Outlook for Windows talks to Exchange (MAPI over HTTP). RpcHttp is its older form, Outlook Anywhere.", "more": "" },
+    { "id": "eas", "term": "EAS (ActiveSync)", "aliases": [ "EAS", "ActiveSync", "Eas" ], "definition": "Exchange ActiveSync: how the mail application built into a phone or tablet talks to Exchange.", "more": "" },
+    { "id": "ews", "term": "EWS", "aliases": [ "Ews" ], "definition": "Exchange Web Services: used by Outlook for Mac, by calendar features of Outlook, and by applications that read mailboxes.", "more": "" },
+    { "id": "autodiscover", "term": "Autodiscover", "aliases": [], "definition": "The request a client makes to find its settings. Every Outlook does it, at start and from time to time.", "more": "" },
+    { "id": "owa-ecp", "term": "OWA / ECP", "aliases": [ "OWA", "ECP", "Owa" ], "definition": "Outlook in a browser (OWA) and the Exchange administration pages (ECP).", "more": "" },
+    { "id": "imap-pop", "term": "IMAP / POP", "aliases": [ "IMAP", "POP", "IMAP4", "POP3", "Imap4", "Pop3" ], "definition": "Two older ways to read a mailbox, used by some applications and devices. Their logs carry no authentication type.", "more": "" },
+    { "id": "client-session", "term": "Client session", "aliases": [ "client sessions" ], "definition": "What one device did for one account, until it stayed idle for 30 minutes.", "more": "" },
+    { "id": "device", "term": "Device", "aliases": [ "devices" ], "definition": "One phone, computer, browser or application that used an account. Each device card says how the tool recognised it.", "more": "" },
+    { "id": "device-id", "term": "Device ID", "aliases": [ "device IDs" ], "definition": "The identifier a phone or tablet gives to Exchange with ActiveSync. It stays the same when the device changes address.", "more": "" },
+    { "id": "authentication-type", "term": "Authentication type", "aliases": [ "authentication types", "Basic", "OAuth", "Negotiate" ], "definition": "How a client proved who it is: a password with every request (Basic), Windows authentication (Negotiate), or a token (OAuth, the modern way).", "more": "" },
+    { "id": "sid", "term": "SID", "aliases": [ "SIDs", "security identifier", "security identifiers" ], "definition": "A security identifier such as `S-1-5-21-...`: how Exchange names an account on its OAuth requests. The tool pairs it with the account from the logs.", "more": "" },
+    { "id": "probe", "term": "Probe", "aliases": [ "probes" ], "definition": "A test request sent by monitoring or by a load balancer. Probes are removed: they are not real usage.", "more": "" },
+    { "id": "recovered-unresolved", "term": "Recovered / Unresolved", "aliases": [ "Recovered", "Unresolved", "Recovered later" ], "definition": "Recovered: it failed, then the same user succeeded shortly after. Unresolved: no success followed.", "more": "" },
+    { "id": "smtp", "term": "SMTP", "aliases": [], "definition": "The language mail servers and applications use to send mail to each other.", "more": "" },
+    { "id": "protocol-log", "term": "Protocol log", "aliases": [ "protocol logs", "protocol logging" ], "definition": "The log of SMTP conversations, written only for connectors whose logging is set to Verbose.", "more": "" },
+    { "id": "message-tracking", "term": "Message tracking", "aliases": [], "definition": "The Exchange log of what happened to each message: received, expanded, sent, delivered, failed.", "more": "" },
+    { "id": "message-id", "term": "Message-ID", "aliases": [ "Message-IDs", "Message ID" ], "definition": "The identifier the sending application writes in a message. The report shows one row per Message-ID.", "more": "" },
+    { "id": "sending", "term": "Sending", "aliases": [ "sendings" ], "definition": "One entry of a message into your organization and everything that follows. An application can use one Message-ID for several sendings.", "more": "" },
+    { "id": "smtp-client", "term": "SMTP client", "aliases": [ "SMTP clients" ], "definition": "A machine that connects to a server to send mail: an application, a device, another mail server.", "more": "" },
+    { "id": "transaction", "term": "Transaction", "aliases": [ "transactions" ], "definition": "One message offered inside an SMTP conversation. One connection can carry several transactions, or none.", "more": "" },
+    { "id": "connector", "term": "Connector", "aliases": [ "connectors" ], "definition": "An Exchange setting that says how mail comes in (Receive connector) or goes out (Send connector).", "more": "" },
+    { "id": "smart-host", "term": "Smart host", "aliases": [ "smart hosts" ], "definition": "A mail server that a Send connector gives all its mail to, instead of finding the destination itself.", "more": "" },
+    { "id": "next-hop", "term": "Next hop", "aliases": [ "next hops" ], "definition": "The next server a message is sent to. When its logs are not collected, the report cannot see what happened after it.", "more": "" },
+    { "id": "edge", "term": "Edge", "aliases": [ "Edge Transport" ], "definition": "An Edge Transport server: an Exchange server placed between your organization and the internet. It has mail logs only.", "more": "" },
+    { "id": "relay", "term": "Relay", "aliases": [ "relays" ], "definition": "A machine that gives mail to Exchange for someone else, often without signing in: for example an application, a printer or a scanner.", "more": "" },
+    { "id": "authenticated-anonymous", "term": "Authenticated / Anonymous", "aliases": [ "Authenticated", "Anonymous" ], "definition": "SMTP: the client signed in with an account, or it did not. Anonymous is normal for mail from the internet and common for internal relays.", "more": "" },
+    { "id": "tls", "term": "TLS", "aliases": [], "definition": "The encryption of a connection. Without TLS, the mail travels in clear text between the two machines.", "more": "" },
+    { "id": "queue", "term": "Queue", "aliases": [ "queues" ], "definition": "Where a server keeps messages that wait to be sent or delivered.", "more": "" },
+    { "id": "delay-deferral", "term": "Delay (deferral)", "aliases": [ "deferral", "deferrals", "deferred" ], "definition": "A try that did not work for now. The message stays in a queue and the server tries again later.", "more": "" },
+    { "id": "back-pressure", "term": "Back pressure", "aliases": [ "back-pressure" ], "definition": "A protection of Exchange: when the server is short of disk or memory, it slows down or refuses incoming mail.", "more": "" },
+    { "id": "ndr", "term": "NDR (non-delivery report)", "aliases": [ "NDR", "NDRs", "non-delivery report", "non-delivery reports" ], "definition": "The message Exchange sends back to the sender to say that a message could not be delivered.", "more": "" },
+    { "id": "list-expansion", "term": "Distribution list expansion", "aliases": [ "expanded list", "list expansion" ], "definition": "Exchange replaces the address of a list by the addresses of its members. The list itself receives nothing.", "more": "" },
+    { "id": "moderation", "term": "Moderation", "aliases": [], "definition": "A message waits until a moderator approves or rejects it.", "more": "" },
+    { "id": "transport-rule", "term": "Transport rule", "aliases": [ "transport rules", "transport agent" ], "definition": "A rule set by an administrator that Exchange applies to mail in transit: reject, redirect, add a recipient, delete. A transport agent is the component of Exchange that applies such rules.", "more": "" },
+    { "id": "poison-message", "term": "Poison message", "aliases": [ "poison messages" ], "definition": "A message the server set aside because handling it made the transport service crash several times.", "more": "" }
+  ],
+  "howToRead": [
+    { "step": 1, "title": "Start with the servers.", "text": "One card per server, with a verdict: In use, Client access only, No real usage. Probes are already removed.", "tab": "overview" },
+    { "step": 2, "title": "Then the accounts.", "text": "Tab Users: one row per account. Click an account: its devices, then what each device did, in order.", "tab": "users" },
+    { "step": 3, "title": "Then the mail.", "text": "Tab Mail statistics for volumes and delays. Tab SMTP clients for the machines that send mail. Tab Messages for one message and its route.", "tab": "mailstats" },
+    { "step": 4, "title": "Follow one problem.", "text": "A red pill is a failure. Click the row, read its timeline from the oldest step, and click a red step to find its raw log lines.", "tab": "issues" }
+  ],
+  "howToReadClosing": "Every list reads the same way: one row is the thing named above the list. Type under a column to filter. Click a row for its detail. A word with a dotted line has an explanation: point at it, or open the Glossary. More: user guide, chapter \"Read a report in five minutes\".",
+  "captions": {
+    "sessions": { "short": "One row = what one device did for one account until it went idle.", "more": "" }
+  },
+  "summary": {
+    "read": {
+      "template": "**What was read:** the logs of {n} servers ({names}), from {first} to {last}.",
+      "gaps": "Days with data: {d} of the {p} calendar days of the period (the first and the last may be partial). Days without data: {g}.",
+      "complete": "Every day of the period has data."
+    },
+    "who": {
+      "template": "**Who uses them:** {u} accounts made {r} requests.",
+      "serves": "{server} serves {n} of them",
+      "nobody": "{server} serves nobody ({verdict})",
+      "none": "**Who uses them:** No account used these servers in the logs that were read.",
+      "edge": "**Who uses them:** This is an Edge server: it has mail logs only, no client access."
+    },
+    "clients": {
+      "template": "**With what:** {parts}.",
+      "mostly": "mostly {family} ({protocol})",
+      "mostlyNamed": "mostly {family}",
+      "phones": "{n} phones or tablets (ActiveSync)",
+      "phonesPassword": "{n} phones or tablets (ActiveSync), of which {b} still send a password",
+      "applications": "{n} applications (EWS)",
+      "smtpNoTls": "{n} SMTP clients send mail without TLS"
+    },
+    "mail": {
+      "template": "**Mail:** {m} messages; {in} received and {out} sent over SMTP; {x} refused.",
+      "none": "**Mail:** No mail log was read for these servers, so this report cannot say whether they carry mail."
+    },
+    "problems": {
+      "template": "**Problems:** {p} % of the client requests failed; {k} failures were not followed by a success: see Failed and slow requests.",
+      "templateNoTab": "**Problems:** {p} % of the client requests failed; {k} failures were not followed by a success.",
+      "none": "**Problems:** No failed client request in the logs that were read.",
+      "linkText": "Failed and slow requests"
+    },
+    "caution": "**Before you decide anything about {server}:** \"No real usage\" is evidence, not an authorisation. Check that its mail logging is on and that the period is long enough for monthly and quarterly jobs (user guide, chapter 4, step 6).",
+    "singular": [
+      [ "failures were not", "failure was not" ],
+      [ "calendar days", "calendar day" ],
+      [ "SMTP clients send mail", "SMTP client sends mail" ],
+      [ "still send a password", "still sends a password" ],
+      [ "phones or tablets", "phone or tablet" ],
+      [ "applications", "application" ],
+      [ "accounts", "account" ],
+      [ "requests", "request" ],
+      [ "messages", "message" ],
+      [ "servers", "server" ],
+      [ "days", "day" ]
+    ]
+  },
+  "coverage": {
+    "intro": "One line per server and kind of log. A gap is a time without any log line: the server was off, the log is not enabled, or those days are not collected yet. Read this before you read an absence as 'not used'.",
+    "legendData": "data collected",
+    "legendNoData": "no data",
+    "requested": "Requested period: {start} to {end} ({p} calendar days, the first and the last may be partial). Days with data: {d}.",
+    "firstLast": "First line: {first} ({firstWhere}). Last line: {last} ({lastWhere}).",
+    "gaps": "Days without data: {g} of the {p} calendar days of the period.",
+    "rowClientAccess": "{server} — client access",
+    "rowMail": "{server} — mail",
+    "kindClientAccess": "client access",
+    "kindMail": "mail",
+    "probesOnly": "(probes only)",
+    "systemOnly": "(system messages only)",
+    "sinceConnections": "Connections are counted since {date}.",
+    "sinceTls": "TLS details are recorded since {date}.",
+    "sinceCustomData": "Transport rule identifiers are recorded since {date}."
+  },
+  "emptyStates": {
+    "filters": "No {rows} match. Filters in use: {filters}. Remove a filter, or click Clear filters. Details are kept {n} days; this report starts {date}.",
+    "filtersNoRetention": "No {rows} match. Filters in use: {filters}. Remove a filter, or click Clear filters.",
+    "notCollected": "{tab}: nothing collected for {server}. Either nothing happened, or this log is off or was not read. The report cannot tell the two apart: check with `-Mode Status`.",
+    "noRealUsage": "{server} — No real usage. {n} client lines were read and all of them were probes. Mail logs: {m} lines, all system messages. Last real activity: none in the period.",
+    "moduleNotAvailable": "This part of the report is not available: {reason}. The rest of the report is complete.",
+    "timelineCut": "The picture shows the first {n} sessions only."
+  },
+  "chronology": {
+    "sessionStarted": "Started {start} from {address}, ended {end}, {n} requests.",
+    "longRunning": "long-running by design",
+    "longRunningHelp": "This request stays open on purpose while the client waits for news. Its duration is not a slowness.",
+    "firstActivity": "first activity of this account in the report",
+    "lastActivity": "last activity of this account in the report"
+  },
+  "health": {
+    "discoverOld": "The last Discover is {n} days old ({date}). Names of connectors and transport rules may have changed since. Run `.\\Run-Collector.cmd -Mode Discover` again.",
+    "discoverUnknown": "The logs name {n} connectors or transport rules that the last Discover does not know: {list}. Run `.\\Run-Collector.cmd -Mode Discover` again.",
+    "discoverNone": "Discover has not recorded the connectors, transport rules and Edge servers yet. Rejections show the identifier of the rule, and \"Sent to Edge\" is never shown. Run `.\\Run-Collector.cmd -Mode Discover` once with this version.",
+    "discoverRefused": "Discover could not read the {what}: your account may not run that command. The reports work without them.",
+    "taskOk": "Task \"{task}\": last run {time}, success. Next run {next}.",
+    "taskWarnings": { "text": "Task \"{task}\": the last run finished with warnings ({time}).", "todo": "Read the yellow lines in the log file of that day in `logs\\`." },
+    "taskFailed": { "text": "Task \"{task}\": the last run failed ({time}).", "todo": "Read the red line in the log file of that day in `logs\\`." },
+    "taskMissingCollector": { "text": "Task \"{task}\" does not exist on this computer. Nothing collects the logs by itself.", "todo": "Create it: user guide, chapter 3, step 3." },
+    "taskMissingElsewhere": { "text": "No task \"{task}\" on this computer. This is normal if the collection runs on another computer.", "todo": "" },
+    "taskDisabled": { "text": "Task \"{task}\" is disabled: it will not run.", "todo": "Enable it in Task Scheduler." },
+    "taskMissed": { "text": "Task \"{task}\" has not run for {h} hours.", "todo": "Open Task Scheduler and read its history." },
+    "taskNeverRan": { "text": "Task \"{task}\" has not run yet.", "todo": "Wait for its next run ({next}), or start it once by hand." },
+    "taskCodes": {
+      "0x80070002": { "text": "Task \"{task}\" could not start: the file it runs was not found. The folder of the tool was probably moved or renamed.", "todo": "Create the task again from the current folder (user guide, chapter 3, step 3)." },
+      "0x80070569": { "text": "Task \"{task}\" could not start: its account ({account}) is not allowed to run scheduled tasks on this computer. The right *Log on as a batch job* is missing or removed by a policy.", "todo": "Give this right to the account, or ask who manages the policies of this server. A task that runs as SYSTEM does not need it." },
+      "0xc000015b": { "text": "Task \"{task}\" could not start: its account ({account}) is not allowed to run scheduled tasks on this computer. The right *Log on as a batch job* is missing or removed by a policy.", "todo": "Give this right to the account, or ask who manages the policies of this server. A task that runs as SYSTEM does not need it." },
+      "0x8007052e": { "text": "Task \"{task}\" could not start: the user name or the password saved in the task is wrong. The password was probably changed.", "todo": "Open the task in Task Scheduler and enter the password again." }
+    },
+    "taskPolicyRefusal": { "text": "Windows refused to create the task: a policy of this computer does not allow it. Nothing was changed.", "todo": "Ask who manages the policies of this server to allow the task, or to create it for you with the command shown." },
+    "taskOtherCode": { "text": "Task \"{task}\": last result {hex} ({time}). The tool does not know this code.", "todo": "Search the code in the Microsoft documentation, and read the history of the task." }
+  }
+}

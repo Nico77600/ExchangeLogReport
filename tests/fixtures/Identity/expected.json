@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "source": "documented",
+  "description": "One security identifier per scenario. Evidence from a back-end log ranks after the anchor and the MAPI back end and never makes a SID ambiguous against them. Whether such a SID resolves to the address as logged or to the canonical account is left open: scenarios name the address.",
+  "frontEnd": "EXCH01",
+  "backEnd": "EXCH02",
+  "files": [
+    "EXCH01/Exchange/Logging/HttpProxy/Eas/HttpProxy_2026111910-1.LOG",
+    "EXCH01/Exchange/Logging/HttpProxy/Ews/HttpProxy_2026111910-1.LOG",
+    "EXCH01/Exchange/Logging/HttpProxy/Owa/HttpProxy_2026111910-1.LOG",
+    "EXCH02/inetpub/logs/LogFiles/W3SVC2/u_ex261119.log",
+    "EXCH02/Exchange/Logging/Ews/Ews_2026111910-1.LOG"
+  ],
+  "scenarios": [
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9001",
+      "case": 1,
+      "description": "ActiveSync back-end lines: the SID in cs-username and SmtpAdrs of the Log= field name one address.",
+      "expectedKind": "eas-mailbox",
+      "expectedAddress": "ghost@contoso.com",
+      "resolved": true
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9002",
+      "case": 2,
+      "description": "The value stops at the next _<Key>: token, not at the first underscore; the case of the address and of the SID does not matter.",
+      "expectedKind": "eas-mailbox",
+      "expectedAddress": "first_last@contoso.com",
+      "resolved": true
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9003",
+      "case": 3,
+      "description": "User= of the URL is written by the client and can be wrong: the hint is recorded, the resolution does not change.",
+      "expectedKind": "eas-mailbox",
+      "expectedAddress": "owner@contoso.com",
+      "resolved": true,
+      "hint": "other.person@contoso.com"
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9004",
+      "case": 4,
+      "description": "Two different SmtpAdrs for one SID.",
+      "expectedKind": null,
+      "expectedAddress": null,
+      "resolved": false
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9005",
+      "case": 5,
+      "description": "Anchor evidence contoso\\hank and SmtpAdrs h.ank@contoso.com for the same SID: resolved to the account, not ambiguous.",
+      "expectedKind": "anchor",
+      "expectedAddress": null,
+      "expectedAccount": "contoso\\hank",
+      "resolved": true
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9006",
+      "case": 6,
+      "description": "A Collection.IdentityMap entry names the account; the SmtpAdrs says another address.",
+      "expectedKind": "mapping",
+      "expectedAddress": null,
+      "expectedAccount": "contoso\\mapped",
+      "resolved": true,
+      "identityMap": {
+        "S-1-5-21-1004336348-1177238915-682003330-9006": "contoso\\mapped"
+      }
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9009",
+      "case": 9,
+      "description": "EWS: the back-end line has the same RequestId and names a UPN; the Smtp~ anchor is the target mailbox, not the caller.",
+      "expectedKind": "ews-backend",
+      "expectedAddress": "ews.user@contoso.com",
+      "resolved": true,
+      "requestId": "29e456da-064d-0284-78a7-9f1f557be697"
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9010",
+      "case": 9,
+      "description": "EWS: no back-end line carries the RequestId of the proxy line, so nothing is joined.",
+      "expectedKind": null,
+      "expectedAddress": null,
+      "resolved": false,
+      "requestId": "b2d836b4-4862-d2d6-1b3f-c5258b908d9f"
+    },
+    {
+      "sid": "S-1-5-21-1004336348-1177238915-682003330-9011",
+      "case": 9,
+      "description": "EWS: an application token without a user: the back-end line names nobody and is ignored.",
+      "expectedKind": null,
+      "expectedAddress": null,
+      "resolved": false,
+      "requestId": "540351e3-9b61-61c4-2851-0f7c91bbb076"
+    }
+  ]
+}

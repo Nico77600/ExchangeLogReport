@@ -1,9 +1,9 @@
 ---
 title: Exchange Log Report
 subtitle: User guide
-version: 3.1.0
+version: 3.2.0
 author: Nicolas Fabert
-updated: 2026-11-01
+updated: 2026-11-30
 ---
 
 # Exchange Log Report — User guide
@@ -18,7 +18,7 @@ updated: 2026-11-01
 | Database | One file, `data\ExchangeLogReport.sqlite`, next to the tool. It keeps 60 days of usage and 14 days of detail. The reports and the portal read it. |
 | Usage report | An HTML page: which servers are really used, by whom, with which clients and devices. |
 | Detailed report | An HTML page for troubleshooting: every client session, failed request and message of a period. |
-| Portal (Serve mode) | The Detailed report page in your browser, on this computer only, for the days you choose, without building a report first. |
+| Portal (`-Mode Portal`) | The Detailed report page in your browser, on this computer only, for the days you choose, without building a report first. |
 | Day bar | The row of buttons under the tiles of the portal (above the servers) that chooses the days: **1 day**, **3 days**, **7 days**, **Previous day**, **Next day**, **Jump to day**. |
 | Loaded / Remote | The pill next to a tab of the portal. **Loaded**: every row is in the page. **Remote**: more than 50,000 rows, read from the server as you scroll; filters and search still cover the whole period. |
 | Scheduled task | A Windows task that starts the tool by itself: every hour for the collection, every day or month for the reports. |
@@ -211,7 +211,7 @@ Each hourly run reads only the new lines: a few seconds. You never wait for it. 
 .\Run-Collector.cmd -Mode Status
 ```
 
-**You should see:** one line per server and per kind of log, with its dates of data and the noise removed. Below them, a line *Sent to external: on* with the e-mail domains the tool learnt as yours (*not yet* until your servers have delivered some mail).
+**You should see:** one line per server and per kind of log, with its dates of data and the noise removed. Below them, a line *Outside the organization: the tool can tell* with the e-mail domains the tool learnt as yours (*not yet* until your servers have delivered some mail, *not shown* when the list of your domains is full).
 
 **If not:**
 
@@ -297,6 +297,8 @@ The tool deletes a report folder only when you set `Report.RetentionDays` (defau
 
 **The Usage report** (the one you just made, and the monthly one) answers *is this server really used?* with one card per server. **The daily report** opens on the same cards for the last 24 hours, with the client sessions, the failed requests and the messages of the day: chapter 5 explains how to read them.
 
+Two tabs read the mail rather than the clients. **Mail statistics** gives the volumes of the period, the delivery times and the sizes, the connectors, the TLS versions, the domains and the relays; it shows no mailbox address unless you ask for it (`Report.MailStatistics.TopAddresses`). **Queues over time** shows how full the queues of each server were, from the queue log and the connectivity log of Exchange (sources `QueueLog` and `ConnectivityLog`, on by default); a server that has no queue log says so instead of drawing an empty chart. Their figures are explained in the [developer guide, 9.7 and 9.8](ExchangeLogReport-Guide.md#97-mail-statistics), and the page explains its words itself (chapter 12).
+
 ![Monthly report: five tiles, the last one Users on OAuth; EXCH04 has no real usage; EXCH03 is used by 7 users only (generated demonstration logs)](images/usage-decommission.png)
 
 In this example:
@@ -331,7 +333,7 @@ To look at that server only, for the last 30 days:
 
 - *Unknown* rows: no type in the log line. IMAP and POP have none; a logon that IIS refused (wrong password) has none either, so a row whose requests all failed is that case; and rows collected before version 3.0 have none (they stay until the retention removes them).
 - *OAuth possible: No* on `RpcHttp`: Outlook Anywhere cannot use OAuth. Move those clients to MAPI over HTTP.
-- A user shown as `s-1-5-21-...` with an orange **unresolved SID** pill: an account seen only with OAuth, that no password or OWA logon paired with its name yet. Click it: the **Identifiers** table shows its **Hints**, such as the account its device reported. If its status says *ambiguous*, two accounts claim it: check which one before naming it. Otherwise, put that pair in `config\ExchangeLogReport.identities.psd1` (`@{ 'S-1-5-21-...' = 'CONTOSO\erin' }`) and set `Collection.IdentityMapFile = '.\config\ExchangeLogReport.identities.psd1'`; the next collection merges it with the account.
+- A user shown as `s-1-5-21-...` with an orange **unresolved SID** pill: an account seen only with OAuth, that no password or OWA logon paired with its name yet, and that no ActiveSync or EWS back-end line names (an account that uses ActiveSync or EWS with a token shows as its address, for example `erin@contoso.com`, instead). Click it: the **Identifiers** table shows its **Hints**, such as the account its device reported. If its status says *ambiguous*, two accounts claim it: check which one before naming it. Otherwise, put that pair in `config\ExchangeLogReport.identities.psd1` (`@{ 'S-1-5-21-...' = 'CONTOSO\erin' }`) and set `Collection.IdentityMapFile = '.\config\ExchangeLogReport.identities.psd1'`; the next collection merges it with the account.
 - In the portal, the same answer is in the **Authentication** tab, and in the **Authentication** list of **Client sessions**.
 
 ![The Authentication tab (here in the portal, on 7 days), click 2: one row per protocol and authentication type with its users, clients and requests; OAuth in green, Basic in orange, OAuth possible Yes, No or empty for a protocol Microsoft's table does not name; the row Eas - Basic of click 3 circled (generated demonstration logs)](images/portal-authentication.png)
@@ -343,7 +345,7 @@ To look at that server only, for the last 30 days:
 *On EXCH01 · your administrator account · 10 minutes*
 
 > [!NOTE]
-> Report e-mail is disabled in the delivered configuration. `-SendMail` or `Mail.Enabled` enables it; `-SendMail:$false` suppresses it for one report. `-Mode MailTest` sends a test message independently of `Mail.Enabled`. Review the recipients before using either feature.
+> Report e-mail is disabled in the delivered configuration. `-SendMail` or `Mail.Enabled` enables it; `-SendMail:$false` suppresses it for one report. `-Mode MailCheck` sends a test message independently of `Mail.Enabled`. Review the recipients before using either feature.
 
 **Do — 1. Say where to send them.** Open the configuration again:
 
@@ -368,10 +370,12 @@ Mail = @{
 **Do — 2. Send a test message.**
 
 ```powershell
-.\Run-Collector.cmd -Mode MailTest
+.\Run-Collector.cmd -Mode MailCheck
 ```
 
 **You should see:** a green **Test message sent**, and the message in the mailbox of messaging-team@contoso.com.
+
+> `-Mode MailCheck` and `-Mode Portal` were called `-Mode MailTest` and `-Mode Serve` in earlier versions. A task or script that still uses an old name keeps working and prints a warning; the old names will be removed in 4.0 at the earliest.
 
 **If not:** the conversation with the SMTP server is shown, and the red line says why: name or certificate, port, account. See [Other e-mail settings](#other-e-mail-settings) below.
 
@@ -403,7 +407,7 @@ The daily e-mail gives the figures (with an **Authentication** line: the share o
 | Authentication | When | In the `Mail` section |
 |---|---|---|
 | `Anonymous` | A receive connector that accepts the collector by its address (the example above, or a relay connector). | Nothing else. |
-| `Basic` | An account and its password, sent only over TLS. | `Port = 587` and `CredentialScope = 'Computer'`, then save the account once from your window: `.\Run-Collector.cmd -Mode MailTest -Credential (Get-Credential 'CONTOSO\svc-elr-mail')`. With `'User'`, the file must be written by the account of the tasks, SYSTEM ([developer guide, 8.1](ExchangeLogReport-Guide.md#81-sending-the-report-by-e-mail)). |
+| `Basic` | An account and its password, sent only over TLS. | `Port = 587` and `CredentialScope = 'Computer'`, then save the account once from your window: `.\Run-Collector.cmd -Mode MailCheck -Credential (Get-Credential 'CONTOSO\svc-elr-mail')`. With `'User'`, the file must be written by the account of the tasks, SYSTEM ([developer guide, 8.1](ExchangeLogReport-Guide.md#81-sending-the-report-by-e-mail)). |
 | `Kerberos` | No password sent. On Exchange: port 587 (*Client Frontend*), with an account **that has a mailbox**: SYSTEM is refused (*Unable to proxy authenticated session*). | `Port = 587`, and save the account as for Basic. |
 
 The saved account is protected by Windows: only this computer (with `CredentialScope = 'Computer'`), or only the account that saved it, can read it. A self-signed certificate: set `CertificateThumbprint`. Every value: [developer guide, 8.1](ExchangeLogReport-Guide.md#81-sending-the-report-by-e-mail).
@@ -446,6 +450,8 @@ What the e-mail protects and what it does not: `StartTls` and `Tls` encrypt the 
 
 ![The Client sessions tab of a Detailed report: one row per session with its Outcome column; here the sessions that were not OK, found with -outcome:OK in Search all fields (generated demonstration logs)](images/report-client-sessions.png)
 
+To see everything one account did, click the **Users** tab and the row of Alice. The dialog opens with one **card per device**: A, B, C... from the most to the least active, each with what it did, its sessions and failures, its servers and the line **Identified by**. Under the cards, a **timeline** draws one line per device: a block is a session, a red diamond a session with failures. Click a card to keep only that device in the list and the timeline, then read **What happened, in order** below. A phone is one device whatever its address (it gives its own identifier); a computer is told apart by its address and its Outlook version, so a laptop that changes address appears as two devices.
+
 The report is in the folder `reports\ExchangeLogs_Detailed_<period>_<time>`, next to its CSV files.
 
 Above 200 MB of data (`Report.SingleFileMaxMB`), the folder also holds `ExchangeLogs_data`. The page reads it: keep the two together, and zip the page and the folder to send them. A tab that is too big for the computer that opens it says so and offers **Load anyway**.
@@ -465,6 +471,8 @@ Above 200 MB of data (`Report.SingleFileMaxMB`), the folder also holds `Exchange
 
 The picture shows another case, Bob's iPhone, read the same way: some requests failed (red dots), and the outcome is *Recovered* because the last ones worked.
 
+To open the session of a failure you saw on the timeline of the devices, click its block: the dialog of the session opens. In the list below the cards, the column **Device** says which device each session belongs to; **Failures only** keeps the sessions that had failures.
+
 A red dot is a failure. Read its line: the HTTP status, and the real result hidden behind an HTTP 200 in the back end (MAPI status, `DeviceNotProvisioned`, `UserDisabledForSync`).
 
 **Do:** click it. It shows everything kept for that request, and the command that finds its **raw lines** in the Exchange logs — click **Copy**, paste it in PowerShell:
@@ -481,22 +489,24 @@ Same three steps. Only the command of step 5 and the tab of step 6 change.
 .\Run-Collector.cmd -Range Last24Hours -ReportType Detailed -User bob@contoso.com
 ```
 
-Tab **Messages**: each message with its status per recipient. Click it: its route through every server, and the SMTP conversations. Mail refused during the SMTP conversation (relay denied, unknown recipient) says *Rejected (SMTP)*.
+Tab **Messages**: one row per message (Message-ID), with its final result: a coloured pill and a sentence ("Delivered to 3 mailboxes.", "Not delivered to 1 of 34: rejected by a transport rule. 33 delivered."). Click it: the result of each recipient, its route through every server, and the SMTP conversations. Mail refused during the SMTP conversation (relay denied, unknown recipient) says *Refused (SMTP)*.
 
-| Status | Meaning |
+| Result (pill) | Meaning |
 |---|---|
-| Delivered | Every recipient received the message in a collected mailbox server. |
-| Sent to external | Handed to a mail server outside your organization (the internet, a partner), which accepted it. What happens next is not in your logs. This is not a failure. |
-| Delivered and sent to external | Some recipients received it here; a mail server outside your organization accepted it for the others. |
-| Delivered and handed off | Some recipients received it here; the others were handed to a server whose logs are not collected (Exchange Online, an Edge, another Exchange server), or whose destination the logs do not prove to be outside your organization. |
-| Handed off outside collection | Every recipient was handed to a server whose logs are not collected, or whose destination the logs do not prove to be outside your organization; the tool cannot see the end of the route. This is not a failure. |
-| Suppressed (by design) | Exchange chose not to deliver it: out-of-office replies and automatic forwards that must not leave the organization, suppressed recipients, a distribution list that expanded to nobody. |
-| Dropped | Removed by a rule, a transport agent or another drop; the route says which. |
-| Failed, Deferred, Rejected | A delivery that failed, is waiting, or an SMTP conversation the server refused. |
+| Delivered | The recipient received the message in a collected mailbox server. |
+| Sent to next hop | The last thing the logs show is that the message was handed to a server whose logs are not collected (another Exchange server, an Edge, Exchange Online, a relay, the internet). The sentence names the host and the connector, and says "outside the organization" when the logs prove that the message left it. What happens next is not in your logs. This is not a failure. 3.1 called that proof *Sent to external*. |
+| Sent to Edge | The next server is an Edge Transport server of your organization (recorded by `-Mode Discover`). Its logs are not in this report: the report made on the Edge shows what happened next. |
+| No later event | Passed to a collected server with no event there, or received with nothing after it. |
+| Pending | Still in a queue, waiting for a moderator, or just received, at the end of the logs (the sentence gives its time). After two days (`Collection.MessageExpiryHours`) the result becomes *No later event*. |
+| Not delivered | Failed: the sentence says why (rejected by a transport rule, by the destination server or a moderator, recipient not found, mailbox full, not allowed, expired, deleted by a rule or agent, poison message) and quotes the text of the rule or the server. |
+| Not sent, by design | Exchange chose not to deliver it: out-of-office replies and automatic forwards that must not leave the organization, suppressed recipients, a distribution list with no member. |
+| Refused (SMTP) | The server refused the mail, asked the sender to try again later, or the sender left before the data. |
 
-After a recipient: *(Handed off)*, *(Sent to external)*, *(Suppressed)*, *(Expanded)* — a distribution list replaced by its members, not counted.
+A message that was sent several times with the same identifier shows its latest sending, says "Sent 3 times with this identifier", and shows each sending separately. A banner warns when the tool is not sure: an identifier used for different messages, steps it could not separate, two different ends for one recipient, a recipient list longer than what is stored. A non-delivery report and its original are two rows, linked both ways. The column *Status (3.1)* of the CSV keeps the word of the earlier version for one more version.
 
-The tool learns your own domains from the logs (the mail your servers deliver and send), with their sub-domains: `.\Run-Collector.cmd -Mode Status` lists them. A domain of yours that the logs have not shown yet, or a Send connector to a system inside your company (journaling, archiving, an internal relay), goes in `Collection.InternalDomains` or `Collection.InternalConnectors` of the configuration ([developer guide, 6.4](ExchangeLogReport-Guide.md#64-collection-storage-report-logging)); the next collection applies it. Mail to your own mailboxes in Exchange Online (hybrid) stays *Handed off*.
+After a recipient: its pill, except *Delivered*; *(Expanded)* follows a distribution list replaced by its members, not counted.
+
+The tool learns your own domains from the logs (the mail your servers deliver and send), with their sub-domains: `.\Run-Collector.cmd -Mode Status` lists them. A domain of yours that the logs have not shown yet, or a Send connector to a system inside your company (journaling, archiving, an internal relay), goes in `Collection.InternalDomains` or `Collection.InternalConnectors` of the configuration ([developer guide, 6.4](ExchangeLogReport-Guide.md#64-collection-storage-report-logging)); the next collection applies it. Mail to your own mailboxes in Exchange Online (hybrid) reads *Sent to next hop*, with "Exchange Online" in its sentence.
 
 **Many users failed on EXCH01 and EXCH02 yesterday afternoon**
 
@@ -561,6 +571,7 @@ The address in the browser holds a private access code, new at each start: never
 **If not:**
 
 - *The package could not be verified. Read the message above.* (the window waits for a key): a file of the package was changed, blocked or replaced. Extract the release ZIP again, unblock it (box at the top) and start the launcher again.
+- *This folder is restricted to administrators: start this command from an elevated console*: the permissions of `data` are set back to the administrators and SYSTEM ([developer guide, 5.2](ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)). Start the console as administrator. The portal asks Windows to open the browser without administrator rights; where it cannot, it opens none and says why ([developer guide, 5.6](ExchangeLogReport-Guide.md#56-protecting-the-database)).
 - No history yet: do steps 1 to 4 first.
 - A database written by an older version is refused: run one collection with this version, or prepare a **new** copy in the format of this version ([chapter 11](#11-database-maintenance-rare)). The portal never upgrades a database.
 
@@ -596,7 +607,7 @@ The line under the buttons repeats your choice: the days, the time zone (`Romanc
 
 ![The portal after a click on 7 days, with six numbered zones: 1 the tiles with Users on OAuth, 2 the day bar (1 day, 3 days, 7 days selected, Previous day, Next day, Jump to day, From, To, Server, User, Apply) with one button per day and its rows, 3 the four servers, 4 the activity by day, 5 the tabs at the bottom, Client sessions and Messages marked Remote, 6 Stop portal (generated demonstration logs)](images/portal-overview.png)
 
-**Do — 2. Click a tab:** **Client sessions**, **Failed and slow requests**, **Users**, **Operations**, **Authentication**, **Messages** or **SMTP clients**. They are the tabs of the Detailed report (chapter 5), with the same columns. Next to the number of rows of a tab, a pill says where the rows are:
+**Do — 2. Click a tab:** **Client sessions**, **Failed and slow requests**, **Users**, **Operations**, **Authentication**, **Mail statistics**, **Messages**, **SMTP clients** or **Queues over time**. They are the tabs of the Detailed report (chapter 5), with the same columns; **Mail statistics** and **Queues over time** are panels, not lists. Next to the number of rows of a tab, a pill says where the rows are:
 
 | Pill | Where the rows are | What works on the whole period |
 |---|---|---|
@@ -626,9 +637,9 @@ The line under the buttons repeats your choice: the days, the time zone (`Romanc
 
 ![A client session opened in the portal: the timeline, and the failed step Execute 500 open with the fields kept for that request and the command that finds its raw log line on EXCH01 (generated demonstration logs)](images/portal-session-timeline.png)
 
-**Do — 2. A message.** In **Messages**, click a row: its recipients, then its **Route** across the servers, in order. Read each step, not only the last status. To list the mail that left your organization, pick *Sent to external* or *Delivered and sent to external* in the list of values of the **Status** column.
+**Do — 2. A message.** In **Messages**, click a row. The top says what happened to the message and to each recipient. Under it, **What happened, step by step** lists the servers in the order the message travelled, with one sentence per step: read them from the first, not only the last. Click **Show technical details** to see the log events behind each sentence; the choice is remembered. A dashed block is a server whose logs are not collected, or a server outside your organization: the end of the route is there, and the report says no more. A yellow banner says when the tool is not sure whether the steps belong to one sending or two. To list the mail that was sent to a server you do not collect, pick *Sent to next hop* in the list of values of the **Result** column.
 
-**You should see:** those messages with a green status, and *(Sent to external)* after each recipient a mail server outside your organization accepted.
+**You should see:** a short pill for the result (green for *Delivered* and *Sent to next hop*, red for *Not delivered*), and under **What happened, step by step** one block for each server the message went through.
 
 ![One message opened in the portal: 23 recipients and the route, RECEIVE, EXPAND of a distribution list and DELIVER, with the agent step folded; Close, circled, returns to the list (generated demonstration logs)](images/portal-message-route.png)
 
@@ -674,7 +685,7 @@ The portal does **not refresh itself**. After the next collection, press **F5** 
 | *Package integrity: ...* and *The package could not be verified* at start | A file of the package was changed, blocked or replaced. Extract the release ZIP again (do not edit files under the package except `config\`), unblock it (box at the top), and start the launcher again. |
 | *HttpListener could not bind http://127.0.0.1:8765* at start | Another program uses that port on this computer. Start again on another port: `.\Start-Portal.cmd -Port 8766`. The launcher changes nothing in Windows (no firewall rule, no reservation). |
 
-The console prints one line for each request stopped by its time limit, for example `Serve: 504 /api/overview/servers after 60,012 ms (deadline 60 s)`.
+The console prints one line for each request stopped by its time limit, for example `Portal: 504 /api/overview/servers after 60,012 ms (deadline 60 s)`.
 
 How the portal works inside: [developer guide, chapter 15](ExchangeLogReport-Guide.md#15-the-portal).
 
@@ -706,6 +717,20 @@ Get-ScheduledTask -TaskName 'Exchange Log Report*' | Get-ScheduledTaskInfo | Sel
 
 `0xC000015B` (`3221225819`): the account of the task lacks *Log on as a batch job*. A source whose newest data is old has stopped writing, or its logs were moved: run step 2 again.
 
+You do not have to look at Task Scheduler yourself: `-Mode Status` ends with one line per task (*Exchange Log Report - collect*, *- daily report*, *- monthly report*) and one line for the free space of the disk that holds the database. Keep the data folder on a volume that Exchange (its queue database, its logs) and the system do not use. A collection prints the same lines only when something is wrong, and every report carries them in its header. They never change the result of a run.
+
+| What the line says | What to do |
+|---|---|
+| `Task "…": last run …, success.` | Nothing. |
+| `Task "…" does not exist on this computer. Nothing collects the logs by itself.` | Create it: [chapter 3, step 3](#3-set-up-once). On a computer that is not the collector, `No task "…" on this computer` is normal. |
+| `Task "…" is disabled` / `has not run for N hours` | Enable it in Task Scheduler, or open Task Scheduler and read its history. |
+| `could not start: the file it runs was not found` (`0x80070002`) | The folder of the tool was moved or renamed: create the task again from the current folder. |
+| `could not start: its account … is not allowed to run scheduled tasks` (`0x80070569`, `0xC000015B`) | Give the account the right *Log on as a batch job*, or ask who manages the policies of the server. A task that runs as SYSTEM does not need it. |
+| `could not start: the user name or the password saved in the task is wrong` (`0x8007052E`) | Open the task in Task Scheduler and enter the password again. |
+| `the last run failed` / `finished with warnings` | Read the red or yellow lines in the log file of that day in `logs\`. |
+| `The volume of the database … has … free, below Storage.MinFreeSpaceMB` | Free some space on that disk. A full disk stops the collection. |
+| `The last Discover is N days old` / `Discover has not recorded the connectors…` | Run `.\Run-Collector.cmd -Mode Discover` again. |
+
 ### The Data line of every report
 
 A report reads the database. The **Data** line under its banner says how fresh the data is, and whether the report reads the new log lines first:
@@ -730,7 +755,17 @@ Add `-Collect` to read the new lines first whatever the age of the data, `-NoCol
 .\Run-Collector.cmd -Mode Status
 ```
 
-**You should see:** the usual table. The first command after an update (this one, a report, even with `-NoCollect`, or the hourly collection) brings the database to the format of the new version, once. On a very large database this can take several minutes: try it first on a copy ([chapter 11, step 3](#11-database-maintenance-rare)).
+**You should see:** the usual table. The first command after an update (this one, a report, even with `-NoCollect`, or the hourly collection) brings the database to the format of the new version, once. On a very large database this can take several minutes: try it first on a copy ([chapter 11, step 3](#11-database-maintenance-rare)). The tool says what it is going to change, the size of the database and how long it expects the recomputation to take, then continues without asking anything; if it is stopped, the next command finishes the work.
+
+**From 3.1 to 3.2.** Replace the files of the tool, keep your `config` and `data` folders, then run the command above once.
+
+- **The database is upgraded once, by itself.** The time follows the number of messages stored: seconds for a small database, several minutes for a large one (in the tests of this version, five to ten minutes for a database of about 5 GB and one and a half million messages). The hourly task can do it too: it prints the same announcement, and the portal says that the data is pending until it has finished. The change cannot be undone: version 3.1 refuses the upgraded database (*This database uses a newer schema; no changes were made*), so keep a copy of `data\ExchangeLogReport.sqlite` (the file and its `-wal` file, or a copy made with the storage tool) if you may go back. The counters that did not exist before (SMTP connections without mail, the TLS cipher) start at the update; the reports say from which date.
+- **Two mode names changed.** `-Mode Serve` is `-Mode Portal` and `-Mode MailTest` is `-Mode MailCheck` (the former names). A task or a script with a former name keeps working and prints a warning; change it before version 4.0. The event 1000 of the Windows Application log now reads *Run started: mode Portal* (or *mode MailCheck*): change an alert that looks for the old text.
+- **The words of a message changed.** The final result of a message is now one of *Delivered*, *Sent to next hop*, *Sent to Edge*, *No later event*, *Pending*, *Not delivered*, *Not sent, by design* or *Refused (SMTP)*. What 3.1 called *Sent to external* is the sentence "outside the organization" of *Sent to next hop*. The Messages CSV keeps the old word in a column *Status (3.1)* for one more version: update a saved filter that uses an old word.
+- **The folders `data` and `logs` are locked down after a notice.** The tool names every account that would lose access and, seven days later, sets the permissions back to the administrators and SYSTEM (and the collector account). From then on `-Mode Report`, `-Mode Status`, `Database-Storage.cmd` and the portal need a console run as administrator. During the notice, list a backup or monitoring account that must keep its access in `Security.DataFolderAccounts`, or set `Security.DataFolderProtection` to `'Warn'` ([developer guide, 5.2](ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)).
+- **The saved mail password.** A credential file written by 3.1 is read, with a warning: write it again once with `.\Run-Collector.cmd -Mode MailCheck -Credential (Get-Credential)`. Version 3.1 cannot read the new file.
+- **New settings.** A configuration file of 3.1 loads unchanged. The new settings are optional and their defaults are listed in [developer guide, 6.4](ExchangeLogReport-Guide.md#64-collection-storage-report-logging): the queue and connectivity logs are read, the performance log is not, the new counters and the new report panels are on, a message still queued after 48 hours is shown as expired, Discover older than 30 days is a warning, the volume of the database is checked (1 GB, a warning), and the integrity ledger is on. The exit codes do not change.
+- **Run `-Mode Discover` once** after the update: it records the names of your transport rules, Send connectors and Edge servers that the reports use. The reports work without it, and say so.
 
 **If not:** *The database must be upgraded once for this version before it can be read, and a collection is running*: the hourly collection is working. The command waited 2 minutes for it. Run the command again when the collection has finished (a few minutes later).
 
@@ -747,6 +782,18 @@ Add a new server to the `Servers` block (step 1), then run step 2 again with you
 ```
 
 **If the protocol logs were moved in `web.config`:** the tool detects customized MAPI HTTP and HttpProxy folders too, including separate MAPI mailbox and address-book folders. It checks them again at every collection. A warning says which setting could not be read; a path you forced in the tool configuration remains the priority. A report with `-NoCollect` never reads these files.
+
+**Connector and transport rule names.** Discover also records the names of your transport rules and Send connectors, and your Edge Transport servers, so that a report can name the rule that rejected a message and say when a message was sent to an Edge. The next collection reads what Discover recorded. Names change over the months: when you rename a rule or add a connector, run Discover again. `-Mode Status` and the report tell you when the last Discover is older than 30 days (`Collection.DiscoverMaxAgeDays`), when the logs name a connector or a rule that the last Discover does not know, and when Discover could not read one of them (your account may not run that command: the reports work without it).
+
+**Run Discover every week (optional).** Discover needs the rights of the Exchange Management Shell: SYSTEM has none on a mailbox server, so no task does it unless you create one with an account that is a member of *View-Only Organization Management* (and has the *Log on as a batch job* right). The command asks for the password of the account once:
+
+```powershell
+$run = '\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\"'
+schtasks /Create /F /RU "CONTOSO\svc-elr" /RP * /RL LIMITED /TN "Exchange Log Report - discover" `
+    /SC WEEKLY /D SUN /ST 03:00 /TR "$run -Mode Discover"
+```
+
+On an Edge Transport server, the task can run as SYSTEM (`/RU SYSTEM`, without `/RP`). `-Mode Status` does not watch this task.
 
 ### Edge Transport server
 
@@ -805,12 +852,12 @@ Each report is written to a new folder under `reports\`, one per run, named afte
 | *The paths file was written on …* | The tool folder was copied from another computer: run `-Mode Discover` on this one. |
 | *No collection in the database yet* | Run `-Mode Collect` once (it reads the last 14 days), then schedule it every hour (step 3). |
 | *… more than 90 min (Report.MaxDataAgeMinutes) …* at every report | The hourly collection is not running: check the scheduled task (chapter 8). |
-| *The report was not sent by e-mail* | The reason follows (server not reachable, certificate not trusted, account refused, STARTTLS not offered). Run `-Mode MailTest` with the account of the task: it shows the SMTP conversation. |
+| *The report was not sent by e-mail* | The reason follows (server not reachable, certificate not trusted, account refused, STARTTLS not offered). Run `-Mode MailCheck` with the account of the task: it shows the SMTP conversation. |
 | *Package folder: … can change …* | The tool runs elevated and an account that is not an administrator can change its folder. Remove that write access ([developer guide, 5.2](ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)). The run goes on, unless `Security.RequireProtectedFolder` is `$true`. |
 | *Package integrity: The publisher root certificate is not trusted on this server …* | The server lacks the root certificate of the publisher. The package was accepted on the owner certificate and the signed file hashes. Install the root certificate, or accept the warning ([developer guide, 5.1](ExchangeLogReport-Guide.md#51-package-integrity)). |
 | *Servers[n].Name '…' is an IP address* / *was not found by the last -Mode Discover* | Write the name of the server, not an address, a UNC name or a path, and check its spelling (step 1). |
 | *The execution policy of this computer would not let the discovery helper run …* | `-Mode Discover` went on, after checking the owner signature. Avoid the warning: unblock the ZIP before you extract it, or make the owner certificate a trusted publisher ([developer guide, 5.4](ExchangeLogReport-Guide.md#54-the-execution-policy-and-hardened-servers)). |
-| *Mail credential file: … inherits the permissions of its folder* | The saved account can be read by other accounts. Save it again: `.\Run-Collector.cmd -Mode MailTest -Credential (Get-Credential 'CONTOSO\svc-elr-mail')`. |
+| *Mail credential file: … inherits the permissions of its folder* | The saved account can be read by other accounts. Save it again: `.\Run-Collector.cmd -Mode MailCheck -Credential (Get-Credential 'CONTOSO\svc-elr-mail')`. |
 | *… line(s) longer than 8 MB skipped* / *… match(es) of the regular expressions … exceeded the time limit twice …* | Exit code 2. A huge line was not read, or a pattern of the noise rules needed more than 2 seconds for a line, twice (after 10 such timeouts the pattern is dropped for the rest of the collection): [developer guide, 6.3](ExchangeLogReport-Guide.md#63-noise) and Annex A. |
 
 Anything else: [developer guide, Annex A — Troubleshooting](ExchangeLogReport-Guide.md#annex-a--troubleshooting).
@@ -818,7 +865,7 @@ Anything else: [developer guide, Annex A — Troubleshooting](ExchangeLogReport-
 <!-- icon: wrench -->
 ## 11. Database maintenance (rare)
 
-You need this chapter in two cases only: you want a **copy** of an older database in the format of this version without upgrading the original (one collection with this version upgrades the original itself), or you want to know what takes space in the database before deciding anything (a read-only audit). Daily use never needs it.
+You need this chapter in three cases only: you want a **copy** of an older database in the format of this version without upgrading the original (one collection with this version upgrades the original itself), you want to know what takes space in the database before deciding anything (a read-only audit), or you want to verify its integrity (step 4). Daily use never needs it.
 
 `Database-Storage.cmd` runs the storage commands in the PowerShell of the package. It starts in a few seconds (the engine and the storage sources are compiled in memory at each start), then works on files that you name. **The original database is never changed or replaced**: every copy is a new file, and every command refuses a destination or an output file that already exists. Without argument it prints the three usual commands.
 
@@ -829,6 +876,7 @@ Before you start:
 - A database that is being written has a second file next to it (`…sqlite-wal`): copy it with `--storage-copy` below, not with a plain file copy, which can miss the last writes.
 - Free space: keep three times the size of the database free on that disk. Files named `etilqs_*` left there after a crash are temporary files: delete them.
 - Nothing here changes the original database: every command writes a new file and refuses to overwrite one.
+
 ### 1 · Measure first (read-only)
 
 ```powershell
@@ -853,7 +901,7 @@ This compacts the copy and keeps its format. No saving is promised. A database t
 .\Database-Storage.cmd --storage-copy --database "D:\Review\Source.sqlite" --destination "D:\Review\Optimized.sqlite" --output "D:\Review\Optimized.audit.json" --confirm-copy --migrate --repack --vacuum
 ```
 
-`--migrate` brings the copy to the format of this version, and `--repack` compresses the long texts. The command checks the contents of the copy before it saves the destination, and writes the before and after audits in the `--output` file. Keep the source and the audits. Never point 2.x at a database prepared by this version.
+`--migrate` brings the copy to the format of this version (it accepts a database of any earlier format back to the first one of 2.0), and `--repack` compresses the long texts. The command checks the contents of the copy before it saves the destination, and writes the before and after audits in the `--output` file. On a large database it takes the time of the first collection after an update, plus the recomputation of the result of every stored message; the audit gives the time of each phase. Keep the source and the audits. **The copy cannot be opened by version 3.1 or older**, and neither can a database that a collection of this version has upgraded: that is why the copy is the safe way to try, while the original stays usable by the old version.
 
 **You should see:** the same kind of report as step 2, with `"success": true`; the new file `Optimized.sqlite` and its audit `Optimized.audit.json` are next to the source.
 
@@ -864,3 +912,30 @@ This compacts the copy and keeps its format. No saving is promised. A database t
 - a database that a collection is writing;
 - a database too old or too new for this version;
 - a check of the copy that did not match (nothing is left at the destination).
+
+### 4 · Verify the integrity of a database (optional)
+
+```powershell
+.\Database-Storage.cmd --verify-integrity --database "D:\Review\Optimized.sqlite"
+```
+
+**You should see:** exit code 0 when every seal of the ledger and every sealed row verifies. Exit code 2 and one sentence per finding otherwise. The command reads the whole database, read-only, at a lower priority: allow minutes on a large one. What the ledger proves and what it does not: [developer guide, 5.6](ExchangeLogReport-Guide.md#56-protecting-the-database).
+
+<!-- icon: book -->
+## 12. Read a report in five minutes
+
+You do not need to know Exchange to read the report. The page helps you in four ways.
+
+```steps
+Read the summary | The panel **What this report says** gives five sentences: what was read, who uses the servers, with what, the mail, the problems. A number that has a tab behind it is a link: click it.
+Follow the reading order | The panel **How to read this report** has four steps: the servers, then the accounts, then the mail, then one problem. It is open the first time you open a report in a browser and closed afterwards. The **Help** button in the header opens it again.
+Check what the data covers | The panel **What the data covers** has one line per server and kind of log, over the period you asked for. A gap is a time without any log line. Read it before you read an absence as *not used*.
+Look up a word | A word with a dotted line has an explanation: point at it, or press Tab to reach it. The **Glossary** button lists every word; the chapter *Words of the report*, below, is the same list.
+```
+
+> [!NOTE]
+> The first and last line of the data are not the period you asked for. The report says both: the period at the top of the page, and under *What the data covers* the days that have data. If a part of the period has no data, the sentence *What was read* says how many days.
+
+When a list is empty, the page says why: the filters that are on, the days the details are kept, or that nothing was collected for the server (check with `-Mode Status`).
+
+<!-- words-of-the-report -->

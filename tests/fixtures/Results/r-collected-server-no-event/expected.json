@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": "r-collected-server-no-event",
+  "kind": "result",
+  "source": "documented",
+  "description": "Hand-off to a collected server (its log folder exists) that has no event for the message.",
+  "covers": [
+    "CollectedServerNoEvent"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01",
+      "EXCH02"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG",
+    "EXCH02/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-collected-server-no-event.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "EndNotVisible",
+      "familyValue": 3,
+      "code": "CollectedServerNoEvent",
+      "codeValue": 300,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "CollectedServerNoEvent",
+          "codeValue": 300,
+          "family": "EndNotVisible",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:PassedToServer"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

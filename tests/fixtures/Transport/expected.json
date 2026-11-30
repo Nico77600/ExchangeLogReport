@@ -1,0 +1,251 @@
+{
+  "schema": 1,
+  "source": "documented",
+  "shapesSeenOnServer": true,
+  "note": "Header and row shapes are those seen on a Mailbox server; contents are synthetic. Whether QUEUE rows are written on a regular cadence under load has not been recorded. Columns are read by header name.",
+  "queueLog": {
+    "QueueLog/TRANSPORTQUEUE20261119-1.LOG": {
+      "eventIds": {
+        "START": 1,
+        "SUMMARY": 10,
+        "QUEUE": 7
+      },
+      "unknownEventIds": [],
+      "unknownColumns": [],
+      "summary": [
+        {
+          "timestamp": "2026-11-19T08:00:28.640Z",
+          "total": 0,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T08:01:28.640Z",
+          "total": 0,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T08:02:28.640Z",
+          "total": 2,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T08:03:28.640Z",
+          "total": 5,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T08:04:28.640Z",
+          "total": 12,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T08:05:28.640Z",
+          "total": 40,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T08:06:28.640Z",
+          "total": 80,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T08:07:28.640Z",
+          "total": 80,
+          "poison": 1
+        },
+        {
+          "timestamp": "2026-11-19T08:08:28.640Z",
+          "total": 35,
+          "poison": 1
+        },
+        {
+          "timestamp": "2026-11-19T08:09:28.640Z",
+          "total": 0,
+          "poison": 0
+        }
+      ],
+      "queues": [
+        {
+          "timestamp": "2026-11-19T08:02:28.700Z",
+          "queue": "EXCH01\\Submission",
+          "status": "Ready",
+          "messages": 2,
+          "deferred": 0,
+          "locked": 1,
+          "lastError": ""
+        },
+        {
+          "timestamp": "2026-11-19T08:05:28.720Z",
+          "queue": "EXCH01\\3001",
+          "status": "Retry",
+          "messages": 35,
+          "deferred": 35,
+          "locked": 0,
+          "lastError": "451 4.4.0 Primary target IP address responded with: \"421 4.4.2 Connection dropped\""
+        },
+        {
+          "timestamp": "2026-11-19T08:06:28.700Z",
+          "queue": "EXCH01\\Submission",
+          "status": "Ready",
+          "messages": 80,
+          "deferred": 0,
+          "locked": 1,
+          "lastError": ""
+        },
+        {
+          "timestamp": "2026-11-19T08:06:28.720Z",
+          "queue": "EXCH01\\3001",
+          "status": "Retry",
+          "messages": 75,
+          "deferred": 75,
+          "locked": 0,
+          "lastError": "451 4.4.0 Primary target IP address responded with: \"421 4.4.2 Connection dropped\""
+        },
+        {
+          "timestamp": "2026-11-19T08:07:28.720Z",
+          "queue": "EXCH01\\3001",
+          "status": "Retry",
+          "messages": 75,
+          "deferred": 75,
+          "locked": 0,
+          "lastError": "451 4.4.0 Primary target IP address responded with: \"421 4.4.2 Connection dropped\""
+        },
+        {
+          "timestamp": "2026-11-19T08:07:28.740Z",
+          "queue": "EXCH01\\Poison",
+          "status": "Ready",
+          "messages": 1,
+          "deferred": 0,
+          "locked": 0,
+          "lastError": ""
+        },
+        {
+          "timestamp": "2026-11-19T08:08:28.720Z",
+          "queue": "EXCH01\\3001",
+          "status": "Retry",
+          "messages": 30,
+          "deferred": 30,
+          "locked": 0,
+          "lastError": "451 4.4.0 Primary target IP address responded with: \"421 4.4.2 Connection dropped\""
+        }
+      ]
+    },
+    "QueueLog/unknown-events-and-columns.LOG": {
+      "eventIds": {
+        "SUMMARY": 2,
+        "CHECKPOINT": 1,
+        "QUEUE": 1
+      },
+      "unknownEventIds": [
+        "CHECKPOINT"
+      ],
+      "unknownColumns": [
+        "ExtraColumnA",
+        "ExtraColumnB"
+      ],
+      "summary": [
+        {
+          "timestamp": "2026-11-19T09:00:28.640Z",
+          "total": 3,
+          "poison": 0
+        },
+        {
+          "timestamp": "2026-11-19T09:02:28.640Z",
+          "total": 1,
+          "poison": 0
+        }
+      ],
+      "queues": [
+        {
+          "timestamp": "2026-11-19T09:01:30.000Z",
+          "queue": "EXCH01\\Submission",
+          "status": "Ready",
+          "messages": 3,
+          "deferred": 0,
+          "locked": 0,
+          "lastError": ""
+        }
+      ]
+    },
+    "QueueLog/hostile.LOG": {
+      "note": "Nothing here may fail the run: text stays text, numbers out of range and rows too short or with a bad time are counted as noise.",
+      "dataRowsWithValidTime": 5,
+      "rowsToCountAsNoise": [
+        "not a time",
+        "a row that is far too short,SUMMARY"
+      ],
+      "textsThatMustStayText": [
+        "<script>alert(1)</script>.example",
+        "<img src=x onerror=alert(1)>\"><b>bold</b> & more",
+        "=HYPERLINK(\"http://203.0.113.9/x\",\"click\")",
+        "@SUM(1+1)"
+      ]
+    }
+  },
+  "connectivityLog": {
+    "Connectivity/CONNECTLOG20261119-1.LOG": {
+      "sessions": [
+        {
+          "session": "08DF000000000001",
+          "destination": "exch02.contoso.com,exch03.contoso.com",
+          "deliveryType": "SmartHostConnectorDelivery",
+          "queueLength": 1,
+          "messages": 0,
+          "bytes": 0,
+          "failure": "Attempting next target"
+        },
+        {
+          "session": "08DF000000000002",
+          "destination": "exch02.contoso.com,exch03.contoso.com",
+          "failoverFrom": "08DF000000000001",
+          "failoverReason": "SocketError",
+          "messages": 1,
+          "bytes": 29662,
+          "failure": ""
+        },
+        {
+          "session": "08DF000000000003",
+          "destination": "fabrikam.example",
+          "deliveryType": "DnsConnectorDelivery",
+          "queueLength": 3,
+          "messages": 3,
+          "bytes": 182400,
+          "failure": ""
+        },
+        {
+          "session": "08DF000000000004",
+          "destination": "northwind.example",
+          "deliveryType": "DnsConnectorDelivery",
+          "queueLength": 42,
+          "messages": 0,
+          "bytes": 0,
+          "failure": "Unable to connect to the remote server"
+        },
+        {
+          "session": "08DF000000000005",
+          "destination": "shadowredundancy",
+          "deliveryType": "ShadowRedundancy",
+          "queueLength": null,
+          "messages": 2,
+          "bytes": 5120,
+          "failure": ""
+        }
+      ],
+      "transportRows": 1,
+      "unknown": {
+        "sources": [
+          "FutureSource"
+        ],
+        "directions": [
+          "?"
+        ],
+        "queueLengthNotANumber": [
+          "08DF000000000007"
+        ]
+      }
+    },
+    "Connectivity/hostile.LOG": {
+      "note": "Text stays text; rows too short, with a bad time or with a number out of range are noise."
+    }
+  }
+}

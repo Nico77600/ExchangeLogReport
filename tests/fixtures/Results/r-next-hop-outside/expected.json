@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "id": "r-next-hop-outside",
+  "kind": "result",
+  "source": "documented",
+  "description": "SENDEXTERNAL accepted by the remote server for a foreign recipient: the existing proof rule. Message 2 has no proof (own domain); message 3 has no acceptance.",
+  "covers": [
+    "NextHopOutside",
+    "NextHop"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-next-hop-outside.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "SentToNextHop",
+      "familyValue": 2,
+      "code": "NextHopOutside",
+      "codeValue": 201,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "partner@fabrikam.example",
+          "code": "NextHopOutside",
+          "codeValue": 201,
+          "family": "SentToNextHop",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:SentOutsideAccepted"
+      ],
+      "links": []
+    },
+    {
+      "messageId": "<r-next-hop-outside.2@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "SentToNextHop",
+      "familyValue": 2,
+      "code": "NextHop",
+      "codeValue": 200,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "NextHop",
+          "codeValue": 200,
+          "family": "SentToNextHop",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:HandedToUncollectedServer"
+      ],
+      "links": [],
+      "note": "The recipient is in an accepted domain of the organization: nothing proves that the mail left it."
+    },
+    {
+      "messageId": "<r-next-hop-outside.3@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "SentToNextHop",
+      "familyValue": 2,
+      "code": "NextHop",
+      "codeValue": 200,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "dan@northwind.example",
+          "code": "NextHop",
+          "codeValue": 200,
+          "family": "SentToNextHop",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:HandedToUncollectedServer"
+      ],
+      "links": [],
+      "note": "The remote answer is missing: no acceptance, no proof."
+    }
+  ],
+  "smtpSessions": []
+}

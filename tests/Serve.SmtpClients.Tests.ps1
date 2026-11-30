@@ -173,7 +173,7 @@ Describe 'SMTP clients: schema 11 gives the schema-10 answers' {
         } finally { $s.Dispose() }
         $m = [ExchangeLogReport.Store]::new($path, $false, 'synthetic')
         try {
-            Scalar $m "SELECT value FROM metadata WHERE key='schema_version';" | Should -Be 13
+            Scalar $m "SELECT value FROM metadata WHERE key='schema_version';" | Should -Be 14
             $m.VerifyServeRollups().SmtpClientsVerified | Should -BeTrue
             $r = Compare-Cases $m 6 400 'migrated'
             $r.Mismatches | Should -BeNullOrEmpty -Because ($r.Mismatches | Select-Object -First 5 | Out-String)
@@ -457,7 +457,7 @@ Describe 'SMTP clients and message_rollup: migration 10 to 11' {
         } finally { $s.Dispose() }
         $m = [ExchangeLogReport.Store]::new($path, $false, 'synthetic')
         try {
-            Scalar $m "SELECT value FROM metadata WHERE key='schema_version';" | Should -Be 13
+            Scalar $m "SELECT value FROM metadata WHERE key='schema_version';" | Should -Be 14
             [ServeFixtures]::DecodedRollup($m) | Should -BeExactly $rollup
             Scalar $m "SELECT seq FROM sqlite_sequence WHERE name='message_rollup';" | Should -BeGreaterOrEqual $sequence
             Scalar $m "SELECT COUNT(*) FROM sqlite_sequence WHERE name LIKE 'message_rollup%';" | Should -Be 1

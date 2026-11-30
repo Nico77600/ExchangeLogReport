@@ -36,6 +36,7 @@ internal sealed class StorageMaintenance(StorageOptions options)
 
     public static async Task<int> RunCliAsync(StorageOptions options)
     {
+        if (options.StorageMode == StorageMode.Verify) return StorageIntegrity.Run(options);
         try
         {
             var storage = new StorageMaintenance(options);
@@ -81,25 +82,29 @@ internal sealed class StorageMaintenance(StorageOptions options)
         using var source = new StorageSource(options.Database);
         using var sourceDb = StorageSafety.Open(options.Database, false);
         string? schema = StorageSafety.Metadata(sourceDb, "schema_version");
-        if (Store.SchemaVersion != "13" || schema is not ("6" or "7" or "8" or "9" or "10" or "11" or "12" or "13") ||
+        if (Store.SchemaVersion != "14" || schema is not ("6" or "7" or "8" or "9" or "10" or "11" or "12" or "13" or "14") ||
             !int.TryParse(schema, NumberStyles.None, CultureInfo.InvariantCulture, out int sourceVersion) ||
-            sourceVersion is < 6 or > 13)
-            throw new StorageFailure("This copy maintenance profile supports delivered schemas 6 through 13 only; future or unknown schemas are rejected before destination writes.");
-        // upgrade: any schema change of the copy (6 to 12 -> 13). rollupUpgrade: the derived tables are new (6/7 -> 13); a schema 8 to 12 source already
-        // owns them and only gets other indexes and triggers. fieldsUpgrade (< 10): the source_fields dictionary is new, the logical '#Fields' text of source_file
-        // is compared, not its storage form. clientsUpgrade (< 11): the SMTP client structures, the rollup dictionary and smtp_transaction.client_id are new, and
-        // an existing message_rollup (8 to 10) is compared through its decoded logical rows (codes, COALESCE of the member bounds) with ids unchanged.
-        // rulesUpgrade (8 to 12 -> 13): the tracking rollup rows are reconciled again by the current recipient rules (from 12: the identities with a SENDEXTERNAL
-        // event, with the rules of the external status); their rule columns are verified by exact recomputation instead of equality with the source, and the
-        // message_rollup sequence may advance (never go backwards). valuePreserved (11 or 12 -> 13): message_rollup_value keeps every row and id of the source,
-        // new texts are appended above the source maximum. upgrade12 (6 to 11 -> 13): the objects schema 12 added (mail flow per hour, span bounds) are new.
-        bool upgrade = options.Migrate && sourceVersion < 13;
+            sourceVersion is < 6 or > 14)
+            throw new StorageFailure("This copy maintenance profile supports delivered schemas 6 through 14 only; future or unknown schemas are rejected before destination writes.");
+        // upgrade: any schema change of the copy (6 to 13 -> 14). upgrade13 (6 to 12 -> 13): the changes of schema 13. rollupUpgrade: the derived tables are
+        // new (6/7 -> 14); a schema 8 to 13 source already owns them and only gets other indexes and triggers. fieldsUpgrade (< 10): the source_fields
+        // dictionary is new, the logical '#Fields' text of source_file is compared, not its storage form. clientsUpgrade (< 11): the SMTP client structures,
+        // the rollup dictionary and smtp_transaction.client_id are new, and an existing message_rollup (8 to 10) is compared through its decoded logical rows
+        // (codes, COALESCE of the member bounds) with ids unchanged. rulesUpgrade (8 to 12 -> 14): the tracking rollup rows are reconciled again by the
+        // current recipient rules (from 12: the identities with a SENDEXTERNAL event, with the rules of the external status); their rule columns are verified
+        // by exact recomputation instead of equality with the source, and the message_rollup sequence may advance (never go backwards). valuePreserved
+        // (11 or 12 -> 14): message_rollup_value keeps every row and id of the source, new texts are appended above the source maximum. upgrade12 (6 to 11 ->
+        // 14): the objects schema 12 added (mail flow per hour, span bounds) are new. schema14Upgrade (6 to 13 -> 14): the tables, columns and triggers of
+        // schema 14 are new; the columns added to existing tables are allowed and the tables are not part of the source comparison.
+        bool upgrade = options.Migrate && sourceVersion < 14;
+        bool upgrade13 = options.Migrate && sourceVersion < 13;
         bool upgrade12 = options.Migrate && sourceVersion < 12;
         bool rollupUpgrade = options.Migrate && sourceVersion < 8;
         bool fieldsUpgrade = options.Migrate && sourceVersion < 10;
-        bool hashUpgrade = upgrade && sourceVersion == 6;
+        bool hashUpgrade = upgrade13 && sourceVersion == 6;
         bool clientsUpgrade = options.Migrate && sourceVersion < 11;
         bool rulesUpgrade = options.Migrate && sourceVersion is >= 8 and < 13;
+        bool schema14Upgrade = upgrade;
         // shapeUpgrade (12 written before the covering indexes, with covering rollup indexes without events_count and kind, or without direction, servers and
         // the mail flow per hour): the copy gets the current ix_rollup_last, ix_rollup_status_last and ix_session_time, ix_msg_noid_flow, ix_event_resolution,
         // ix_usage_day_success, the mail flow per hour and the span bounds (two metadata rows, four triggers) at its writable open,
@@ -126,17 +131,21 @@ internal sealed class StorageMaintenance(StorageOptions options)
         long? valueMaxId = valuePreserved || rollupShapeUpgrade ? Scalar(sourceDb, "SELECT coalesce(max(id),0) FROM message_rollup_value;") : null;
         string[] spanMetadata = upgrade12 || rollupShapeUpgrade ? Store.ServeSpanMetadata : [];
         // The rules of the external status (schema 13) are derived from the copied tracking events and the stored rules: written by the migration.
-        string[] rulesMetadata = upgrade ? [MailFlowRules.DomainsKey, MailFlowRules.RulesKey] : [];
+        string[] rulesMetadata = upgrade13 ? [MailFlowRules.DomainsKey, MailFlowRules.RulesKey] : [];
+        // The keys schema 14 writes: the version of the rules, the state of the recomputation and the dates from which the new counters exist.
+        string[] schema14Metadata = schema14Upgrade ? [Store.RulesVersionKey, Store.RecomputeKey, Store.SmtpConnectionsSinceKey, Store.TlsDetailSinceKey, Store.CustomDataSinceKey, Store.DomainFromKey] : [];
         string[] excludedMetadata = (hashUpgrade ? new[] { "schema_version", "message_hash_algorithm" } :
-            upgrade ? new[] { "schema_version" } : Array.Empty<string>()).Concat(spanMetadata).Concat(rulesMetadata).ToArray();
+            upgrade ? new[] { "schema_version" } : Array.Empty<string>()).Concat(spanMetadata).Concat(rulesMetadata).Concat(schema14Metadata).ToArray();
         var sourceComparison = new LogicalComparison(hashUpgrade, excludedMetadata, [], rollupUpgrade) {
             RollupCodes = valuePreserved, RollupRulesMasked = rollupRecomputed, RollupSequenceAdvance = rollupRecomputed, RollupValueMaxId = valueMaxId
         };
         var targetComparison = sourceComparison with {
             AddedTables = (rollupUpgrade ? StorageRollupVerification.Tables : []).Concat(fieldsUpgrade ? [StorageRollupVerification.SourceFieldsTable] : [])
                 .Concat(clientsUpgrade ? [StorageRollupVerification.RollupValueTable, .. StorageRollupVerification.SmtpClientTables] : [])
-                .Concat(mailFlowUpgrade ? StorageRollupVerification.MailFlowTables : []).ToArray(),
-            FieldsDictionary = fieldsUpgrade, ClientId = clientsUpgrade, RollupCodes = valuePreserved || (upgrade && sourceVersion is >= 8 and < 11), AuthColumns = authUpgrade
+                .Concat(mailFlowUpgrade ? StorageRollupVerification.MailFlowTables : [])
+                .Concat(schema14Upgrade ? Store.Schema14Tables.Select(table => table[0]) : []).ToArray(),
+            FieldsDictionary = fieldsUpgrade, ClientId = clientsUpgrade, RollupCodes = valuePreserved || (upgrade && sourceVersion is >= 8 and < 11), AuthColumns = authUpgrade,
+            Schema14Columns = schema14Upgrade
         };
         // A repack opens the copy writable, which gives a schema-12 copy written before the covering indexes the final shape: that is a migration.
         if (options.Repack && !options.Migrate && (schema != Store.SchemaVersion || !sourceShape12))
@@ -236,6 +245,20 @@ internal sealed class StorageMaintenance(StorageOptions options)
                 StorageFingerprint.Compare(before, after, sourceComparison);
                 if (identityAdded && Scalar(staged, "SELECT count(*) FROM " + IdentityTable + ";") != 0)
                     throw new StorageFailure("The identity_map table added to the copy is not empty; no destination was published.");
+                if (schema14Upgrade)
+                {
+                    // What schema 14 adds holds nothing the source did not have: the counters and the history start empty, the columns added to the stored
+                    // rows are NULL, and every rollup row has its family. The hourly statistics and the result columns are verified by their own code
+                    // (StorageRollupVerification.VerifySchema14Derived).
+                    foreach (string added in new[] { "smtp_connection_hour", "smtp_tls_hour", "smtp_tls_dirty", "queue_metric", "queue_stat_5m", "queue_stat_hour",
+                        "transport_episode", "queue_nexthop_hour", "discover_snapshot", "discover_object" })
+                        if (Scalar(staged, "SELECT count(*) FROM " + added + ";") != 0)
+                            throw new StorageFailure("The table " + added + " added to the copy is not empty; no destination was published.");
+                    if (Scalar(staged, "SELECT count(*) FROM smtp_transaction WHERE tls_detail IS NOT NULL;") != 0 || Scalar(staged, "SELECT count(*) FROM message_event WHERE custom_data IS NOT NULL;") != 0)
+                        throw new StorageFailure("The columns added to the stored rows hold values the source did not have; no destination was published.");
+                    if (Scalar(staged, "SELECT count(*) FROM message_rollup WHERE family IS NULL;") != 0)
+                        throw new StorageFailure("A message_rollup row of the migrated copy has no result family; no destination was published.");
+                }
                 if (rollupRecomputed)
                 {
                     // The sequence row is left out of the digest: it exists on both sides or on neither, and it never goes backwards (URL ids are never reused).
@@ -250,9 +273,12 @@ internal sealed class StorageMaintenance(StorageOptions options)
                     throw new StorageFailure("The message_rollup_value dictionary of the migrated copy lost rows; no destination was published.");
                 if (upgrade && StorageSafety.Metadata(staged, "schema_version") != Store.SchemaVersion)
                     throw new StorageFailure("Schema migration did not produce schema " + Store.SchemaVersion + "; no destination was published.");
+                // The recomputation of the message rows ends inside the migration (the copy is opened with its upgrade completed).
+                if (schema14Upgrade && StorageSafety.Metadata(staged, Store.RecomputeKey) != "done")
+                    throw new StorageFailure("The recomputation of the message rows of the migrated copy did not finish; no destination was published.");
                 bool verifyRollups = sourceVersion >= 8 || upgrade;
-                int targetVersion = upgrade ? 13 : sourceVersion;
-                // A migrated copy must have the final schema-13 shape; a copy without --migrate keeps the shape of its source.
+                int targetVersion = upgrade ? 14 : sourceVersion;
+                // A migrated copy must have the final schema-14 shape; a copy without --migrate keeps the shape of its source.
                 if (verifyRollups) StorageRollupVerification.Verify(staged, targetVersion, preRelease: targetVersion == 12 && !options.Migrate && !sourceShape12);
                 if (rollupUpgrade) StorageRollupVerification.VerifyAddedSequence(staged, addedBookkeepingTables.Length != 0);
                 if (options.Migrate)
@@ -308,6 +334,7 @@ internal sealed class StorageMaintenance(StorageOptions options)
                                 valueMaxId!.Value.ToString(CultureInfo.InvariantCulture) + " may be added; no row of any other table changes" } : Array.Empty<string>())
                             .Concat(valuePreserved ? new[] { "message_rollup_value rows added by the schema-13 reconciliation (ids above the source maximum " + valueMaxId!.Value.ToString(CultureInfo.InvariantCulture) + ") only; every source row is compared by id and text" } : Array.Empty<string>())
                             .Concat(mailFlowUpgrade ? new[] { "added mail_flow_hour and mail_flow_dirty tables and their six triggers only (derived from the copied tracking events and SMTP transactions)" } : Array.Empty<string>())
+                            .Concat(schema14Upgrade ? new[] { "added smtp_connection_hour, smtp_tls_hour, smtp_tls_dirty, mail_stat_hour, mail_stat_dirty, mail_domain_hour, queue_metric, queue_stat_5m, queue_stat_hour, transport_episode, queue_nexthop_hour, discover_snapshot and discover_object tables, their automatic indexes and three triggers on message_rollup, and the columns smtp_transaction.tls_detail, message_event.custom_data and message_rollup.family, result, sendings and marks only (the counters and history verified empty, the added columns of the stored rows verified NULL)" } : Array.Empty<string>())
                             .Concat(identityAdded ? new[] { "added identity_map table and its index only (empty, verified COUNT(*) = 0)" } : Array.Empty<string>())
                             .Concat(authUpgrade ? new[] { sourceStep3
                                 ? "access_client rebuilt with the key column auth_type (every copied row has ''); client_session.auth_modes added (NULL); no row of any other table changes"

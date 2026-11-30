@@ -35,7 +35,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
 {
-    public sealed class ReportRequest
+    public sealed partial class ReportRequest
     {
         public long StartMs, EndMs, DetailCutoffMs;
         public TimeZoneInfo Zone = TimeZoneInfo.Utc;
@@ -45,6 +45,10 @@ namespace ExchangeLogReport
         public string OutputFolder, FilePrefix = "ExchangeLogs", CsvDelimiter = ";", TemplatePath;
         public string Title = "Exchange Server usage and troubleshooting", ToolVersion = "", Generated = "";
         public long RecoveryWindowMs = 1800000, SlowRequestMs = 5000;
+        // After this long a message that was still waiting is read as "no later event" instead of pending (Collection.MessageExpiryHours; the 2 days of Exchange).
+        public long MessageExpiryMs = 172800000L;
+        // Tracking events the result model does not know, by name, with their number (filled by the messages dataset; the report says so in its notes).
+        internal Dictionary<string, long> UnknownMessageEvents = new Dictionary<string, long>(StringComparer.Ordinal);
         // 0 = every row of every table in the HTML report; a value caps each table (CSV files are always complete).
         public int MaxHtmlRows;
         // Auto: one HTML file while the data to put in it is at most SingleFileMaxMB, else the page and a <FilePrefix>_data folder.
@@ -63,345 +67,15 @@ namespace ExchangeLogReport
         // no client access dataset, SMTP destinations added, Edge layout in the HTML file.
         public bool Edge;
         public string[] EdgeServers = new string[0];
+        // Panels of the report that the host switches (Report.Summary, Report.HowToRead, Report.Queues): the page opens with the summary, the how-to-read
+        // strip shows FirstVisit, Closed or Off, and the queue history is built unless Queues is false.
+        public bool Summary = true, Queues = true;
+        public string HowToRead = "FirstVisit";
+        // "Protocol|Action|Url" of the long-polling requests (Collection.LongRunningPatterns): the page names them in its help.
+        public string[] LongRunningPatterns = new string[0];
+        // The health of the collection host (shape of ext.health) as JSON text; null or empty when it was not read.
+        public string Health;
         internal ReportScratch Scratch;
-    }
-
-    /// <summary>
-    /// What the logs prove about the edge of the organization, for the "Sent to external" status of a recipient: the accepted domains learnt
-    /// from the tracking events (metadata mailflow_accepted_domains), and the rules the rows were written with (metadata mailflow_rules): the
-    /// Send connectors that stay inside (defaults and Collection.InternalConnectors), the domains configured as ours (Collection.InternalDomains),
-    /// the servers whose logs are collected (their names, and the addresses the logs show for them) and whether the set of learnt domains is
-    /// full. Every reader of the message status (collection, report, Serve, verification) reads the same stored rules, so a recomputation gives
-    /// the stored row. External false: no recipient is ever sent to external (a database of schema 12). Saturated: the set of learnt domains is
-    /// full, so it cannot be trusted to hold every domain of ours: no recipient is sent to external either.
-    /// </summary>
-    public sealed class MailFlowRules
-    {
-        public const int RulesVersion = 1;
-        /// <summary>At most this many learnt domains; a domain of a strong source that arrives when the set is full saturates it.</summary>
-        public const int MaxLearnedDomains = 4096;
-        /// <summary>The sender of an Originating event (the weakest source: a relay of applications is Originating too) is learnt only while the set holds fewer domains.</summary>
-        public const int MaxOriginatingDomains = 1024;
-        /// <summary>At most this many addresses of collected servers.</summary>
-        public const int MaxServerAddresses = 1024;
-        public const string DomainsKey = "mailflow_accepted_domains", RulesKey = "mailflow_rules", PendingKey = "mailflow_pending";
-        /// <summary>
-        /// The Send connectors of Exchange itself that hand a message to another transport service of the organization: the intra-organization
-        /// connector, the EdgeSync connector of an Edge into its site, the front-end proxy, and the connector the Hybrid Configuration Wizard
-        /// creates for Exchange Online (Outbound to Office 365 - GUID), whose recipients are mailboxes of the organization in the cloud.
-        /// </summary>
-        public static readonly string[] DefaultInternalConnectors = { "^Intra-Organization SMTP Send Connector$", "^EdgeSync - Inbound to ", "^Inbound Proxy ", "^Outbound to Office 365" };
-        const string SentToExternal = "Sent to external";
-
-        readonly SortedSet<string> _learned = new SortedSet<string>(StringComparer.Ordinal);
-        readonly SortedSet<string> _servers = new SortedSet<string>(StringComparer.Ordinal);
-        string[] _domains = new string[0], _connectors = new string[0], _defaults = DefaultInternalConnectors;
-        System.Text.RegularExpressions.Regex _internal;
-        int _addresses;
-        public bool External = true;
-
-        /// <summary>The rules of a database without the external status (schema 12 and older): every SENDEXTERNAL stays a hand-off.</summary>
-        public static MailFlowRules Off { get { return new MailFlowRules { External = false }; } }
-        internal static string SentToExternalStatus { get { return SentToExternal; } }
-
-        public string[] LearnedDomains { get { return _learned.ToArray(); } }
-        public int LearnedCount { get { return _learned.Count; } }
-        public string[] InternalDomains { get { return (string[])_domains.Clone(); } }
-        public string[] InternalConnectors { get { return (string[])_connectors.Clone(); } }
-        public string[] Servers { get { return _servers.ToArray(); } }
-        public int ServerCount { get { return _servers.Count; } }
-        /// <summary>The set of learnt domains is full: it may miss a domain of ours, so no recipient is sent to external.</summary>
-        public bool Saturated { get; private set; }
-        /// <summary>At least one domain is known as ours: without one, every recipient would look foreign, so none is sent to external.</summary>
-        public bool HasDomains { get { return _learned.Count + _domains.Length > 0; } }
-        /// <summary>The rules can name a recipient sent to external: on, not saturated, and at least one domain known.</summary>
-        public bool Active { get { return External && !Saturated && HasDomains; } }
-
-        /// <summary>A copy with the configured lists of a collection: the learnt domains and the saturation are kept, the servers only ever grow.</summary>
-        public MailFlowRules WithConfiguration(IEnumerable<string> internalDomains, IEnumerable<string> internalConnectors, IEnumerable<string> servers)
-        {
-            var copy = new MailFlowRules { External = External, Saturated = Saturated, _defaults = DefaultInternalConnectors, _addresses = _addresses };
-            foreach (var d in _learned) copy._learned.Add(d);
-            foreach (var s in _servers) copy._servers.Add(s);
-            foreach (var s in servers ?? new string[0]) { string k = ServerKey(s); if (k.Length > 0) copy._servers.Add(k); }
-            copy._domains = (internalDomains ?? new string[0]).Select(d => (d ?? "").Trim().TrimStart('@', '.').ToLowerInvariant()).Where(d => d.Length > 0)
-                .Distinct(StringComparer.Ordinal).OrderBy(d => d, StringComparer.Ordinal).ToArray();
-            copy._connectors = (internalConnectors ?? new string[0]).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.Ordinal).ToArray();
-            return copy;
-        }
-
-        /// <summary>A copy of these rules (same lists, domains, servers and state).</summary>
-        public MailFlowRules Copy() { var c = WithConfiguration(_domains, _connectors, null); c._defaults = _defaults; return c; }
-
-        /// <summary>
-        /// Adds a domain proved to be ours (lower case). strong: a DELIVER or Incoming RECEIVE recipient, or the sender of a STOREDRIVER event;
-        /// otherwise the sender of an Originating event, learnt only below MaxOriginatingDomains. A strong domain that arrives when the set is full
-        /// saturates it. True when the rules changed.
-        /// </summary>
-        internal bool Learn(string domain, bool strong = true)
-        {
-            if (string.IsNullOrEmpty(domain) || Saturated || _learned.Contains(domain)) return false;
-            if (_learned.Count >= MaxLearnedDomains)
-            {
-                if (!strong) return false;
-                Saturated = true;
-                return true;
-            }
-            if (!strong && _learned.Count >= MaxOriginatingDomains) return false;
-            _learned.Add(domain);
-            return true;
-        }
-
-        /// <summary>
-        /// The accepted domains a tracking event proves, strongest first: the recipients of a DELIVER (a mailbox here received it) and of an
-        /// Incoming RECEIVE (mail from outside addressed to us), the sender of a STOREDRIVER SUBMIT or RECEIVE (a mailbox here sent it), then the
-        /// sender of any other Originating event. Returns the number of changes.
-        /// </summary>
-        public int LearnFrom(string evt, string source, string sender, string recipients, string directionality)
-        {
-            int added = 0;
-            if (evt == "DELIVER" || (evt == "RECEIVE" && string.Equals(directionality, "Incoming", StringComparison.OrdinalIgnoreCase)))
-                foreach (var r in (recipients ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) if (Learn(DomainOf(r))) added++;
-            if (string.Equals(source, "STOREDRIVER", StringComparison.OrdinalIgnoreCase) && (evt == "SUBMIT" || evt == "RECEIVE"))
-            { if (Learn(DomainOf(sender))) added++; }
-            else if (string.Equals(directionality, "Originating", StringComparison.OrdinalIgnoreCase))
-            { if (Learn(DomainOf(sender), false)) added++; }
-            return added;
-        }
-
-        /// <summary>
-        /// The address of a collected server that a tracking event shows: its server-ip, when its server-hostname names the server that logged
-        /// the event or another collected server (the name and the address of one host). True when the address was added.
-        /// </summary>
-        public bool LearnServerAddress(string server, string serverHost, string serverIp)
-        {
-            if (string.IsNullOrWhiteSpace(serverIp) || string.IsNullOrWhiteSpace(serverHost) || _addresses >= MaxServerAddresses) return false;
-            System.Net.IPAddress ip;
-            if (!System.Net.IPAddress.TryParse(serverIp.Trim(), out ip)) return false;
-            string host = ServerKey(serverHost);
-            if (host != ServerKey(server) && !_servers.Contains(host)) return false;
-            if (!_servers.Add(ServerKey(serverIp))) return false;
-            _addresses++;
-            return true;
-        }
-
-        /// <summary>The domain of an address (lower case); null without a usable one (no '@', an address literal, a space or an angle bracket).</summary>
-        internal static string DomainOf(string address)
-        {
-            if (string.IsNullOrEmpty(address)) return null;
-            string a = address.Trim();
-            int at = a.LastIndexOf('@');
-            if (at < 1 || at == a.Length - 1) return null;
-            string d = a.Substring(at + 1).ToLowerInvariant();
-            if (d[0] == '[' || d[0] == '.' || d.IndexOfAny(new[] { ' ', '<', '>', ';', ',', '"', '\'', '\t' }) >= 0) return null;
-            System.Net.IPAddress ip;
-            if (System.Net.IPAddress.TryParse(d, out ip)) return null;
-            return d;
-        }
-
-        /// <summary>A domain or one of its parent domains is in the set (mail.contoso.com is in a set that holds contoso.com).</summary>
-        internal static bool InDomainSet(string domain, ICollection<string> set)
-        {
-            if (string.IsNullOrEmpty(domain) || set.Count == 0) return false;
-            for (string d = domain; ; )
-            {
-                if (set.Contains(d)) return true;
-                int dot = d.IndexOf('.');
-                if (dot < 0 || dot == d.Length - 1) return false;
-                d = d.Substring(dot + 1);
-            }
-        }
-
-        /// <summary>The accepted domains: a learnt or a configured one, exactly or as a parent domain.</summary>
-        public bool IsAcceptedDomain(string domain)
-        {
-            if (string.IsNullOrEmpty(domain)) return false;
-            if (InDomainSet(domain, _learned)) return true;
-            foreach (var d in _domains) if (domain == d || domain.EndsWith("." + d, StringComparison.Ordinal)) return true;
-            return false;
-        }
-
-        /// <summary>A recipient whose domain is known and not one of ours; false when its domain is unusable, no domain is known or the set is full.</summary>
-        internal bool IsForeign(string recipient)
-        {
-            if (Saturated || !HasDomains) return false;
-            string d = DomainOf(recipient);
-            return d != null && !IsAcceptedDomain(d);
-        }
-
-        /// <summary>A connector that stays inside: a default or configured one, or no connector at all (nothing is claimed from a missing field).</summary>
-        public bool IsInternalConnector(string connector)
-        {
-            if (string.IsNullOrWhiteSpace(connector)) return true;
-            if (_internal == null)
-                _internal = new System.Text.RegularExpressions.Regex(string.Join("|", _defaults.Concat(_connectors).Select(p => "(?:" + p + ")")),
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-            // A match that exceeds the time limit twice claims nothing: the connector is taken as one that stays inside.
-            for (int attempt = 0; attempt < 2; attempt++)
-            {
-                try { return _internal.IsMatch(connector); }
-                catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
-            }
-            return true;
-        }
-
-        internal bool IsCollected(string peer) { return !string.IsNullOrEmpty(peer) && _servers.Contains(peer); }
-
-        /// <summary>The name a server is compared by: the first label of a host name in lower case; an address as written.</summary>
-        internal static string ServerKey(string host)
-        {
-            if (string.IsNullOrWhiteSpace(host)) return "";
-            string h = host.Trim();
-            System.Net.IPAddress ip;
-            if (System.Net.IPAddress.TryParse(h, out ip)) return h.ToLowerInvariant();
-            return ReportBuilder.RouteBuilder.Short(h);
-        }
-
-        /// <summary>The next host of a SEND event: server-hostname, else server-ip.</summary>
-        internal static string PeerKey(string serverHost, string serverIp) { return ServerKey(string.IsNullOrWhiteSpace(serverHost) ? serverIp : serverHost); }
-
-        /// <summary>A reply that accepts the recipient: a 2xx SMTP code.</summary>
-        internal static bool Accepted(string reply)
-        {
-            if (string.IsNullOrEmpty(reply)) return false;
-            string r = reply.TrimStart();
-            return r.Length >= 3 && r[0] == '2' && char.IsDigit(r[1]) && char.IsDigit(r[2]) && (r.Length == 3 || !char.IsDigit(r[3]));
-        }
-
-        public string DomainsText() { return string.Join(";", _learned); }
-
-        public string RulesText()
-        {
-            var buffer = new System.Buffers.ArrayBufferWriter<byte>(256);
-            using (var w = new Utf8JsonWriter(buffer))
-            {
-                w.WriteStartObject();
-                w.WriteNumber("version", RulesVersion);
-                foreach (var list in new[] { new KeyValuePair<string, IEnumerable<string>>("defaultConnectors", _defaults), new KeyValuePair<string, IEnumerable<string>>("internalConnectors", _connectors),
-                    new KeyValuePair<string, IEnumerable<string>>("internalDomains", _domains), new KeyValuePair<string, IEnumerable<string>>("servers", _servers) })
-                {
-                    w.WriteStartArray(list.Key);
-                    foreach (var x in list.Value) w.WriteStringValue(x);
-                    w.WriteEndArray();
-                }
-                w.WriteBoolean("saturated", Saturated);
-                w.WriteEndObject();
-            }
-            return Encoding.UTF8.GetString(buffer.WrittenSpan);
-        }
-
-        /// <summary>
-        /// The rules of the two metadata texts (null: absent). Without rules text the defaults apply; an unreadable one gives no external status.
-        /// Rules of another rule version keep their learnt domains, servers and saturation with External false: the next collection writes them
-        /// again with the rules of this version, so the domains it learnt are not lost.
-        /// </summary>
-        public static MailFlowRules Parse(string rulesText, string domainsText)
-        {
-            var rules = new MailFlowRules();
-            foreach (var d in (domainsText ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) rules._learned.Add(d.Trim().ToLowerInvariant());
-            if (string.IsNullOrEmpty(rulesText)) return rules;
-            try
-            {
-                using (var doc = JsonDocument.Parse(rulesText))
-                {
-                    var root = doc.RootElement;
-                    Func<string, string[]> list = name => root.GetProperty(name).EnumerateArray().Select(e => e.GetString()).Where(x => x != null).ToArray();
-                    JsonElement flag;
-                    if (root.TryGetProperty("saturated", out flag) && flag.ValueKind == JsonValueKind.True) rules.Saturated = true;
-                    if (root.GetProperty("version").GetInt32() != RulesVersion)
-                    {
-                        rules.External = false;
-                        JsonElement servers;
-                        if (root.TryGetProperty("servers", out servers) && servers.ValueKind == JsonValueKind.Array)
-                            foreach (var e in servers.EnumerateArray()) if (e.ValueKind == JsonValueKind.String) rules._servers.Add(e.GetString());
-                        rules.CountAddresses();
-                        return rules;
-                    }
-                    rules._defaults = list("defaultConnectors");
-                    rules._connectors = list("internalConnectors");
-                    rules._domains = list("internalDomains");
-                    foreach (var s in list("servers")) rules._servers.Add(s);
-                    rules.CountAddresses();
-                    rules.IsInternalConnector("x");
-                }
-            }
-            catch (Exception e) when (e is JsonException || e is KeyNotFoundException || e is InvalidOperationException || e is ArgumentException || e is FormatException) { return Off; }
-            return rules;
-        }
-
-        void CountAddresses()
-        {
-            System.Net.IPAddress ip;
-            _addresses = _servers.Count(s => System.Net.IPAddress.TryParse(s, out ip));
-        }
-
-        /// <summary>The stored rules of a database, read with the command factory of the caller (its connection and transaction).</summary>
-        internal static MailFlowRules Read(Func<string, SqliteCommand> command)
-        {
-            string rules = null, domains = null;
-            using (var c = command("SELECT key,value FROM metadata WHERE key IN('" + RulesKey + "','" + DomainsKey + "');"))
-            using (var r = c.ExecuteReader())
-                while (r.Read())
-                {
-                    string v = r.IsDBNull(1) ? null : Convert.ToString(r.GetValue(1), CultureInfo.InvariantCulture);
-                    if (r.GetString(0) == RulesKey) rules = v; else domains = v;
-                }
-            return Parse(rules, domains);
-        }
-
-        /// <summary>
-        /// The domains and server addresses that a collection learnt and has not applied yet (metadata mailflow_pending, JSON): the collection
-        /// applies them once, at its end; one that was interrupted leaves them to the next. Empty lists when there are none.
-        /// </summary>
-        public static void ParsePending(string text, out string[] domains, out string[] servers)
-        {
-            string[] d = new string[0], s = new string[0];
-            if (!string.IsNullOrEmpty(text))
-                try
-                {
-                    using (var doc = JsonDocument.Parse(text))
-                    {
-                        var root = doc.RootElement;
-                        Func<string, string[]> list = name =>
-                        {
-                            JsonElement e;
-                            return root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out e) && e.ValueKind == JsonValueKind.Array
-                                ? e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray() : new string[0];
-                        };
-                        d = list("domains"); s = list("servers");
-                    }
-                }
-                catch (JsonException) { }
-            domains = d; servers = s;
-        }
-
-        public static string PendingText(IEnumerable<string> domains, IEnumerable<string> servers)
-        {
-            var buffer = new System.Buffers.ArrayBufferWriter<byte>(256);
-            using (var w = new Utf8JsonWriter(buffer))
-            {
-                w.WriteStartObject();
-                w.WriteStartArray("domains"); foreach (var d in domains) w.WriteStringValue(d); w.WriteEndArray();
-                w.WriteStartArray("servers"); foreach (var s in servers) w.WriteStringValue(s); w.WriteEndArray();
-                w.WriteEndObject();
-            }
-            return Encoding.UTF8.GetString(buffer.WrittenSpan);
-        }
-
-        /// <summary>Adds learnt domains and server addresses (the pending ones of an earlier collection), with the bounds of learning.</summary>
-        internal void AddLearnt(IEnumerable<string> domains, IEnumerable<string> servers)
-        {
-            foreach (var d in domains) Learn((d ?? "").Trim().ToLowerInvariant());
-            System.Net.IPAddress ip;
-            foreach (var s in servers)
-                if (!string.IsNullOrEmpty(s) && _addresses < MaxServerAddresses && System.Net.IPAddress.TryParse(s, out ip) && _servers.Add(s)) _addresses++;
-        }
-
-        /// <summary>The same rules and domains (the texts the metadata holds).</summary>
-        public bool SameAs(MailFlowRules other)
-        {
-            return other != null && External == other.External && RulesText() == other.RulesText() && DomainsText() == other.DomainsText();
-        }
     }
 
     /// <summary>Kinds: text, num, time (local seconds), list (string[]), steps (list of rows).</summary>
@@ -409,6 +83,8 @@ namespace ExchangeLogReport
     {
         public string Name, Kind;
         public bool Grid = true, Csv = true;
+        /// <summary>What the column holds (ColumnClass); a column added to a dataset by Dataset.Add has the class ColumnClasses lists for it.</summary>
+        public string Class = ColumnClass.None;
         public Column(string name, string kind) { Name = name; Kind = kind; }
     }
 
@@ -418,11 +94,11 @@ namespace ExchangeLogReport
         public List<Column> Columns = new List<Column>();
         public ReportRows Rows = new ReportRows();
         public bool Html = true;
-        internal long SessionsWithFailures, FailedSessionCount;
+        internal long SessionsWithFailures, FailedSessionCount, RefusedBeforeMessage;
         internal List<object[]> FailureSample = new List<object[]>();
         public Dataset(string name, string fileName) { Name = name; FileName = fileName; }
         internal Dataset(string name, string fileName, ReportScratch scratch) : this(name, fileName) { Rows = new ReportRows(scratch); }
-        public Column Add(string name, string kind) { var c = new Column(name, kind); Columns.Add(c); return c; }
+        public Column Add(string name, string kind) { var c = new Column(name, kind) { Class = ColumnClasses.Of(Name, name) }; Columns.Add(c); return c; }
     }
 
     public sealed class ReportFile { public string Path, Dataset; public long Rows, Bytes; }
@@ -456,6 +132,12 @@ namespace ExchangeLogReport
         /// <summary>HTML tables cut by Report.MaxHtmlRows, as "name (rows of total rows)"; empty when every row is in the page.</summary>
         public List<string> HtmlCutTables = new List<string>();
         public long StagedRows;
+        /// <summary>What the modules of the report contribute to its description, by module (the "ext" of the description): a module whose data could not be built holds {"available": false, "reason": ...}.</summary>
+        public Dictionary<string, object> Ext = new Dictionary<string, object>(StringComparer.Ordinal);
+        /// <summary>Problems that did not stop the report (a module that could not be built); the caller writes them to its log.</summary>
+        public List<string> Warnings = new List<string>();
+        /// <summary>The columns of every dataset of the report as written, by dataset name: name, kind, grid, CSV and class.</summary>
+        public Dictionary<string, Column[]> Schema = new Dictionary<string, Column[]>(StringComparer.Ordinal);
     }
 
     /// <summary>One kind of problem of a Detailed report and its first rows (e-mail summary).</summary>
@@ -502,10 +184,69 @@ namespace ExchangeLogReport
             }
         }
 
+        /// <summary>The report statements are stepped on the connection's own handle (the values the data reader gives, without its cost per value); tests turn it off to compare.</summary>
+        internal static bool RawReads = true;
+
+        static bool RawParameters(Dictionary<string, object> p)
+        {
+            if (p == null) return true;
+            foreach (var v in p.Values) if (v != null && !(v is long || v is int || v is string || v is double || v is DBNull)) return false;
+            return true;
+        }
+
         static IEnumerable<object[]> Rows(Store store, string sql, Dictionary<string, object> p)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             long n = 0;
+            if (RawReads && RawParameters(p))
+            {
+                SQLitePCL.sqlite3_stmt statement;
+                var handle = store.Connection.Handle;
+                int rc = SQLitePCL.raw.sqlite3_prepare_v2(handle, sql, out statement);
+                if (rc != SQLitePCL.raw.SQLITE_OK) throw new SqliteException(SQLitePCL.raw.sqlite3_errmsg(handle).utf8_to_string(), rc);
+                try
+                {
+                    if (p != null)
+                        foreach (var pair in p)
+                        {
+                            int at = SQLitePCL.raw.sqlite3_bind_parameter_index(statement, pair.Key);
+                            if (at == 0) continue;
+                            object v = pair.Value;
+                            if (v == null || v is DBNull) SQLitePCL.raw.sqlite3_bind_null(statement, at);
+                            else if (v is long) SQLitePCL.raw.sqlite3_bind_int64(statement, at, (long)v);
+                            else if (v is int) SQLitePCL.raw.sqlite3_bind_int64(statement, at, (int)v);
+                            else if (v is string) SQLitePCL.raw.sqlite3_bind_text(statement, at, (string)v);
+                            else SQLitePCL.raw.sqlite3_bind_double(statement, at, (double)v);
+                        }
+                    int width = SQLitePCL.raw.sqlite3_column_count(statement), transcript = -1;
+                    for (int i = 0; i < width; i++)
+                        if (string.Equals(SQLitePCL.raw.sqlite3_column_name(statement, i).utf8_to_string(), "transcript", StringComparison.OrdinalIgnoreCase)) transcript = i;
+                    while ((rc = SQLitePCL.raw.sqlite3_step(statement)) == SQLitePCL.raw.SQLITE_ROW)
+                    {
+                        var row = new object[width];
+                        for (int i = 0; i < width; i++)
+                        {
+                            switch (SQLitePCL.raw.sqlite3_column_type(statement, i))
+                            {
+                                case SQLitePCL.raw.SQLITE_INTEGER: row[i] = SQLitePCL.raw.sqlite3_column_int64(statement, i); break;
+                                case SQLitePCL.raw.SQLITE_FLOAT: row[i] = SQLitePCL.raw.sqlite3_column_double(statement, i); break;
+                                case SQLitePCL.raw.SQLITE_TEXT: row[i] = SQLitePCL.raw.sqlite3_column_text(statement, i).utf8_to_string(); break;
+                                case SQLitePCL.raw.SQLITE_BLOB: row[i] = Packed.Unpack(SQLitePCL.raw.sqlite3_column_blob(statement, i).ToArray()); break;
+                            }
+                        }
+                        if (transcript >= 0 && row[transcript] is string)
+                        {
+                            row[transcript] = SmtpAuth.RedactTranscript((string)row[transcript]);
+                            if (_steps != null) { _transcriptReads++; _transcriptBytes += ((string)row[transcript]).Length * 2L; }
+                        }
+                        n++;
+                        yield return row;
+                    }
+                    if (rc != SQLitePCL.raw.SQLITE_DONE) throw new SqliteException(SQLitePCL.raw.sqlite3_errmsg(handle).utf8_to_string(), rc);
+                }
+                finally { SQLitePCL.raw.sqlite3_finalize(statement); Timed(watch, n, sql); }
+                yield break;
+            }
             try
             {
                 using (var c = store.Command(sql, p))
@@ -515,8 +256,14 @@ namespace ExchangeLogReport
                     for (int i = 0; i < r.FieldCount; i++) if (string.Equals(r.GetName(i), "transcript", StringComparison.OrdinalIgnoreCase)) transcript = i;
                     while (r.Read())
                     {
-                        var row = new object[r.FieldCount];
-                        for (int i = 0; i < r.FieldCount; i++) row[i] = r.IsDBNull(i) ? null : Packed.Unpack(r.GetValue(i));
+                        int fields = r.FieldCount;
+                        var row = new object[fields];
+                        for (int i = 0; i < fields; i++)
+                        {
+                            object cell = r.GetValue(i);
+                            if (cell is DBNull) continue;
+                            row[i] = cell is byte[] ? Packed.Unpack(cell) : cell;
+                        }
                         // Transcripts stored before the AUTH payloads were removed at collection are cleaned when they are read.
                         if (transcript >= 0 && row[transcript] is string) row[transcript] = SmtpAuth.RedactTranscript((string)row[transcript]);
                         if (_steps != null && transcript >= 0 && row[transcript] is string)
@@ -553,14 +300,6 @@ namespace ExchangeLogReport
             if (_steps == null) return;
             string text = what.Length > 140 ? what.Substring(0, 140) + "..." : what;
             _steps.Add(new KeyValuePair<double, string>(watch.Elapsed.TotalSeconds, rows.ToString("N0", CultureInfo.InvariantCulture) + " rows: " + text));
-        }
-
-        static long L(object v) { return v == null ? 0 : Convert.ToInt64(v, CultureInfo.InvariantCulture); }
-
-        static string S(object v)
-        {
-            if (v is byte[]) return Packed.Text(v);
-            return v == null ? null : Convert.ToString(v, CultureInfo.InvariantCulture);
         }
 
         static T Get<T>(Dictionary<string, T> d, string key) where T : new()
@@ -755,9 +494,19 @@ namespace ExchangeLogReport
             var lastSeen = new Dictionary<string, object[]>(StringComparer.Ordinal);
             foreach (var r in rows("SELECT user, client_ip, user_agent FROM (SELECT user, client_ip, user_agent, ROW_NUMBER() OVER (PARTITION BY user ORDER BY last_ms DESC) AS rn" + usageWhere + ") WHERE rn = 1;"))
                 lastSeen[S(r[0])] = r;
+            // The families of the clients of an account are the ones of the clients dataset and of the device cards (protocol, user agent, device type);
+            // an account the clients table does not know keeps the family of the user agent of its daily usage.
             var clients = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
+            foreach (var r in rows("SELECT user, protocol, user_agent, device_type, SUM(requests)" + clientsWhere + " GROUP BY user, protocol, user_agent, device_type;"))
+            {
+                var c = Get(clients, S(r[0]));
+                string family = ClientFamily(S(r[1]), S(r[2]), S(r[3]));
+                long n; c.TryGetValue(family, out n); c[family] = n + L(r[4]);
+            }
+            var fromClients = new HashSet<string>(clients.Keys, StringComparer.Ordinal);
             foreach (var r in rows("SELECT user, user_agent, SUM(requests)" + usageWhere + " GROUP BY user, user_agent;"))
             {
+                if (fromClients.Contains(S(r[0]))) continue;
                 var c = Get(clients, S(r[0]));
                 string family = Identity.Client(S(r[1]));
                 long n; c.TryGetValue(family, out n); c[family] = n + L(r[2]);
@@ -910,6 +659,39 @@ namespace ExchangeLogReport
         /// <summary>Name of the file that marks a report folder written by this tool.</summary>
         public const string ReportMark = ".exl-report";
 
+        /// <summary>What a module of the report reads and writes: the datasets it may extend and the description it contributes to.</summary>
+        internal sealed class ReportContext
+        {
+            public Store Store; public ReportRequest Request; public ReportResult Result;
+            public List<Dataset> Sets;                           // the datasets of the report; a module may append columns or datasets
+            public Dictionary<string, object> Ext;               // serialised as "ext" of the description
+            public Func<long, object> Local; public string Day0, Day1;
+        }
+
+        // The modules of the report, implemented in their own files; without an implementation the calls are removed at compile time.
+        static partial void ContributeDevices(ReportContext x);
+        static partial void ContributeMailStatistics(ReportContext x);
+        static partial void ContributeQueues(ReportContext x);
+        static partial void ContributeOnboarding(ReportContext x);
+        static partial void ContributeHealth(ReportContext x);
+        // Last, on the finished datasets. Not guarded: an export that cannot be anonymised must not be written.
+        static partial void ApplyAnonymisation(ReportContext x);
+
+        /// <summary>
+        /// Runs one module. A module that throws leaves the report complete: its entry of the description says it is not available and the reason
+        /// is one warning of the result.
+        /// </summary>
+        internal static void RunContribution(ReportContext x, string module, Action contribute)
+        {
+            try { contribute(); }
+            catch (Exception error)
+            {
+                string reason = error.GetType().Name + ": " + Identity.Cap(error.Message, 300);
+                x.Ext[module] = new Dictionary<string, object>(StringComparer.Ordinal) { { "available", false }, { "reason", reason } };
+                x.Result.Warnings.Add("The " + module + " part of the report is not available (" + reason + ").");
+            }
+        }
+
         public static ReportResult Build(Store store, ReportRequest q)
         {
             if (q.MemoryBudgetMB < 64 || q.MemoryBudgetMB > 16384) throw new ArgumentOutOfRangeException("MemoryBudgetMB", "Report memory budget must be 64 to 16384 MB.");
@@ -963,6 +745,8 @@ namespace ExchangeLogReport
             errors.ThrowIfAny();
             return result;
         }
+
+        const int ContributionCacheKilobytes = 16384;
 
         static void Build(Store store, ReportRequest q, ReportResult result)
         {
@@ -1113,6 +897,8 @@ namespace ExchangeLogReport
                 }
                 if (q.Progress != null) q.Progress("Message journeys");
                 messageSet = BuildMessages(store, q, tu, su, ts, m.P, local);
+                if (q.UnknownMessageEvents.Count > 0)
+                    result.Notes.Add("The message tracking logs hold events this report does not know: " + string.Join(", ", q.UnknownMessageEvents.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal).Take(10).Select(x => x.Key + " (" + x.Value.ToString("N0", CultureInfo.InvariantCulture) + ")")) + ". They are shown by their name and do not change any result.");
                 smtpSet = BuildSmtp(store, q, su, ss, m.P, local);
                 smtpSet.Html = false;
             }
@@ -1155,31 +941,74 @@ namespace ExchangeLogReport
                 sets.Add(smtpClientSet);
                 if (q.Detailed) { sets.Add(sessionSet); sets.Add(issues); sets.Add(messageSet); sets.Add(smtpSet); }
             }
+            var context = new ReportContext { Store = store, Request = q, Result = result, Sets = sets, Ext = result.Ext, Local = local, Day0 = d0, Day1 = d1 };
+            // The contributions read the store through a small page cache: what the datasets cached is released first.
+            store.Exec("PRAGMA shrink_memory;");
+            store.Exec("PRAGMA cache_size=-" + Math.Min(ContributionCacheKilobytes, q.DatabaseCacheMB * 1024).ToString(CultureInfo.InvariantCulture) + ";");
+            try
+            {
+                RunContribution(context, "devices", () => ContributeDevices(context));
+                RunContribution(context, "mailStatistics", () => ContributeMailStatistics(context));
+                RunContribution(context, "queues", () => ContributeQueues(context));
+                RunContribution(context, "onboarding", () => ContributeOnboarding(context));
+                RunContribution(context, "health", () => ContributeHealth(context));
+            }
+            finally { store.Exec("PRAGMA cache_size=-" + (q.DatabaseCacheMB * 1024).ToString(CultureInfo.InvariantCulture) + ";"); }
+            ApplyAnonymisation(context);
+            foreach (var d in sets) result.Schema[d.Name] = d.Columns.ToArray();
             foreach (var d in sets) result.Counts[d.Name] = d.Rows.Count;
             if (q.Detailed) result.Highlights = BuildHighlights(q, unresolvedDetail, sessionSet, smtpClientSet, smtpDestinationSet, authenticationSet);
+            if (q.Anonymise) AnonymiseHighlights(context);
             if (sessionSet != null && sets.Contains(sessionSet))
                 result.Counts["sessionsWithFailures"] = sessionSet.SessionsWithFailures;
-            if (q.WriteCsv)
+            if (messageSet != null && sets.Contains(messageSet))
+                result.Counts["messagesRefusedSmtp"] = messageSet.RefusedBeforeMessage;
+            // The rows of a dataset that is also written to the HTML report are read once: the CSV file is written by the pass over the same rows.
+            Func<Dataset, string> csvPath = d => Path.Combine(q.OutputFolder, q.FilePrefix + "-" + d.FileName + ".csv");
+            Dictionary<string, CsvSink> csvOfHtml = null;
+            var csvFiles = new Dictionary<string, ReportFile>(StringComparer.Ordinal);
+            ReportFile accessFile = null;
+            try
             {
-                if (q.Progress != null) q.Progress("CSV exports");
-                var csvWatch = System.Diagnostics.Stopwatch.StartNew();
-                foreach (var d in sets)
+                if (q.WriteCsv)
                 {
-                    var file = WriteCsv(d, Path.Combine(q.OutputFolder, q.FilePrefix + "-" + d.FileName + ".csv"), q.CsvDelimiter);
-                    result.Files.Add(file);
-                    result.Counts[d.Name] = file.Rows;
+                    if (q.Progress != null) q.Progress("CSV exports");
+                    var csvWatch = System.Diagnostics.Stopwatch.StartNew();
+                    if (q.WriteHtml) csvOfHtml = new Dictionary<string, CsvSink>(StringComparer.Ordinal);
+                    foreach (var d in sets)
+                    {
+                        if (csvOfHtml != null && d.Html) csvOfHtml[d.Name] = new CsvSink(d, csvPath(d), q.CsvDelimiter);
+                        else csvFiles[d.Name] = WriteCsv(d, csvPath(d), q.CsvDelimiter);
+                    }
+                    Timed(csvWatch, sets.Where(x => csvFiles.ContainsKey(x.Name)).Sum(x => (long)x.Rows.Count), "CSV files of the datasets");
+                    string accessPath = Path.Combine(q.OutputFolder, q.FilePrefix + "-ClientAccess-Daily.csv");
+                    // The daily client access file is read from the database, not from the datasets: an anonymised export does not write it.
+                    if (!q.Edge && !q.Anonymise) accessFile = WriteAccessCsv(store, accessPath, q.CsvDelimiter, "SELECT day, server, user, mailbox, protocol, requests, successes, client_errors, server_errors, slow, bytes_in, bytes_out, CASE WHEN requests > 0 THEN total_ms / requests END, max_ms, first_ms, last_ms, client_ip, user_agent" + usageWhere + " ORDER BY day, server, user, protocol;", a.P, zone);
                 }
-                Timed(csvWatch, sets.Sum(x => (long)x.Rows.Count), "CSV files of the datasets");
-                string accessPath = Path.Combine(q.OutputFolder, q.FilePrefix + "-ClientAccess-Daily.csv");
-                if (!q.Edge) result.Files.Add(WriteAccessCsv(store, accessPath, q.CsvDelimiter, "SELECT day, server, user, mailbox, protocol, requests, successes, client_errors, server_errors, slow, bytes_in, bytes_out, CASE WHEN requests > 0 THEN total_ms / requests END, max_ms, first_ms, last_ms, client_ip, user_agent" + usageWhere + " ORDER BY day, server, user, protocol;", a.P, zone));
+                ReportFile htmlFile = null;
+                if (q.WriteHtml)
+                {
+                    if (q.Progress != null) q.Progress("HTML compression");
+                    result.HtmlPath = Path.Combine(q.OutputFolder, q.FilePrefix + ".html");
+                    var htmlWatch = System.Diagnostics.Stopwatch.StartNew();
+                    htmlFile = WriteHtml(store, q, sets, result, result.HtmlPath, csvOfHtml, csvFiles);
+                    Timed(htmlWatch, sets.Where(x => x.Html).Sum(x => q.MaxHtmlRows > 0 ? (long)Math.Min(x.Rows.Count, q.MaxHtmlRows) : x.Rows.Count), "HTML file");
+                }
+                if (q.WriteCsv)
+                {
+                    foreach (var d in sets)
+                    {
+                        var file = csvFiles[d.Name];
+                        result.Files.Add(file);
+                        result.Counts[d.Name] = file.Rows;
+                    }
+                    if (accessFile != null) result.Files.Add(accessFile);
+                }
+                if (htmlFile != null) result.Files.Add(htmlFile);
             }
-            if (q.WriteHtml)
+            finally
             {
-                if (q.Progress != null) q.Progress("HTML compression");
-                result.HtmlPath = Path.Combine(q.OutputFolder, q.FilePrefix + ".html");
-                var htmlWatch = System.Diagnostics.Stopwatch.StartNew();
-                result.Files.Add(WriteHtml(store, q, sets, result, result.HtmlPath));
-                Timed(htmlWatch, sets.Where(x => x.Html).Sum(x => q.MaxHtmlRows > 0 ? (long)Math.Min(x.Rows.Count, q.MaxHtmlRows) : x.Rows.Count), "HTML file");
+                if (csvOfHtml != null) foreach (var sink in csvOfHtml.Values) sink.Dispose();
             }
         }
 
@@ -1312,23 +1141,28 @@ namespace ExchangeLogReport
 
         // ------------------------------------------------------------------ messages: one row per message
 
-        // Internal (with JourneySummary): the rollup reconciliation keeps one summary for all its keys (RollupReads).
-        internal sealed class Journey
-        {
-            public string MessageId, Sender, Subject, Direction;
-            public long First, Last, Size, MaxCount;
-            public List<object[]> Events = new List<object[]>();
-        }
-
         static Dataset BuildMessages(Store store, ReportRequest q, string userFilter, string smtpUserFilter, string serverFilter, Dictionary<string, object> p, Func<long, object> local)
         {
             var set = new Dataset("messages", "Messages", q.Scratch);
+            q.UnknownMessageEvents.Clear();
             foreach (var n in new[] { "First event:time", "Last event:time", "Duration:text", "Status:text", "Sender:text", "Recipients:list", "Recipient count:num",
                 "Delivered:num", "Failed:num", "Subject:text", "Size (KB):num", "Direction:text", "Servers:text", "Events:text", "SMTP sessions:num",
-                "Message ID:text", "Route:steps", "SMTP transcripts:steps" })
+                "Message ID:text", "Route:steps", "SMTP transcripts:steps",
+                "Result:text", "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Status (3.1):text", "Recipient results:text", "Report of:text", "Reported by:text",
+                "Chronology:steps" })
             { var x = n.Split(':'); set.Add(x[0], x[1]); }
             set.Columns[16].Grid = false; set.Columns[16].Csv = q.IncludeRoutingDetails;
             set.Columns[17].Grid = false; set.Columns[17].Csv = false;
+            // The result of the message: appended after the 3.1 columns, which keep their place. Status is the final result as a pill and Status (3.1) the
+            // word of the earlier rules; the recipients' own results, the links to the reports and the chronology are detail columns for the page.
+            // Family says what Result says: it is not a column of the grid; the CSV keeps it.
+            set.Columns[19].Grid = false;
+            set.Columns[20].Grid = false;
+            set.Columns[23].Grid = false;
+            set.Columns[24].Grid = false; set.Columns[24].Csv = false;
+            set.Columns[25].Grid = false;
+            set.Columns[26].Grid = false;
+            set.Columns[27].Grid = false; set.Columns[27].Csv = false;
             string selection = "SELECT msg_hash,message_id FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id IS NOT NULL" + userFilter + serverFilter;
 
             // Only compact metadata is staged (the recipients of a conversation only when the route is built: they pair a
@@ -1336,16 +1170,80 @@ namespace ExchangeLogReport
             // case-insensitive matching is indexed in the private scratch database, not in the source.
             var links = new MessageSmtpLinks(q.Scratch);
             var rules = MailFlowRules.Read(sql => store.Command(sql));
-            string smtpSql = "SELECT message_id,time_ms,end_ms,server,direction,role,connector,remote_ep,local_ep,helo,tls,auth,mail_from,rcpt_count,status,response," +
+            string smtpColumns = "message_id,time_ms,end_ms,server,direction,role,connector,remote_ep,local_ep,helo,tls,auth,mail_from,rcpt_count,status,response," +
                 (q.IncludeRoutingDetails && q.WriteHtml ? "CASE WHEN transcript IS NOT NULL THEN id END" : "NULL") +
-                ",session_id," + SmtpAuthView.Columns + ",internal_id," + (q.IncludeRoutingDetails ? "rcpts" : "NULL") + " FROM smtp_transaction WHERE (msg_hash,message_id) IN (" + selection + ") ORDER BY message_id,id;";
+                ",session_id," + SmtpAuthView.Columns + ",internal_id," + (q.IncludeRoutingDetails ? "rcpts" : "NULL");
+            string smtpSql = "SELECT " + smtpColumns + " FROM smtp_transaction WHERE (msg_hash,message_id) IN (" + selection + ") ORDER BY message_id,id;";
             foreach (var row in Rows(store, smtpSql, p)) links.Add(row);
+            // Sessions whose Message-ID has no message of its own in the period: one that differs from a message's by letter case can still belong to it
+            // (SessionOwners decides). At most MaxOrphans are read, the first ones.
+            var owners = new SessionOwners(store, p);
+            foreach (var row in Rows(store, "SELECT " + smtpColumns + " FROM smtp_transaction WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id IS NOT NULL AND msg_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM message_event e WHERE e.msg_hash = smtp_transaction.msg_hash AND e.message_id = smtp_transaction.message_id) ORDER BY id LIMIT " + SessionOwners.MaxOrphans + ";", p))
+                owners.AddOrphan(row);
             Journey j = null;
-            Action flush = () =>
+            // What the result of a message reads besides its events: the proof rules, the Discover snapshots, the end of the logs of each server.
+            var ends = TrackingEnds(store);
+            var results = new ResultContext {
+                Rules = rules, Directory = DirectoryLookup.Read(store), ExpiryMs = q.MessageExpiryMs > 0 ? q.MessageExpiryMs : 172800000L, Zone = q.Zone,
+                EndOfLogsMs = ends.Count == 0 ? 0 : ends.Values.Max(),
+                EndOfLogsOf = server => { long end; return server != null && ends.TryGetValue(server, out end) ? end : 0; } };
+            results.EdgeAsOf = results.Directory.EdgeAsOf;
+            // What the chronology data of every message reads besides its events. The page composes the chronology when a message is opened.
+            var chronology = q.IncludeRoutingDetails && q.WriteHtml ? ChronologySettings.Create(rules, results.Directory) : null;
+            // A report names its original in its reference: the original is linked to it, and its row waits (up to a limit) until every message has been read.
+            var reportedBy = new Dictionary<string, string>(StringComparer.Ordinal);
+            results.ReportedBy = id => { string report; return id != null && reportedBy.TryGetValue(id, out report) ? report : null; };
+            var held = new List<HeldMessageRow>();
+            // Events without a Message-ID (a deferral, an agent step) belong to the message whose server and internal number they carry: read once, up to a limit,
+            // and attached to the journey that names the same pair.
+            var unnumbered = new Dictionary<string, List<object[]>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in Rows(store, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id IS NULL AND internal_id IS NOT NULL" + serverFilter + " ORDER BY id LIMIT 100000;", p))
             {
-                if (j != null) set.Rows.Add(JourneyRow(j, links.Read(j.MessageId), q, local, rules), j.First, 0);
-            };
-            foreach (var r in Rows(store, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip FROM message_event WHERE (msg_hash,message_id) IN (" + selection + ") ORDER BY message_id,time_ms,id;", p))
+                string key = S(r[2]) + "|" + S(r[5]);
+                List<object[]> list;
+                if (!unnumbered.TryGetValue(key, out list)) { list = new List<object[]>(); unnumbered[key] = list; }
+                list.Add(r);
+            }
+            var pending = new List<PendingMessage>(ClassifyBatch);
+            Action complete = () =>
+            {
+                if (pending.Count == 0) return;
+                int degree = Math.Min(q.EffectiveParallelism, pending.Count);
+                if (degree > 1)
+                    System.Threading.Tasks.Parallel.For(0, pending.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = degree }, i => pending[i].Result = ResultModel.ClassifyJourney(pending[i].J, results));
+                else
+                    foreach (var m in pending) m.Result = ResultModel.ClassifyJourney(m.J, results);
+                foreach (var m in pending)
+                {
+                    var result = m.Result;
+                    result.Marks |= m.Linked;
+                    m.J.Result = result;
+                    foreach (var unknown in result.UnknownEvents) { long n; q.UnknownMessageEvents.TryGetValue(unknown.Key, out n); q.UnknownMessageEvents[unknown.Key] = n + unknown.Value; }
+                    if (result.ReportOf != null && reportedBy.Count < 100000) reportedBy[result.ReportOf] = m.J.MessageId;
+                    // The row of a message whose report is not known yet waits: its chronology and its Reported by cell name the report.
+                    if ((result.Marks & MessageMarks.HasReport) != 0 && result.ReportedBy == null && held.Count < 20000) held.Add(new HeldMessageRow { Message = m, Time = m.J.First, Id = m.J.MessageId });
+                    else set.Rows.Add(JourneyRow(m.J, m.Sessions, q, local, rules, null, results, m.Linked, null, chronology, result), m.J.First, 0);
+                }
+                pending.Clear();
+            };            Action flush = () =>
+            {
+                if (j == null) return;
+                MessageMarks linked;
+                var sessions = owners.Link(j.MessageId, links.Read(j.MessageId), out linked);
+                if (unnumbered.Count > 0)
+                {
+                    var seenPairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var e in j.Events)
+                    {
+                        string pair = S(e[2]) + "|" + S(e[5]);
+                        List<object[]> more;
+                        if (S(e[5]) != null && seenPairs.Add(pair) && unnumbered.TryGetValue(pair, out more)) { j.Attached.AddRange(more); unnumbered.Remove(pair); }
+                    }
+                }
+                // The row, with the route and the chronology that read the result, when the batch is full (batches are classified in parallel).
+                pending.Add(new PendingMessage { J = j, Sessions = sessions, Linked = linked });
+                if (pending.Count >= ClassifyBatch) complete();            };
+            foreach (var r in Rows(store, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE (msg_hash,message_id) IN (" + selection + ") ORDER BY message_id,time_ms,id;", p))
             {
                 string id = S(r[0]);
                 if (j == null || !string.Equals(j.MessageId, id, StringComparison.Ordinal))
@@ -1362,6 +1260,13 @@ namespace ExchangeLogReport
                 j.Events.Add(r);
             }
             flush();
+            complete();
+            foreach (var h in held)
+            {
+                string report;
+                if (reportedBy.TryGetValue(h.Id, out report)) h.Message.Result.ReportedBy = report;
+                set.Rows.Add(JourneyRow(h.Message.J, h.Message.Sessions, q, local, rules, null, results, h.Message.Linked, null, chronology, h.Message.Result), h.Time, 0);
+            }
             links.Dispose();
             // Mail refused during the SMTP conversation (relay denied, unknown recipient, size...): no Message-ID,
             // no tracking event. One row each, so that every message problem is in the same view.
@@ -1383,223 +1288,37 @@ namespace ExchangeLogReport
                 var route = new List<object[]> { new object[] { local(t), S(r[2]), "SMTP Receive" + (S(r[3]) != null ? " (" + S(r[3]) + ")" : ""), S(r[11]), string.Join(" | ", parts), 1L, t } };
                 var transcripts = new List<object[]>();
                 if (r[13] != null) transcripts.Add(new object[] { local(t), S(r[2]), "Receive " + S(r[14]), new TranscriptRef(L(r[13])) });
+                var refused = ResultModel.ClassifySmtp(S(r[11]), S(r[12]));
+                set.RefusedBeforeMessage++;
                 set.Rows.Add(new object[] {
-                    local(t), local(end), TimeUtil.Duration((end - t) / 1000.0), status, S(r[9]), rcpts.Select(x => x + " (" + S(r[11]) + ")").ToArray(),
+                    local(t), local(end), TimeUtil.Duration((end - t) / 1000.0), ResultModel.Label(refused.Code), S(r[9]), rcpts.Select(x => x + " (" + S(r[11]) + ")").ToArray(),
                     (long)rcpts.Length, 0L, status == "Rejected (SMTP)" ? (long)rcpts.Length : 0L, null, null, "Incoming (SMTP)", S(r[2]), "SMTP " + S(r[11]), 1L,
-                    null, q.IncludeRoutingDetails ? route : new List<object[]>(), transcripts }, t, 0);
+                    null, q.IncludeRoutingDetails ? route : new List<object[]>(), transcripts,
+                    refused.Headline, ResultModel.FamilyLabel(refused.Family), (long)(int)refused.Code, 1L, "", status, "[]", null, null, null }, t, 0);
             }
             set.Rows.SortByTime();
             return set;
         }
 
-        static readonly HashSet<string> Final = new HashSet<string>(StringComparer.Ordinal) { "Delivered", "Failed", "Dropped", "Poison", "Suppressed" };
-        // Names a distribution list or an alias that was replaced by its members: shown, never counted as a recipient.
-        static readonly HashSet<string> Alias = new HashSet<string>(StringComparer.Ordinal) { "Expanded", "Resolved", "Redirected" };
-        const string HandedOff = "Handed off";
-
-        internal sealed class JourneySummary
-        {
-            readonly Dictionary<string, string> status = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            readonly List<string> order = new List<string>(), servers = new List<string>(), events = new List<string>();
-            readonly HashSet<string> eventSet = new HashSet<string>(StringComparer.Ordinal);
-            // A list is empty only when no event names a member for it: noMember (EXPAND without members), givers (events naming members),
-            // confirmed (a DROP states that the list was expanded). Decided when the row is built, so that a member event arriving
-            // after the empty EXPAND still counts.
-            readonly HashSet<string> noMember = new HashSet<string>(StringComparer.OrdinalIgnoreCase), givers = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                confirmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            bool dropped, suppressed;
-            // The next host of the last hand-off of a recipient when that hand-off may have left the organization (a SENDEXTERNAL through a connector
-            // that is not internal, accepted by the remote server, for a recipient of a foreign domain); decided in Row, once every server of the
-            // journey is known (a host of the journey is a collected server).
-            readonly Dictionary<string, string> outside = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            /// <summary>The rules of the external status (null or External false: a SENDEXTERNAL is a hand-off like a SEND).</summary>
-            internal MailFlowRules Rules;
-            /// <summary>Empties the summary for the next message, as a new one (the reconciliation uses one for all its keys).</summary>
-            internal JourneySummary Reset()
-            {
-                status.Clear(); order.Clear(); servers.Clear(); events.Clear(); eventSet.Clear();
-                noMember.Clear(); givers.Clear(); confirmed.Clear(); outside.Clear();
-                dropped = false; suppressed = false;
-                return this;
-            }
-            void Set(string rcpt, string value)
-            {
-                if (string.IsNullOrEmpty(rcpt)) return;
-                string current;
-                if (!status.TryGetValue(rcpt, out current)) order.Add(rcpt);
-                else if (current == "Delivered" && value != "Failed") return;
-                status[rcpt] = value;
-            }
-            string Current(string rcpt) { string cur; return status.TryGetValue(rcpt, out cur) ? cur : null; }
-            void Transit(string[] rcpts) { foreach (var x in rcpts) if (!status.ContainsKey(x)) Set(x, "In transit"); }
-
-            /// <summary>Entries of a recipient-status text: separated by ';' outside single quotes (an entry can quote text holding ';').</summary>
-            internal static List<string> SplitEntries(string text)
-            {
-                var list = new List<string>();
-                if (string.IsNullOrEmpty(text)) return list;
-                var sb = new StringBuilder();
-                bool quoted = false;
-                foreach (char c in text)
-                {
-                    // The quotes only delimit an entry; the readers (route, summary) want its text.
-                    if (c == '\'') { quoted = !quoted; continue; }
-                    if (c == ';' && !quoted) { list.Add(sb.ToString()); sb.Clear(); }
-                    else sb.Append(c);
-                }
-                list.Add(sb.ToString());
-                return list;
-            }
-            /// <summary>Entry of the k-th of n recipients: one entry per recipient, or one entry for all; otherwise unknown (null).</summary>
-            internal static string Entry(List<string> entries, int k, int n)
-            {
-                if (entries.Count == n) return entries[k];
-                return entries.Count == 1 ? entries[0] : null;
-            }
-            // A lone recipient owns the whole text, whatever ';' it holds: the quoting of the entries is only needed to tell several recipients apart.
-            internal static string EntryOf(string text, List<string> entries, int k, int n) { return n == 1 ? text?.Replace("'", "") : Entry(entries, k, n); }
-            internal static bool IsExpansion(string entry) { return entry != null && entry.Contains("RESOLVER.GRP.Expanded"); }
-            // Mail the organization chose not to deliver, by design: out-of-office replies that must not cross the boundary,
-            // automatic forwards and replies to external recipients, and recipients suppressed by the meeting-forward rules.
-            internal static bool IsSuppression(string entry)
-            {
-                return entry != null && (entry.Contains("RESOLVER.OOF.ExtToInt") || entry.Contains("RESOLVER.OOF.IntToExt")
-                    || entry.Contains("RESOLVER.MSGTYPE.AF") || entry.Contains("RESOLVER.MSGTYPE.AR") || entry.Contains("RESOLVER.MER.Suppressed"));
-            }
-
-            /// <param name="connector">connector-id of the event; peer: MailFlowRules.PeerKey of its next host (both read for SENDEXTERNAL only).</param>
-            internal void Add(string server, string evt, string recipients, string recipientStatus, string related, string connector = null, string peer = null)
-            {
-                evt = evt ?? "";
-                var rcpts = (recipients ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
-                if (!servers.Contains(server, StringComparer.OrdinalIgnoreCase)) servers.Add(server);
-                // A DROP that only reports a list expansion is the end of the EXPAND, not an event of its own.
-                List<string> entries = null;
-                bool[] expansion = null;
-                if (evt == "DROP")
-                {
-                    entries = SplitEntries(recipientStatus);
-                    expansion = new bool[rcpts.Length];
-                    for (int k = 0; k < rcpts.Length; k++)
-                    {
-                        string e = EntryOf(recipientStatus, entries, k, rcpts.Length);
-                        expansion[k] = e != null ? IsExpansion(e) : Current(rcpts[k]) == "Expanded";
-                    }
-                }
-                if (!(expansion != null && expansion.Length > 0 && expansion.All(x => x)) && eventSet.Add(evt)) events.Add(evt);
-                string cur;
-                switch (evt)
-                {
-                    case "DELIVER": foreach (var x in rcpts) Set(x, "Delivered"); break;
-                    // SENDEXTERNAL: handed over by SMTP outside the transport services of the organization (an Edge Transport server to the
-                    // mailbox servers or the internet, a mailbox server to a smart host or the internet). A hand-off, unless the logs prove that
-                    // it left the organization: then the recipient is sent to external (decided in Row).
-                    case "SEND": case "SENDEXTERNAL":
-                        {
-                            bool external = evt == "SENDEXTERNAL" && Rules != null && Rules.Active && !string.IsNullOrEmpty(peer) && !Rules.IsInternalConnector(connector);
-                            List<string> replies = external && rcpts.Length > 1 ? SplitEntries(recipientStatus) : null;
-                            for (int k = 0; k < rcpts.Length; k++)
-                            {
-                                string x = rcpts[k];
-                                if (status.TryGetValue(x, out cur) && Final.Contains(cur)) continue;
-                                Set(x, HandedOff);
-                                outside[x] = external && MailFlowRules.Accepted(EntryOf(recipientStatus, replies, k, rcpts.Length)) && Rules.IsForeign(x) ? peer : null;
-                            }
-                        }
-                        break;
-                    case "FAIL": foreach (var x in rcpts) Set(x, "Failed"); break;
-                    case "DEFER": foreach (var x in rcpts) { if (!status.TryGetValue(x, out cur) || !Final.Contains(cur)) Set(x, "Deferred"); } break;
-                    case "POISONMESSAGE": foreach (var x in rcpts) Set(x, "Poison"); break;
-                    case "EXPAND":
-                        Transit(rcpts);
-                        if (related != null)
-                        {
-                            if (rcpts.Length > 0) givers.Add(related); else noMember.Add(related);
-                            cur = Current(related);
-                            if (cur == null || !Final.Contains(cur)) Set(related, "Expanded");
-                        }
-                        break;
-                    case "DROP":
-                        if (rcpts.Length == 0) dropped = true;
-                        for (int k = 0; k < rcpts.Length; k++)
-                        {
-                            string x = rcpts[k], e = EntryOf(recipientStatus, entries, k, rcpts.Length);
-                            cur = Current(x);
-                            if (expansion[k]) { confirmed.Add(x); if (cur == null || !Final.Contains(cur) || cur == "Dropped") Set(x, "Expanded"); }
-                            else if (IsSuppression(e)) { Set(x, "Suppressed"); suppressed = true; }
-                            else { Set(x, "Dropped"); dropped = true; }
-                        }
-                        break;
-                    case "RESOLVE": case "REDIRECT":
-                        Transit(rcpts);
-                        if (related != null)
-                        {
-                            if (rcpts.Length > 0) givers.Add(related);
-                            cur = Current(related);
-                            if (cur != null && !rcpts.Contains(related, StringComparer.OrdinalIgnoreCase) && !Final.Contains(cur) && !Alias.Contains(cur))
-                                Set(related, evt == "RESOLVE" ? "Resolved" : "Redirected");
-                        }
-                        break;
-                    default: Transit(rcpts); break;
-                }
-            }
-            /// <param name="duration">false: no Duration text (null), for a caller that does not keep it (the rollup reconciliation).</param>
-            internal object[] Row(Journey j, long smtpCount, Func<long, object> local, List<object[]> steps, List<object[]> transcripts, bool duration = true)
-            {
-                foreach (var d in noMember)
-                    if (!givers.Contains(d) && confirmed.Contains(d) && Current(d) == "Expanded") { status[d] = "Suppressed"; suppressed = true; }
-                // A hand-off that may have left the organization is sent to external when its next host is not a collected server (a configured
-                // server or a server of this journey).
-                if (outside.Count > 0)
-                {
-                    var journeyServers = new HashSet<string>(servers.Select(s => MailFlowRules.ServerKey(s)), StringComparer.Ordinal);
-                    foreach (var pair in outside)
-                    {
-                        string cur;
-                        if (pair.Value != null && status.TryGetValue(pair.Key, out cur) && cur == HandedOff && !journeyServers.Contains(pair.Value) && !Rules.IsCollected(pair.Value))
-                            status[pair.Key] = MailFlowRules.SentToExternalStatus;
-                    }
-                }
-                var finals = order.Where(r => !Alias.Contains(status[r])).ToList();
-                var aliases = order.Where(r => Alias.Contains(status[r])).ToList();
-                int total = finals.Count;
-                int delivered = 0, failed = 0, sent = 0, external = 0, deferred = 0, drop = 0, supp = 0, transit = 0;
-                foreach (var r in finals)
-                    switch (status[r])
-                    {
-                        case "Delivered": delivered++; break;
-                        case "Failed": case "Poison": failed++; break;
-                        case HandedOff: sent++; break;
-                        case "Sent to external": external++; break;
-                        case "Deferred": deferred++; break;
-                        case "Dropped": drop++; break;
-                        case "Suppressed": supp++; break;
-                        default: transit++; break;
-                    }
-                string overall;
-                if (total == 0) overall = dropped ? "Dropped" : suppressed ? "Suppressed (by design)" : "In transit";
-                else if (failed == total) overall = "Failed";
-                else if (failed > 0) overall = "Partially failed";
-                else if (drop > 0) overall = delivered + sent + external + deferred + transit == 0 ? "Dropped" : "Partially dropped";
-                else if (supp == total) overall = "Suppressed (by design)";
-                else if (delivered + supp == total) overall = "Delivered";
-                else if (external > 0 && delivered + external + supp == total) overall = delivered > 0 ? "Delivered and sent to external" : "Sent to external";
-                else if (delivered + external + sent + supp == total) overall = delivered > 0 ? "Delivered and handed off" : "Handed off outside collection";
-                else if (deferred > 0) overall = "Deferred";
-                else overall = "In transit";
-                return new object[] {
-                    local(j.First), local(j.Last), duration ? TimeUtil.Duration((j.Last - j.First) / 1000.0) : null, overall, j.Sender,
-                    finals.Select(r => status[r] == "Delivered" ? r : r + " (" + status[r] + ")")
-                        .Concat(aliases.Select(r => r + " (" + status[r] + ")")).ToArray(),
-                    Math.Max(j.MaxCount, (long)total), (long)delivered, (long)failed, j.Subject, j.Size > 0 ? (object)(long)Math.Ceiling(j.Size / 1024.0) : null,
-                    j.Direction, string.Join(" > ", servers), string.Join(" > ", events), smtpCount, j.MessageId, steps, transcripts };
-            }
-        }
-
         /// <param name="clock">Wall-clock text of a UTC time as the steps show it; by default derived from <paramref name="local"/> (seconds on the caller's clock).</param>
         /// <param name="rules">The stored rules of the external status (MailFlowRules.Read of the database the events come from).</param>
-        static object[] JourneyRow(Journey j, List<object[]> sessions, ReportRequest q, Func<long, object> local, MailFlowRules rules, Func<long, string> clock = null)
+        /// <param name="results">The context of the result model: with it the row also carries the result of the message (the cells after the 3.1 ones); without it the row is the 3.1 row.</param>
+        /// <param name="extraMarks">Marks the caller knows (a session linked ignoring case).</param>
+        /// <param name="seen">Receives the result of the message.</param>
+        /// <param name="chronology">The settings of the chronology data: with them (and a result) the row also carries the data of the chronology of the message, built from the same events as the route.</param>
+        /// <param name="classified">The result of the message when the caller has already classified it (a batch is classified in parallel). Without a <paramref name="results"/> the row stays the 3.1 row and the chronology is in Journey.Chronology.</param>
+        static object[] JourneyRow(Journey j, List<object[]> sessions, ReportRequest q, Func<long, object> local, MailFlowRules rules, Func<long, string> clock = null,
+            ResultContext results = null, MessageMarks extraMarks = MessageMarks.None, Action<MessageResult> seen = null,
+            ChronologySettings chronology = null, MessageResult classified = null)
         {
+            MessageResult outcome = classified;
+            if (outcome == null && results != null) outcome = ResultModel.ClassifyJourney(j, results);
+            if (outcome != null)
+            {
+                outcome.Marks |= extraMarks;
+                j.Result = outcome;
+            }
+            string chronologyJson = null;
             var summary = new JourneySummary { Rules = rules };
             // e: 14 server_host, 15 connector, 20 server_ip
             foreach (var e in j.Events) summary.Add(S(e[2]), S(e[3]) ?? "", S(e[7]), S(e[8]), S(e[18]), S(e[15]), MailFlowRules.PeerKey(S(e[14]), S(e[20])));
@@ -1610,14 +1329,171 @@ namespace ExchangeLogReport
                 var collected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var n in q.ConfiguredServers ?? new string[0]) collected.Add(RouteBuilder.Short(n));
                 foreach (var e in j.Events) collected.Add(RouteBuilder.Short(S(e[2])));
-                steps = RouteBuilder.Build(j, sessions, collected, local, clock ?? (ms => ClockOfSeconds(L(local(ms)))));
+                steps = RouteBuilder.Build(j, sessions, collected, local, clock ?? (ms => ClockOfSeconds(L(local(ms)))), outcome == null ? null : chronology, outcome, out chronologyJson);
+                j.Chronology = chronologyJson;
             }
             var transcripts = new List<object[]>();
             if (sessions != null)
                 foreach (var s in sessions)
                     if (s[16] != null)
                         transcripts.Add(new object[] { local(L(s[1])), S(s[3]), S(s[4]) + " " + S(s[17]), new TranscriptRef(L(s[16])) });
-            return summary.Row(j, sessions == null ? 0L : sessions.Count, local, steps, transcripts);
+            var row = summary.Row(j, sessions == null ? 0L : sessions.Count, local, steps, transcripts);
+            if (results == null) return row;
+            var withResult = WithResult(row, outcome, extraMarks, q.IncludeRoutingDetails, local, chronologyJson);
+            if (seen != null) seen(outcome);
+            return withResult;
+        }
+
+        /// <summary>
+        /// The row of a message with its result: Status becomes the final result as a pill, Recipients carries the pill of each recipient, and the cells
+        /// Result (the sentence), Family, Result code, Sendings, Marks, Status (3.1), Recipient results, Report of, Reported by and Chronology follow the 3.1 cells.
+        /// The counts of the 3.1 cells (Delivered, Failed...) are those of the earlier rules.
+        /// </summary>
+        static object[] WithResult(object[] row, MessageResult result, MessageMarks extraMarks, bool details, Func<long, object> local, string chronology)
+        {
+            result.Marks |= extraMarks;
+            var all = new object[row.Length + 10];
+            Array.Copy(row, all, row.Length);
+            int c = row.Length;
+            all[c + 5] = row[3];                                                                  // Status (3.1)
+            if (result.Family != ResultFamily.None) all[3] = ResultModel.Label(result.Code);
+            var latest = result.SendingList.Count == 0 ? null : result.SendingList[result.SendingList.Count - 1].All;
+            if (latest != null)
+            {
+                var names = new List<string>(latest.Count);
+                List<string> aliases = null;
+                foreach (var x in latest)
+                {
+                    if (x.Address == null) continue;
+                    if (x.Counted) names.Add(ResultModel.FamilyOf(x.Code) == ResultFamily.Delivered ? x.Address : x.Address + " (" + ResultModel.Label(x.Code) + ")");
+                    else (aliases ?? (aliases = new List<string>())).Add(x.Address + " (" + (x.Code == ResultCode.ListExpanded ? "Expanded" : x.Code == ResultCode.AddressResolved ? "Resolved" : "Redirected") + ")");
+                }
+                if (aliases != null) names.AddRange(aliases);
+                if (names.Count > 0) all[5] = names.ToArray();
+            }            all[c] = result.Headline;
+            all[c + 1] = ResultModel.FamilyLabel(result.Family);
+            all[c + 2] = (long)(int)result.Code;
+            all[c + 3] = (long)result.Sendings;
+            all[c + 4] = ResultModel.MarkNames(result.Marks);
+            all[c + 6] = details ? ResultModel.RecipientJson(result, local) : "[]";
+            all[c + 7] = result.ReportOf;
+            all[c + 8] = result.ReportedBy;
+            all[c + 9] = chronology;
+            return all;
+        }
+
+        /// <summary>The last line read of each server's message tracking logs (UTC milliseconds): the end of the logs that a pending result is told against.</summary>
+        static Dictionary<string, long> TrackingEnds(Store store) { return TrackingEnds(sql => store.Command(sql)); }
+
+        static Dictionary<string, long> TrackingEnds(Func<string, SqliteCommand> command)
+        {
+            var ends = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in ServeRows(command, "SELECT server, MAX(last_ms) FROM source_file WHERE kind='Tracking' AND last_ms IS NOT NULL GROUP BY server;"))
+                if (r[0] != null && r[1] != null) ends[S(r[0])] = L(r[1]);
+            return ends;
+        }
+
+        /// <summary>
+        /// What the result of a message and the data of its chronology read besides its events, from the statements of a database (the portal's read connection):
+        /// the proof rules, the Discover snapshots and the end of the logs of each server. The time of the chronology is the wall clock of the zone.
+        /// </summary>
+        internal static ServeChronology ServeChronologyOf(Func<string, SqliteCommand> command, MailFlowRules rules, TimeZoneInfo zone)
+        {
+            var ends = TrackingEnds(command);
+            var results = new ResultContext {
+                Rules = rules, Directory = DirectoryLookup.ReadFrom(command), Zone = zone,
+                EndOfLogsMs = ends.Count == 0 ? 0 : ends.Values.Max(),
+                EndOfLogsOf = server => { long end; return server != null && ends.TryGetValue(server, out end) ? end : 0; } };
+            results.EdgeAsOf = results.Directory.EdgeAsOf;
+            var settings = ChronologySettings.Create(rules, results.Directory);
+            settings.Local = ms => ms > 0 ? (object)TimeUtil.ToLocalSeconds(ms, zone) : null;
+            return new ServeChronology { Results = results, Settings = settings };
+        }
+
+        /// <summary>
+        /// The context of the chronology data and of the result of one message in the portal, and what was built: the chronology data (JSON; null: none) and the
+        /// cells of the result that follow it in the detail (ServeResultColumns, in that order).
+        /// </summary>
+        internal sealed class ServeChronology
+        {
+            internal ResultContext Results;
+            internal ChronologySettings Settings;
+            internal string Json;
+            internal object[] Cells;
+        }
+
+        /// <summary>The columns of the portal's detail of a message that the result adds after the evidence: the cells of the result of the report's row, in its order.</summary>
+        internal static readonly string[] ServeResultColumns = {
+            "Result:text", "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Status (3.1):text", "Recipient results:text", "Report of:text", "Reported by:text", "Chronology:steps" };
+
+        // The messages of a batch: their journeys and sessions, the result to come.
+        const int ClassifyBatch = 128;
+        sealed class PendingMessage { public Journey J; public List<object[]> Sessions; public MessageMarks Linked; public MessageResult Result; }
+
+        sealed class HeldMessageRow { public PendingMessage Message; public long Time; public string Id; }
+
+        /// <summary>
+        /// The SMTP sessions of a message: linked by the exact text of the Message-ID first. A session whose identifier differs only by letter case is
+        /// linked only when exactly one message of the period can own it, and the message is marked. The check reads the period once per such
+        /// identifier, at most MaxChecks times in a report: beyond that, a session that is not an exact match is left unlinked.
+        /// </summary>
+        sealed class SessionOwners
+        {
+            const int MaxChecks = 20;
+            internal const int MaxOrphans = 2000;
+            readonly Store _store;
+            readonly Dictionary<string, object> _p;
+            readonly Dictionary<string, bool> _single = new Dictionary<string, bool>(StringComparer.Ordinal);
+            // The sessions whose Message-ID has no message of its own, by the identifier in lower case.
+            readonly Dictionary<string, List<object[]>> _orphans = new Dictionary<string, List<object[]>>(StringComparer.OrdinalIgnoreCase);
+            int _checks;
+
+            public SessionOwners(Store store, Dictionary<string, object> p) { _store = store; _p = p; }
+
+            public void AddOrphan(object[] session)
+            {
+                string key = S(session[0]) ?? "";
+                List<object[]> list;
+                if (!_orphans.TryGetValue(key, out list)) { list = new List<object[]>(); _orphans[key] = list; }
+                list.Add(session);
+            }
+
+            public List<object[]> Link(string id, List<object[]> sessions, out MessageMarks marks)
+            {
+                marks = MessageMarks.None;
+                List<object[]> kept = null;
+                if (sessions != null)
+                    for (int i = 0; i < sessions.Count; i++)
+                    {
+                        string own = S(sessions[i][0]);
+                        bool keep = string.Equals(own, id, StringComparison.Ordinal);
+                        if (!keep && OnlyOwner(own)) { keep = true; marks |= MessageMarks.SmtpLinkedIgnoringCase; }
+                        if (keep) { if (kept != null) kept.Add(sessions[i]); }
+                        else if (kept == null) { kept = new List<object[]>(); for (int k = 0; k < i; k++) kept.Add(sessions[k]); }
+                    }
+                List<object[]> extra;
+                if (_orphans.Count > 0 && id != null && _orphans.TryGetValue(id, out extra) && OnlyOwner(S(extra[0][0])))
+                {
+                    if (kept == null) kept = sessions == null ? new List<object[]>() : new List<object[]>(sessions);
+                    kept.AddRange(extra);
+                    marks |= MessageMarks.SmtpLinkedIgnoringCase;
+                }
+                return kept ?? sessions;
+            }
+
+            bool OnlyOwner(string sessionId)
+            {
+                if (string.IsNullOrEmpty(sessionId)) return false;
+                bool single;
+                if (_single.TryGetValue(sessionId, out single)) return single;
+                if (_checks >= MaxChecks) return false;
+                _checks++;
+                var p = new Dictionary<string, object> { { "@t0", _p["@t0"] }, { "@t1", _p["@t1"] }, { "@m", sessionId } };
+                var rows = Rows(_store, "SELECT COUNT(DISTINCT message_id) FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id = @m COLLATE NOCASE;", p).ToList();
+                single = rows.Count > 0 && rows[0][0] != null && L(rows[0][0]) == 1;
+                _single[sessionId] = single;
+                return single;
+            }
         }
 
         static string ClockOfSeconds(long seconds) { return TimeSpan.FromSeconds(((seconds % 86400) + 86400) % 86400).ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture); }
@@ -1895,49 +1771,138 @@ namespace ExchangeLogReport
             return s;
         }
 
+        [ThreadStatic] static long _csvSecond;
+        [ThreadStatic] static string _csvSecondText;
+
+        static string CsvTime(long seconds)
+        {
+            if (_csvSecondText != null && _csvSecond == seconds) return _csvSecondText;
+            string text = DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            _csvSecond = seconds; _csvSecondText = text;
+            return text;
+        }
+
         static string CsvCell(object v, Column c)
         {
             if (v == null) return null;
             switch (c.Kind)
             {
-                case "time": return DateTimeOffset.FromUnixTimeSeconds(L(v)).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                case "time": return CsvTime(L(v));
                 case "list": return string.Join("; ", (string[])v);
                 case "steps":
-                    var lines = new List<string>();
+                    var text = new StringBuilder();
+                    bool route = c.Name == "Route";
+                    bool firstLine = true;
                     foreach (var step in (List<object[]>)v)
-                        lines.Add(string.Join(" | ", step.Take(c.Name == "Route" ? 6 : step.Length).Select((x, i) =>
+                    {
+                        if (!firstLine) text.Append('\n');
+                        firstLine = false;
+                        int count = route ? Math.Min(6, step.Length) : step.Length;
+                        for (int i = 0; i < count; i++)
                         {
+                            if (i > 0) text.Append(" | ");
+                            object x = step[i];
                             // The route keeps its precision (the order of events within a second matters) and the submission each step belongs to.
-                            if (c.Name == "Route" && i == 5) return x != null ? "submission " + S(x) : null;
+                            if (route && i == 5) { if (x != null) text.Append("submission ").Append(S(x)); continue; }
                             if (i == 0 && x != null)
-                                return DateTimeOffset.FromUnixTimeSeconds(L(x)).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
-                                    + (c.Name == "Route" && step.Length > 6 && step[6] != null ? "." + (((L(step[6]) % 1000) + 1000) % 1000).ToString("000", CultureInfo.InvariantCulture) : "");
+                            {
+                                text.Append(CsvTime(L(x)));
+                                if (route && step.Length > 6 && step[6] != null) text.Append('.').Append((((L(step[6]) % 1000) + 1000) % 1000).ToString("000", CultureInfo.InvariantCulture));
+                                continue;
+                            }
                             // Nested rows (log files of a timeline step): "role server path" separated by ";".
                             var nested = x as IEnumerable<object[]>;
-                            if (nested != null) return string.Join("; ", nested.Select(n => string.Join(" ", n.Take(4).Where(y => y != null).Select(S))));
-                            return S(x);
-                        })));
-                    return string.Join("\n", lines);
+                            if (nested != null) { text.Append(string.Join("; ", nested.Select(n => string.Join(" ", n.Take(4).Where(y => y != null).Select(S))))); continue; }
+                            text.Append(S(x));
+                        }
+                    }
+                    return text.ToString();
                 default: return null;
             }
         }
 
-        static ReportFile WriteCsv(Dataset d, string path, string sep)
+        /// <summary>One cell as Csv() writes it, without the intermediate strings of a row.</summary>
+        static void WriteCsvCell(TextWriter w, object v, string sep)
         {
-            var cols = d.Columns.Select((c, i) => new { c, i }).Where(x => x.c.Csv).ToList();
-            string partial = path + ".partial";
-            using (var w = new StreamWriter(partial, false, new UTF8Encoding(true)))
+            if (v == null) return;
+            string s;
+            if (v is string) s = (string)v;
+            else if (v is long) { w.Write(((long)v).ToString(CultureInfo.InvariantCulture)); return; }
+            else if (v is int || v is double) { w.Write(Convert.ToString(v, CultureInfo.InvariantCulture)); return; }
+            else s = Convert.ToString(v, CultureInfo.InvariantCulture);
+            if (IsFormulaCell(s)) s = "'" + s;
+            bool quote;
+            if (sep.Length == 1)
             {
-                w.Write(string.Join(sep, cols.Select(x => Csv(x.c.Name, sep))));
-                w.Write("\r\n");
-                foreach (var row in d.Rows)
+                quote = false;
+                char delimiter = sep[0];
+                for (int i = 0; i < s.Length; i++) { char ch = s[i]; if (ch == delimiter || ch == '"' || ch == '\n' || ch == '\r') { quote = true; break; } }
+            }
+            else quote = s.IndexOf(sep, StringComparison.Ordinal) >= 0 || s.IndexOf('"') >= 0 || s.IndexOf('\n') >= 0 || s.IndexOf('\r') >= 0;
+            if (!quote) { w.Write(s); return; }
+            w.Write('"'); w.Write(s.Replace("\"", "\"\"")); w.Write('"');
+        }
+
+        /// <summary>The CSV file of a dataset, written row by row: by WriteCsv, or by the pass that writes the data of the HTML report over the same rows.</summary>
+        sealed class CsvSink : IDisposable
+        {
+            readonly Dataset _dataset;
+            readonly string _path, _partial, _sep;
+            readonly int[] _slots;
+            readonly Column[] _shown;
+            StreamWriter _writer;
+
+            public CsvSink(Dataset d, string path, string sep)
+            {
+                _dataset = d; _path = path; _sep = sep; _partial = path + ".partial";
+                var cols = d.Columns.Select((c, i) => new { c, i }).Where(x => x.c.Csv).ToList();
+                _slots = cols.Select(x => x.i).ToArray();
+                _shown = cols.Select(x => x.c).ToArray();
+                _writer = new StreamWriter(_partial, false, new UTF8Encoding(true), 65536);
+                _writer.Write(string.Join(sep, cols.Select(x => Csv(x.c.Name, sep))));
+                _writer.Write("\r\n");
+            }
+
+            public void Write(object[] row)
+            {
+                var w = _writer;
+                for (int k = 0; k < _slots.Length; k++)
                 {
-                    w.Write(string.Join(sep, cols.Select(x => { object v = row[x.i]; string t = CsvCell(v, x.c); return Csv(t ?? v, sep); })));
-                    w.Write("\r\n");
+                    if (k > 0) w.Write(_sep);
+                    object v = row[_slots[k]];
+                    WriteCsvCell(w, CsvCell(v, _shown[k]) ?? v, _sep);
+                }
+                w.Write("\r\n");
+            }
+
+            /// <summary>Every row of the dataset, and the first limit of them to the caller.</summary>
+            public IEnumerable<object[]> Tee(IEnumerable<object[]> rows, int limit)
+            {
+                int given = 0;
+                foreach (var row in rows)
+                {
+                    Write(row);
+                    if (given < limit) { given++; yield return row; }
                 }
             }
-            File.Move(partial, path, true);
-            return new ReportFile { Path = path, Dataset = d.Name, Rows = d.Rows.Count, Bytes = new FileInfo(path).Length };
+
+            public ReportFile Finish()
+            {
+                _writer.Dispose(); _writer = null;
+                File.Move(_partial, _path, true);
+                return new ReportFile { Path = _path, Dataset = _dataset.Name, Rows = _dataset.Rows.Count, Bytes = new FileInfo(_path).Length };
+            }
+
+            public void Dispose() { if (_writer != null) { _writer.Dispose(); _writer = null; } }
+        }
+
+        static ReportFile WriteCsv(Dataset d, string path, string sep)
+        {
+            using (var sink = new CsvSink(d, path, sep))
+            {
+                foreach (var row in d.Rows) sink.Write(row);
+                return sink.Finish();
+            }
         }
 
         static ReportFile WriteAccessCsv(Store store, string path, string sep, string sql, Dictionary<string, object> p, TimeZoneInfo zone)
@@ -1946,7 +1911,7 @@ namespace ExchangeLogReport
                 "Average (ms)", "Max (ms)", "First seen", "Last seen", "Last client IP", "Last user agent" };
             long rows = 0;
             string partial = path + ".partial";
-            using (var w = new StreamWriter(partial, false, new UTF8Encoding(true)))
+            using (var w = new StreamWriter(partial, false, new UTF8Encoding(true), 65536))
             {
                 w.Write(string.Join(sep, header.Select(h => Csv(h, sep))));
                 w.Write("\r\n");
@@ -1954,7 +1919,11 @@ namespace ExchangeLogReport
                 {
                     r[14] = r[14] == null ? null : TimeUtil.Format(L(r[14]), zone, "yyyy-MM-dd HH:mm:ss");
                     r[15] = r[15] == null ? null : TimeUtil.Format(L(r[15]), zone, "yyyy-MM-dd HH:mm:ss");
-                    w.Write(string.Join(sep, r.Select(v => Csv(v, sep))));
+                    for (int k = 0; k < r.Length; k++)
+                    {
+                        if (k > 0) w.Write(sep);
+                        WriteCsvCell(w, r[k], sep);
+                    }
                     w.Write("\r\n");
                     rows++;
                 }

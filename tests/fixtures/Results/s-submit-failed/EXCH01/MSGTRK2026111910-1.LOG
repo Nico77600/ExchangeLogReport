@@ -1,0 +1,6 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Message Tracking Log
+#Date: 2026-11-19T10:00:00.100Z
+#Fields: date-time,client-ip,client-hostname,server-ip,server-hostname,source-context,connector-id,source,event-id,internal-message-id,message-id,network-message-id,recipient-address,recipient-status,total-bytes,recipient-count,related-recipient-address,reference,message-subject,sender-address,return-path,message-info,directionality,tenant-id,original-client-ip,original-server-ip,custom-data,transport-traffic-type,log-id,schema-version
+2026-11-19T10:00:00.100Z,,,10.20.0.11,exch01.contoso.com,,,STOREDRIVER,SUBMITFAIL,17672811,<s-submit-failed.1@mail.fabrikam.example>,dc984039-5e94-3f32-a914-0fe41a57cb50,bob@contoso.com,554 5.2.0 Message submission failed,4096,1,,,Fixture message,alice@contoso.com,alice@contoso.com,,Originating,,,,,Email,e8c03cc6-b741-fb0a-542d-8375dc783972,15.02.1544.004

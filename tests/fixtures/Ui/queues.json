@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "module": "queues",
+  "source": "documented",
+  "note": "Shape of ext.queues (and of /api/queues). Hourly rows: hour, average, maximum, p95. Indicators: hour, server, deferrals, p95 time in server (ms), back-pressure rejections. EDGE01 has no queue measurement: the page must say so and why.",
+  "fragment": {
+    "available": true,
+    "servers": [
+      {
+        "server": "EXCH01",
+        "measured": true,
+        "source": 1,
+        "reason": null,
+        "hourly": [
+          [
+            1795075200,
+            0.4,
+            2,
+            1
+          ],
+          [
+            1795078800,
+            18.2,
+            80,
+            60
+          ],
+          [
+            1795082400,
+            3.1,
+            12,
+            8
+          ]
+        ],
+        "episodes": [
+          {
+            "kind": "BackPressure",
+            "start": 1795078800,
+            "end": 1795080600,
+            "source": 4
+          }
+        ],
+        "peaks": [
+          {
+            "hour": 1795078800,
+            "max": 80,
+            "minutesAbove": 12,
+            "messages": 5200
+          }
+        ]
+      },
+      {
+        "server": "EDGE01",
+        "measured": false,
+        "source": null,
+        "reason": "No queue log is written by this server",
+        "hourly": [],
+        "episodes": [],
+        "peaks": []
+      }
+    ],
+    "indicators": [
+      [
+        1795075200,
+        "EXCH01",
+        4,
+        900,
+        0
+      ],
+      [
+        1795078800,
+        "EXCH01",
+        61,
+        41000,
+        3
+      ],
+      [
+        1795078800,
+        "EDGE01",
+        0,
+        120,
+        0
+      ]
+    ],
+    "nextHops": [
+      {
+        "server": "EXCH01",
+        "nextHop": "fabrikam.example",
+        "sessions": 120,
+        "failed": 14,
+        "queueMax": 160
+      },
+      {
+        "server": "EXCH01",
+        "nextHop": "relay.contoso.com",
+        "sessions": 40,
+        "failed": 0,
+        "queueMax": 3
+      }
+    ]
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "schema": 1,
+  "module": "onboarding",
+  "source": "documented",
+  "note": "help, ext.onboarding and ext.health. Every text is a draft.",
+  "fragment": {
+    "help": {
+      "version": 1,
+      "draft": true,
+      "terms": [
+        {
+          "id": "relay",
+          "term": "Relay",
+          "aliases": [
+            "relays"
+          ],
+          "definition": "DRAFT: a machine that submits mail through a Receive connector.",
+          "more": "DRAFT: more"
+        },
+        {
+          "id": "session",
+          "term": "Session",
+          "aliases": [],
+          "definition": "DRAFT: one client connection period.",
+          "more": ""
+        }
+      ],
+      "howToRead": [
+        {
+          "step": 1,
+          "title": "Servers",
+          "text": "DRAFT: start with the servers.",
+          "tab": "overview"
+        }
+      ],
+      "captions": {
+        "sessions": {
+          "short": "DRAFT: one row is one session.",
+          "more": "DRAFT: more"
+        }
+      },
+      "emptyStates": {
+        "filters": "DRAFT: no row matches the filters.",
+        "notCollected": "DRAFT: this source is not collected.",
+        "noRealUsage": "DRAFT: only probes were seen."
+      }
+    },
+    "ext": {
+      "onboarding": {
+        "available": true,
+        "periodDays": 7,
+        "daysWithoutData": 5,
+        "summary": [
+          {
+            "id": "read",
+            "text": "DRAFT: 2 of 3 servers are used by real clients.",
+            "links": [
+              {
+                "text": "2 of 3 servers",
+                "tab": "overview",
+                "filter": ""
+              }
+            ]
+          }
+        ],
+        "caution": "DRAFT: only two days of data.",
+        "coverage": [
+          {
+            "server": "DEMO01",
+            "family": "ClientAccess",
+            "first": 1795075200,
+            "last": 1795244400,
+            "days": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              1
+            ],
+            "lines": 4461,
+            "kept": 1133,
+            "noise": 3328
+          },
+          {
+            "server": "DEMO03",
+            "family": "ClientAccess",
+            "first": 1795075200,
+            "last": 1795244400,
+            "days": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              1
+            ],
+            "lines": 2948,
+            "kept": 0,
+            "noise": 2948
+          }
+        ]
+      },
+      "health": {
+        "checkedUtc": "2026-11-19T12:00:00Z",
+        "checkedOn": "COLLECTOR01",
+        "tasks": [
+          {
+            "name": "Exchange Log Report - collect",
+            "exists": true,
+            "enabled": true,
+            "lastRunUtc": "2026-11-19T11:00:00Z",
+            "nextRunUtc": "2026-11-19T12:00:00Z",
+            "lastResult": 0,
+            "lastResultHex": "0x0",
+            "missedRuns": 0,
+            "state": "Ok",
+            "advice": null
+          },
+          {
+            "name": "Exchange Log Report - daily report",
+            "exists": true,
+            "enabled": true,
+            "lastRunUtc": "2026-11-19T01:00:00Z",
+            "nextRunUtc": "2026-11-19T01:00:00Z",
+            "lastResult": 2147942402,
+            "lastResultHex": "0x80070002",
+            "missedRuns": 1,
+            "state": "Fail",
+            "advice": "DRAFT: a path of the task is missing."
+          }
+        ],
+        "discover": {
+          "lastUtc": "2026-10-08T09:00:00Z",
+          "ageDays": 42,
+          "stale": true,
+          "unknown": [
+            "Outbound to Internet",
+            "cef49ee9-87df-b40e-7444-627b3ade96d1"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "module": "mailstats",
+  "source": "documented",
+  "note": "Counts come from the mail fixture (Mail/expected.json); a value on a class bound is counted in the lower class here, which is provisional: the statistics code fixes the rule.",
+  "fragment": {
+    "available": true,
+    "since": {
+      "connections": 1795082400,
+      "tlsDetail": 1795082400
+    },
+    "tiles": {
+      "messages": 15,
+      "perDay": 15,
+      "peakHour": 1795078800,
+      "medianMs": 29999.0,
+      "averageMs": 416817,
+      "p95Ms": 3600001.0,
+      "slowest1PercentMs": 3600001.0,
+      "refusedOrDeferred": 6,
+      "tlsShare": 0.783,
+      "signedInShare": 0.05
+    },
+    "hourly": {
+      "unit": "hour",
+      "zone": "report",
+      "rows": [
+        [
+          1795075200,
+          3,
+          2,
+          1,
+          1,
+          0,
+          9
+        ],
+        [
+          1795078800,
+          4,
+          3,
+          1,
+          1,
+          0,
+          9
+        ],
+        [
+          1795082400,
+          6,
+          4,
+          2,
+          1,
+          0,
+          null
+        ],
+        [
+          1795086000,
+          2,
+          1,
+          1,
+          1,
+          0,
+          null
+        ]
+      ]
+    },
+    "delivery": {
+      "bounds": [
+        1000,
+        5000,
+        30000,
+        60000,
+        300000,
+        900000,
+        3600000
+      ],
+      "counts": [
+        4,
+        3,
+        2,
+        0,
+        3,
+        1,
+        1,
+        1
+      ],
+      "medianMs": 29999.0,
+      "p95Ms": 3600001.0,
+      "maxMs": 3600001.0,
+      "exact": true,
+      "byDirection": {
+        "Inbound": 10,
+        "Outbound": 5,
+        "Internal": 0
+      }
+    },
+    "size": {
+      "bounds": [
+        10,
+        100,
+        1024,
+        5120,
+        10240,
+        25600
+      ],
+      "counts": [
+        8,
+        4,
+        1,
+        1,
+        0,
+        1,
+        0
+      ],
+      "medianKb": 10.0,
+      "averageKb": 2131.0,
+      "p95Kb": 25600.0,
+      "largestKb": 25600.0,
+      "totalBytes": 32732468,
+      "recipientsPerMessage": 1.1
+    },
+    "connectors": [
+      {
+        "server": "EXCH01",
+        "connector": "EXCH01\\Default EXCH01",
+        "direction": "Inbound",
+        "transactions": 11,
+        "sessionsWithMail": 8,
+        "connections": 14,
+        "refused": 3,
+        "deferred": 1,
+        "tlsShare": 0.86,
+        "signedInShare": 0.0
+      },
+      {
+        "server": "EXCH01",
+        "connector": "Outbound to Internet",
+        "direction": "Outbound",
+        "transactions": 5,
+        "sessionsWithMail": 5,
+        "connections": 7,
+        "refused": 1,
+        "deferred": 1,
+        "tlsShare": 0.8,
+        "signedInShare": 0.0
+      }
+    ],
+    "tls": [
+      {
+        "direction": "Inbound",
+        "version": "TLS 1.2",
+        "cipher": "CALG_AES_256",
+        "n": 5,
+        "old": false
+      },
+      {
+        "direction": "Inbound",
+        "version": "TLS 1.0",
+        "cipher": "CALG_AES_128",
+        "n": 1,
+        "old": true
+      },
+      {
+        "direction": "Outbound",
+        "version": "TLS 1.2",
+        "cipher": "CALG_AES_256",
+        "n": 4,
+        "old": false
+      }
+    ],
+    "domains": {
+      "sender": [
+        {
+          "domain": "fabrikam.example",
+          "own": false,
+          "messages": 3,
+          "share": 0.3,
+          "bytes": 6300000,
+          "refused": 2
+        },
+        {
+          "domain": "contoso.com",
+          "own": true,
+          "messages": 2,
+          "share": 0.2,
+          "bytes": 22528,
+          "refused": 0
+        }
+      ],
+      "recipient": [
+        {
+          "domain": "fabrikam.example",
+          "own": false,
+          "messages": 2,
+          "share": 0.4,
+          "bytes": 23480,
+          "refused": 1
+        }
+      ],
+      "other": {
+        "domains": 0,
+        "messages": 0
+      },
+      "capped": false
+    },
+    "relays": [
+      {
+        "host": "scan-legacy01.contoso.com",
+        "helo": "scan-legacy01.contoso.com",
+        "connector": "EXCH01\\Default EXCH01",
+        "messages": 1,
+        "outsideShare": 0.0,
+        "tls": "",
+        "signedIn": false
+      }
+    ],
+    "refusals": [
+      {
+        "code": "550",
+        "enhanced": "5.7.1",
+        "meaning": "DRAFT: relay denied",
+        "n": 2,
+        "kind": "refused"
+      },
+      {
+        "code": "451",
+        "enhanced": "4.7.0",
+        "meaning": "DRAFT: try again later",
+        "n": 1,
+        "kind": "deferred"
+      }
+    ],
+    "notes": [
+      "DRAFT: Delivery time on the collected servers."
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Transport Queue Log
+#Date: 2026-11-19T00:00:00.000Z
+#Fields: Timestamp,SequenceNumber,EventId,QueueIdentity,Status,DeliveryType,NextHopDomain,NextHopKey,MessageCount,DeferredMessageCount,LockedMessageCount,IncomingRate,OutgoingRate,Velocity,NextHopCategory,RiskLevel,OutboundIPPool,NextHopConnector,TlsDomain,LastError,Data,CustomData
+2026-11-19T00:00:01.100Z,,START,,,,,,,,,,,,,,,,,,Transport service started,
+2026-11-19T08:00:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 0; PoisonMessageCount = 0,
+2026-11-19T08:01:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 0; PoisonMessageCount = 0,
+2026-11-19T08:02:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 2; PoisonMessageCount = 0,
+2026-11-19T08:02:28.700Z,102,QUEUE,EXCH01\Submission,Ready,Undefined,Submission,(submission)::0:0:000000:0::0:0::False;,2,0,1,3,2,1,Internal,Normal,0,00000000-0000-0000-0000-000000000000,,,,
+2026-11-19T08:03:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 5; PoisonMessageCount = 0,
+2026-11-19T08:04:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 12; PoisonMessageCount = 0,
+2026-11-19T08:05:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 40; PoisonMessageCount = 0,
+2026-11-19T08:05:28.720Z,205,QUEUE,EXCH01\3001,Retry,DnsConnectorDelivery,fabrikam.example,fabrikam.example::1:0:000000:0::0:0::False;,35,35,0,0,0,-2,External,Normal,0,746a3088-c946-1696-15e7-669694f169db,,"451 4.4.0 Primary target IP address responded with: ""421 4.4.2 Connection dropped""",,
+2026-11-19T08:06:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 80; PoisonMessageCount = 0,
+2026-11-19T08:06:28.700Z,106,QUEUE,EXCH01\Submission,Ready,Undefined,Submission,(submission)::0:0:000000:0::0:0::False;,80,0,1,3,2,1,Internal,Normal,0,00000000-0000-0000-0000-000000000000,,,,
+2026-11-19T08:06:28.720Z,206,QUEUE,EXCH01\3001,Retry,DnsConnectorDelivery,fabrikam.example,fabrikam.example::1:0:000000:0::0:0::False;,75,75,0,0,0,-2,External,Normal,0,746a3088-c946-1696-15e7-669694f169db,,"451 4.4.0 Primary target IP address responded with: ""421 4.4.2 Connection dropped""",,
+2026-11-19T08:07:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 80; PoisonMessageCount = 1,
+2026-11-19T08:07:28.720Z,207,QUEUE,EXCH01\3001,Retry,DnsConnectorDelivery,fabrikam.example,fabrikam.example::1:0:000000:0::0:0::False;,75,75,0,0,0,-2,External,Normal,0,746a3088-c946-1696-15e7-669694f169db,,"451 4.4.0 Primary target IP address responded with: ""421 4.4.2 Connection dropped""",,
+2026-11-19T08:07:28.740Z,270,QUEUE,EXCH01\Poison,Ready,Undefined,Poison Message,(poison)::0:0:000000:0::0:0::False;,1,0,0,0,0,0,Internal,Normal,0,00000000-0000-0000-0000-000000000000,,,,
+2026-11-19T08:08:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 35; PoisonMessageCount = 1,
+2026-11-19T08:08:28.720Z,208,QUEUE,EXCH01\3001,Retry,DnsConnectorDelivery,fabrikam.example,fabrikam.example::1:0:000000:0::0:0::False;,30,30,0,0,0,-2,External,Normal,0,746a3088-c946-1696-15e7-669694f169db,,"451 4.4.0 Primary target IP address responded with: ""421 4.4.2 Connection dropped""",,
+2026-11-19T08:09:28.640Z,,SUMMARY,,,,,,,,,,,,,,,,,,TotalMessageCount = 0; PoisonMessageCount = 0,

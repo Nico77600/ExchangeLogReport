@@ -20,7 +20,7 @@
 //  pinned in the configuration (self-signed certificate of an Exchange server).
 //  The message is a MIME multipart message: text and HTML summary of the report,
 //  the report as attachment (HTML file, or every file in a zip archive).
-//  Every command and response is kept (AUTH data masked) for -Mode MailTest and the log.
+//  Every command and response is kept (AUTH data masked) for -Mode MailCheck and the log.
 // =============================================================================
 using System;
 using System.Buffers;
@@ -72,6 +72,10 @@ namespace ExchangeLogReport
     {
         public bool Sent;
         public string Error, Tls, Certificate, AuthenticationUsed, Response, MessageId;
+        /// <summary>A connection to the server was made (the transcript starts with it).</summary>
+        public bool Connected;
+        /// <summary>Why the send failed, in a word that does not depend on the language of Windows: Settings, Name, Unreachable, Refused, Timeout, Closed, Tls, Authentication, Server or Other. Empty when it was sent.</summary>
+        public string Cause;
         public List<string> Transcript = new List<string>();
         public List<string> Refused = new List<string>();
         public string[] ServerCapabilities = new string[0];
@@ -83,7 +87,8 @@ namespace ExchangeLogReport
     public sealed class SmtpException : Exception
     {
         public int Code;
-        public SmtpException(string message, int code = 0) : base(message) { Code = code; }
+        public string Cause;
+        public SmtpException(string message, int code = 0, string cause = null) : base(message) { Code = code; Cause = cause; }
     }
 
     public static class SmtpSender
@@ -98,10 +103,46 @@ namespace ExchangeLogReport
             catch (Exception ex)
             {
                 result.Sent = false;
-                result.Error = ex is SmtpException || ex is AuthenticationException || ex is IOException || ex is SocketException ? ex.Message : ex.GetType().Name + ": " + ex.Message;
-                if (ex.InnerException != null && !(ex is SmtpException)) result.Error += " (" + ex.InnerException.Message + ")";
+                var cause = Innermost(ex);
+                result.Error = cause is SmtpException || cause is AuthenticationException || cause is IOException || cause is SocketException ? cause.Message : cause.GetType().Name + ": " + cause.Message;
+                result.Cause = CauseOf(cause);
             }
             return result;
+        }
+
+        /// <summary>The exception that started a failure: a task that failed (AggregateException) and a call that wrapped another one say it once, through their first inner exception.</summary>
+        static Exception Innermost(Exception ex)
+        {
+            for (int depth = 0; depth < 8; depth++)
+            {
+                var aggregate = ex as AggregateException;
+                if (aggregate != null && aggregate.InnerExceptions.Count > 0) { ex = aggregate.InnerExceptions[0]; continue; }
+                if (ex is SmtpException || ex.InnerException == null) break;
+                ex = ex.InnerException;
+            }
+            return ex;
+        }
+
+        static string CauseOf(Exception ex)
+        {
+            var smtp = ex as SmtpException;
+            if (smtp != null) return smtp.Cause ?? (smtp.Code > 0 ? "Server" : "Other");
+            var socket = ex as SocketException;
+            if (socket != null)
+            {
+                switch (socket.SocketErrorCode)
+                {
+                    case SocketError.HostNotFound: case SocketError.NoData: case SocketError.TryAgain: return "Name";
+                    case SocketError.ConnectionRefused: return "Refused";
+                    case SocketError.TimedOut: return "Timeout";
+                    case SocketError.NetworkUnreachable: case SocketError.HostUnreachable: case SocketError.NetworkDown: return "Unreachable";
+                    case SocketError.ConnectionReset: case SocketError.ConnectionAborted: return "Closed";
+                    default: return "Other";
+                }
+            }
+            if (ex is AuthenticationException) return "Tls";
+            if (ex is IOException) return "Closed";
+            return "Other";
         }
 
         sealed class Connection : IDisposable
@@ -129,7 +170,7 @@ namespace ExchangeLogReport
                     {
                         _length = Stream.Read(_buffer, 0, _buffer.Length);
                         _position = 0;
-                        if (_length <= 0) throw new SmtpException("The SMTP server closed the connection.");
+                        if (_length <= 0) throw new SmtpException("The SMTP server closed the connection.", 0, "Closed");
                     }
                     char c = (char)_buffer[_position++];
                     if (c == '\n') { if (sb.Length > 0 && sb[sb.Length - 1] == '\r') sb.Length--; return sb.ToString(); }
@@ -177,14 +218,14 @@ namespace ExchangeLogReport
 
         static void Run(MailSettings s, MailContent m, MailResult result)
         {
-            if (string.IsNullOrWhiteSpace(s.Server)) throw new SmtpException("Mail.SmtpServer is not set.");
+            if (string.IsNullOrWhiteSpace(s.Server)) throw new SmtpException("Mail.SmtpServer is not set.", 0, "Settings");
             var recipients = (s.To ?? new string[0]).Concat(s.Cc ?? new string[0]).Concat(s.Bcc ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (recipients.Count == 0) throw new SmtpException("No recipient (Mail.To).");
+            if (recipients.Count == 0) throw new SmtpException("No recipient (Mail.To).", 0, "Settings");
             bool basic = string.Equals(s.Authentication, "Basic", StringComparison.OrdinalIgnoreCase);
             bool kerberos = string.Equals(s.Authentication, "Kerberos", StringComparison.OrdinalIgnoreCase);
             bool implicitTls = string.Equals(s.Encryption, "Tls", StringComparison.OrdinalIgnoreCase);
             bool startTls = string.Equals(s.Encryption, "StartTls", StringComparison.OrdinalIgnoreCase);
-            if (basic && !implicitTls && !startTls) throw new SmtpException("Basic authentication sends the password: it needs Encryption = 'StartTls' or 'Tls'.");
+            if (basic && !implicitTls && !startTls) throw new SmtpException("Basic authentication sends the password: it needs Encryption = 'StartTls' or 'Tls'.", 0, "Settings");
             string helo = string.IsNullOrWhiteSpace(s.HeloName) ? LocalFqdn() : s.HeloName.Trim();
             byte[] message = Mime.Build(s, m, out string messageId);
             result.MessageBytes = message.Length;
@@ -194,10 +235,11 @@ namespace ExchangeLogReport
             {
                 c.Client = new TcpClient();
                 var connect = c.Client.ConnectAsync(s.Server, s.Port);
-                if (!connect.Wait(TimeSpan.FromSeconds(s.TimeoutSeconds))) throw new SmtpException("No answer from " + s.Server + ":" + s.Port + " within " + s.TimeoutSeconds + " s.");
+                if (!connect.Wait(TimeSpan.FromSeconds(s.TimeoutSeconds))) throw new SmtpException("No answer from " + s.Server + ":" + s.Port + " within " + s.TimeoutSeconds + " s.", 0, "Timeout");
                 if (connect.IsFaulted) throw connect.Exception.GetBaseException();
                 c.Client.ReceiveTimeout = c.Client.SendTimeout = s.TimeoutSeconds * 1000;
                 c.Stream = c.Client.GetStream();
+                result.Connected = true;
                 result.Transcript.Add("* connected to " + s.Server + ":" + s.Port + " (" + c.Client.Client.RemoteEndPoint + ")");
                 if (implicitTls) Secure(c, s, result);
                 c.Expect(220, "Connection");
@@ -205,7 +247,7 @@ namespace ExchangeLogReport
                 if (startTls)
                 {
                     if (!capabilities.Any(x => x.Equals("STARTTLS", StringComparison.OrdinalIgnoreCase)))
-                        throw new SmtpException("The server does not offer STARTTLS: the message is not sent in clear (Encryption = 'StartTls'). Use Encryption = 'None' only on a trusted network.");
+                        throw new SmtpException("The server does not offer STARTTLS: the message is not sent in clear (Encryption = 'StartTls'). Use Encryption = 'None' only on a trusted network.", 0, "Tls");
                     c.Write("STARTTLS");
                     c.Expect(220, "STARTTLS");
                     c.ResetBuffer();
@@ -215,9 +257,13 @@ namespace ExchangeLogReport
                 result.ServerCapabilities = capabilities.ToArray();
                 var auth = capabilities.Where(x => x.StartsWith("AUTH ", StringComparison.OrdinalIgnoreCase) || x.StartsWith("AUTH=", StringComparison.OrdinalIgnoreCase))
                     .SelectMany(x => x.Substring(5).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)).Select(x => x.ToUpperInvariant()).Distinct().ToList();
-                if (basic) AuthBasic(c, s, auth, result);
-                else if (kerberos) AuthKerberos(c, s, auth, result);
-                else result.AuthenticationUsed = "Anonymous";
+                try
+                {
+                    if (basic) AuthBasic(c, s, auth, result);
+                    else if (kerberos) AuthKerberos(c, s, auth, result);
+                    else result.AuthenticationUsed = "Anonymous";
+                }
+                catch (SmtpException e) when (e.Cause == null) { e.Cause = "Authentication"; throw; }
 
                 bool size = capabilities.Any(x => x.StartsWith("SIZE", StringComparison.OrdinalIgnoreCase));
                 c.Write("MAIL FROM:<" + s.From + ">" + (size ? " SIZE=" + message.Length.ToString(CultureInfo.InvariantCulture) : ""));
@@ -291,7 +337,7 @@ namespace ExchangeLogReport
                 return false;
             });
             try { ssl.AuthenticateAsClient(new SslClientAuthenticationOptions { TargetHost = s.Server, EnabledSslProtocols = SslProtocols.None, CertificateRevocationCheckMode = s.CheckRevocation && pinned == null ? X509RevocationMode.Online : X509RevocationMode.NoCheck }); }
-            catch (AuthenticationException ex) { throw new SmtpException("TLS failed: " + (problem ?? ex.Message)); }
+            catch (AuthenticationException ex) { throw new SmtpException("TLS failed: " + (problem ?? ex.Message), 0, "Tls"); }
             c.Stream = ssl;
             string protocol;
             switch (ssl.SslProtocol)
@@ -305,7 +351,7 @@ namespace ExchangeLogReport
             }
             string minimum = (s.MinimumTls ?? "None").Trim();
             if (BelowMinimum(ssl.SslProtocol, minimum))
-                throw new SmtpException("The server negotiated " + protocol + ", below Mail.MinimumTls (" + minimum + "): nothing was sent.");
+                throw new SmtpException("The server negotiated " + protocol + ", below Mail.MinimumTls (" + minimum + "): nothing was sent.", 0, "Tls");
             if (IsBelowTls12(ssl.SslProtocol))
                 result.Warnings.Add("The e-mail session negotiated " + protocol + ", older than TLS 1.2: the message is protected by an obsolete protocol. Enable TLS 1.2 on the SMTP server (Mail.MinimumTls refuses older versions).");
             result.Tls = protocol + ", " + ssl.NegotiatedCipherSuite;
@@ -325,7 +371,7 @@ namespace ExchangeLogReport
 
         static void AuthBasic(Connection c, MailSettings s, List<string> mechanisms, MailResult result)
         {
-            if (string.IsNullOrEmpty(s.UserName) || s.Password == null) throw new SmtpException("Basic authentication needs the account and its password (Mail.CredentialFile: run -Mode MailTest -Credential once).");
+            if (string.IsNullOrEmpty(s.UserName) || s.Password == null) throw new SmtpException("Basic authentication needs the account and its password (Mail.CredentialFile: run -Mode MailCheck -Credential once).");
             if (mechanisms.Contains("LOGIN"))
             {
                 c.Write("AUTH LOGIN");
@@ -381,7 +427,7 @@ namespace ExchangeLogReport
                     {
                         string text = code.ToString(CultureInfo.InvariantCulture) + " " + string.Join(" ", lines);
                         string hint = text.IndexOf("proxy", StringComparison.OrdinalIgnoreCase) >= 0
-                            ? ". An Exchange front end (client connector, port 587) hands an authenticated session over to the mailbox of the account: the account needs a mailbox, and the computer account (SYSTEM) has none. Save a mailbox account in Mail.CredentialFile (-Mode MailTest -Credential), or use a receive connector of the Transport service that accepts Integrated authentication"
+                            ? ". An Exchange front end (client connector, port 587) hands an authenticated session over to the mailbox of the account: the account needs a mailbox, and the computer account (SYSTEM) has none. Save a mailbox account in Mail.CredentialFile (-Mode MailCheck -Credential), or use a receive connector of the Transport service that accepts Integrated authentication"
                             : "";
                         throw new SmtpException("Kerberos authentication refused by the server: " + text + hint, code);
                     }

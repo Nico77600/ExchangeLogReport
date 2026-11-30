@@ -299,7 +299,7 @@ namespace ExchangeLogReport
     sealed class Writer : IDisposable
     {
         public Prepared InsertEvent, InsertIis, InsertSmtp, InsertFragment, LookupFragment, UpdateAuth, InsertMessage, Usage, Action, Client, SaveFile, Noise;
-        public Prepared DirtyMessage, DirtySmtp, LookupFields, InsertFields;
+        public Prepared DirtyMessage, DirtySmtp, LookupFields, InsertFields, ConnectionHour;
         public Prepared SessionInsert, SessionUpdate, SessionStep, SessionRepoint, SessionDelete, IdentityUpsert;
         public const string UsageColumns = "day,server,user,protocol,mailbox,requests,successes,client_errors,server_errors,bytes_in,bytes_out,total_ms,max_ms,first_ms,last_ms,last_success_ms,last_failure_ms,client_ip,user_agent,slow";
         /// <summary>The merge of a daily usage row into the stored one (sums, minimum, maximum, the address and client of the later row): every batch, and the SID pass.</summary>
@@ -326,16 +326,17 @@ ON CONFLICT(day,server,user,protocol) DO UPDATE SET
         {
             InsertEvent = Add(store, "INSERT OR IGNORE INTO access_event(time_ms,server,source,protocol,user,mailbox,client_ip,user_agent,method,url,action,status,sub_status,win32,backend_status,error_code,target_server,auth_type,routing,bytes_in,bytes_out,duration_ms,outcome,request_id,errors) VALUES(" + Values(25) + ") RETURNING id;", 25);
             InsertIis = Add(store, "INSERT OR REPLACE INTO iis_status(server,request_id,time_ms,status,sub_status,win32,time_taken) VALUES(" + Values(7) + ");", 7);
-            InsertSmtp = Add(store, "INSERT OR IGNORE INTO smtp_transaction(time_ms,end_ms,server,direction,role,connector,session_id,local_ep,remote_ep,helo,tls,auth,mail_from,rcpt_count,rcpts,message_id,internal_id,status,response,transcript,auth_fragment_id,auth_sequence,auth_source,auth_result,msg_hash,client_id) VALUES(" + Values(26) + ");", 26);
+            InsertSmtp = Add(store, "INSERT OR IGNORE INTO smtp_transaction(time_ms,end_ms,server,direction,role,connector,session_id,local_ep,remote_ep,helo,tls,auth,mail_from,rcpt_count,rcpts,message_id,internal_id,status,response,transcript,auth_fragment_id,auth_sequence,auth_source,auth_result,msg_hash,client_id,tls_detail) VALUES(" + Values(27) + ");", 27);
             InsertFragment = Add(store, "INSERT INTO smtp_auth_fragment(source_file_id,source_key,first_offset,part,first_ms,last_ms,server,direction,role,connector,session_id,local_ep,remote_ep,helo,first_sequence,last_sequence,complete_start,complete_end,coverage,proxy_sid,proxy_ip,proxy_port,proxy_helo,observations,conflicted,origin_first_ms,evidence_format,conflict_positions) VALUES(" + Values(28) + ") ON CONFLICT DO NOTHING RETURNING id;", 28);
             LookupFragment = Add(store, "SELECT id FROM smtp_auth_fragment WHERE server=@p0 AND direction=@p1 AND role=@p2 AND source_key=@p3 AND session_id=@p4 AND first_offset=@p5 AND COALESCE(origin_first_ms,first_ms)=@p6 AND COALESCE(evidence_format,1)=@p7 AND part=@p8;", 9);
             // Schema 11: client_id is the SMTP client of the transaction (it follows the resolved account); a collection that keeps the triggers on passes the value it read.
             UpdateAuth = Add(store, "UPDATE smtp_transaction SET auth_user=@p0,auth_mechanism=@p1,auth_result=@p2,auth_attempt_result=@p3,auth_source=@p4,auth_evidence_id=@p5,client_id=@p7 WHERE id=@p6;", 8);
-            InsertMessage = Add(store, "INSERT OR IGNORE INTO message_event(time_ms,server,event_id,source,message_id,internal_id,network_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_ip,server_host,connector,source_context,related_recipient,reference,directionality,message_info,return_path,log_id,msg_hash) VALUES(" + Values(26) + ");", 26);
+            InsertMessage = Add(store, "INSERT OR IGNORE INTO message_event(time_ms,server,event_id,source,message_id,internal_id,network_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_ip,server_host,connector,source_context,related_recipient,reference,directionality,message_info,return_path,log_id,msg_hash,custom_data) VALUES(" + Values(27) + ");", 27);
             // The rollup invalidations the tr_*_rollup_insert triggers write (same SQL as Store.ServeRollupTriggerSql), for a collection that
             // runs with triggers disabled (see Collector.DisableTriggersDuringApply).
             DirtyMessage = Add(store, "INSERT INTO message_rollup_dirty(kind,identity,msg_hash) VALUES('message',@p0,@p1) ON CONFLICT(kind,identity) DO UPDATE SET msg_hash=excluded.msg_hash;", 2);
             DirtySmtp = Add(store, "INSERT OR IGNORE INTO message_rollup_dirty(kind,identity,msg_hash) VALUES('smtp',CAST(@p0 AS TEXT),NULL);", 1);
+            ConnectionHour = Add(store, "INSERT INTO smtp_connection_hour(hour_ms,server,direction,role,connector,tls,outcome,n) VALUES(" + Values(8) + ") ON CONFLICT(hour_ms,server,direction,role,connector,tls,outcome) DO UPDATE SET n=n+excluded.n;", 8);
             Usage = Add(store, @"INSERT INTO access_usage(" + UsageColumns + @")
 VALUES(" + Values(20) + ")" + UsageMerge, 20);
             Action = Add(store, @"INSERT INTO access_action(day,server,protocol,action,requests,failures,slow,total_ms,max_ms) VALUES(" + Values(9) + @")
@@ -575,10 +576,11 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
         public CollectionRun Start(SourceJob[] jobs)
         {
             var run = new CollectionRun { Jobs = jobs };
-            var all = jobs.SelectMany(j => j.Files).ToList();
+            // The performance logs are not read by the parse threads: RunPerformanceLogs reads them after the text logs are committed.
+            var all = jobs.Where(j => j.Kind != "PerfLog").SelectMany(j => j.Files).ToList();
             var schedule = new ParseSchedule(all);
             run.FilesPlanned = all.Count;
-            run.BytesPlanned = jobs.Sum(j => j.PlannedBytes);
+            run.BytesPlanned = jobs.Where(j => j.Kind != "PerfLog").Sum(j => j.PlannedBytes);
             int workers = Math.Max(1, Math.Min(EffectiveParallelism, Math.Max(1, all.Count)));
             run.WorkerCount = workers;
             foreach (var j in jobs) if (j.Files.Count == 0) j.Done = true;
@@ -714,7 +716,9 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
                     // Initial bulk import (DeferRollups Auto or Always): the rollups are reconciled once after the last batch instead of with every commit.
                     string deferReason = DeferRollupsReason(run);
                     _deferRollups = deferReason != null;
+                    _held = _rollupInCode && !_deferRollups && RollupHoldRows > 0 && RollupHoldBytes > 0 ? new HeldRollupRows(RollupHoldRows, RollupHoldBytes) : null;
                     run.RollupMode = _deferRollups ? "deferred to the end of the collection (" + deferReason + ")" : "reconciled with every commit";
+                    if (_rollupInCode) _store.BeginKeyTracking();
                     checkpointer = new Thread(() => Checkpoints(stopCheckpoints, run)) { IsBackground = true, Name = "ELR checkpoint" };
                     checkpointer.Start();
                     // The leftover of an interrupted bulk run is drained first, in chunks of their own transactions: the first commit does not carry it.
@@ -766,6 +770,15 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
                         run.DrainSeconds = Stopwatch.GetElapsedTime(drainMark).TotalSeconds;
                         _times[8] += run.DrainSeconds;
                     }
+                    // A run that counted many rows (a first import, a drain, a long catch-up) leaves no hour of the domain statistics unfilled behind the newest ones.
+                    if (run.RollupKeys > Store.MailStatIncrementalRows && !token.IsCancellationRequested)
+                    {
+                        long domainsMark = Stopwatch.GetTimestamp();
+                        _store.CompleteMailDomains();
+                        _times[8] += Stopwatch.GetElapsedTime(domainsMark).TotalSeconds;
+                    }
+                    // Everything the text logs gave is committed: the performance log segments are read now, one at a time.
+                    RunPerformanceLogs(run, jobs, token);
                 }
                 catch (OperationCanceledException) { RollbackBatch(); }
                 catch (Exception ex)
@@ -800,6 +813,8 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
                         catch (Exception ex) { lock (run.Lock) { if (run.Error == null) run.Error = ex; } }
                     }
                     _deferRollups = false;
+                    _store.EndKeyTracking();
+                    _held = null;
                     _times = null;
                     _run = null;
                     // The arrays kept from one batch to the next are not kept from one collection to the next.
@@ -1035,15 +1050,17 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
             {
                 var info = new FileInfo(w.Path);
                 if (!info.Exists) { result.Error = "File not found"; return parsed; }
-                long length = info.Length, start = w.State.Offset;
+                long length = info.Length, start = w.State.Offset, counted = w.State.CountedTo, countedMs = w.State.CountedToMs;
                 string fields = w.State.Fields;
-                if (length < start) { start = 0; fields = null; result.Reset = true; }
+                bool replaced = start > 0 && (w.Job.Kind == "SmtpReceive" || w.Job.Kind == "SmtpSend") && w.State.LastWriteMs > 0 &&
+                    new DateTimeOffset(info.CreationTimeUtc).ToUnixTimeMilliseconds() > w.State.LastWriteMs + 2000;
+                if (length < start || replaced) { counted = Math.Max(counted, start); countedMs = Math.Max(countedMs, w.State.LastMs); start = 0; fields = null; result.Reset = true; }
                 parsed.StartOffset = start;
                 if (length == start) { result.Unchanged = true; parsed.NewOffset = start; parsed.Fields = fields; return parsed; }
                 c = new ParseContext(w.Job.Kind, length - start, _lists)
                 {
                     Work = w, Result = result, Server = w.Job.Server, Role = w.Job.Role, Path = w.Path, Fields = fields, StartOffset = start,
-                    LastWriteMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(), Split = memo.Split, Memo = memo, Days = memo.Days,
+                    LastWriteMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(), Split = memo.Split, Memo = memo, Days = memo.Days, ConnectionsCountedTo = counted, ConnectionsCountedToMs = countedMs,
                     SpoolFolder = System.IO.Path.GetDirectoryName(_store.FilePath)
                 };
                 parsed.NewOffset = Parse(c, w.Job.Kind);
@@ -1095,6 +1112,10 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
             public readonly RowidList DirtySmtp = new RowidList();
             // The mail flow buckets (UTC hour, server folded like NOCASE) of the tracking events and SMTP transactions inserted while the triggers are off.
             public readonly HashSet<(long, string)> DirtyFlow = new HashSet<(long, string)>();
+            // The SMTP sessions of the files of the batch per hour, server, direction, role, connector, TLS version and outcome (smtp_connection_hour).
+            public readonly Dictionary<ConnectionHourKey, long> ConnectionHours = new Dictionary<ConnectionHourKey, long>();
+            // The (UTC hour, server) of the transactions inserted with a TLS detail: smtp_tls_hour is counted again for them (smtp_tls_dirty).
+            public readonly HashSet<(long, string)> DirtyTls = new HashSet<(long, string)>();
 
             /// <summary>
             /// Empties the batch so that the next one uses it again: the collections keep their capacity (no new large arrays for every batch),
@@ -1104,7 +1125,7 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
             {
                 Tx = null; Rows = 0;
                 Usage.Clear(); Actions.Clear(); Clients.Clear(); Touched.Clear(); Noise.Clear(); Files.Clear(); PendingFiles.Clear();
-                DirtyMessages.Clear(); DirtySmtp.Clear(); DirtyFlow.Clear();
+                DirtyMessages.Clear(); DirtySmtp.Clear(); DirtyFlow.Clear(); ConnectionHours.Clear(); DirtyTls.Clear();
             }
         }
 
@@ -1153,6 +1174,11 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
         const int BulkLeftoverKeys = 100000;     // a queue of more keys than this at the start is the leftover of an interrupted bulk run (drained first)
         const int FlushRollupKeys = 400000;      // keys held in memory by a batch before they are written to the queue
         bool _rollupInCode;   // apply thread: the triggers of the connection are off and the code writes the rollup invalidations
+        HeldRollupRows _held;   // apply thread: the rows inserted by this run that the rollup reconciliation does not read back (null: none held)
+        /// <summary>The most rows a collection keeps for its rollup reconciliations (0: none); keys whose rows are not all held read them from the store. The memory bound is RollupHoldBytes.</summary>
+        internal static int RollupHoldRows = HeldRollupRows.DefaultCap;
+        /// <summary>The most memory, estimated, the rows held for the rollups of a run may take (see HeldRollupRows.DefaultCapBytes).</summary>
+        internal static long RollupHoldBytes = HeldRollupRows.DefaultCapBytes;
         SmtpClientMaintenance _clients;   // apply thread: schema 11 SMTP client structures, maintained by the code while the triggers are off (else null)
         Writer _writer;
         AuthResolver _auth;
@@ -1220,6 +1246,7 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
             try { _batch.Tx.Dispose(); } catch (Exception) { }
             _batch = null;
             _tx = null;
+            if (_held != null) _held.Clear();
             // The batch was rolled back: the stored rules are the ones to read, and the rules of the collection are written again with the next commit.
             _store.ForgetMailFlowRules();
             _mailFlowChanged = true;
@@ -1502,10 +1529,14 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
                             object client = null;
                             if (_clients != null) { long cm = Stopwatch.GetTimestamp(); client = _clients.Client(row[2], row[3], row[4], row[5], row[8], row[9], null, row[22]); Time(9, cm); }
                             ins.Set(25, client);
+                            string tlsDetail = TlsDetailOf(s);
+                            ins.Set(26, tlsDetail);
                             if (ins.Run() > 0)
                             {
                                 r.Stored++;
+                                if (tlsDetail != null) NoteTlsHour(row[0], row[2]);
                                 NoteRollup(row[15] as string, hash, ins, true);
+                                if (_held != null && row[15] is string && hash.HasValue) _held.AddSmtp((string)row[15], hash.Value, ins.LastRowId, row);
                                 NoteFlow(row[0], row[2]);
                                 if (_clients != null)
                                 {
@@ -1599,6 +1630,7 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
                 case "SmtpSend":
                     detail = 10;
                     ApplySmtp(p, f, r, job.Server, job.Role, job.Kind == "SmtpReceive" ? "Receive" : "Send");
+                    NoteConnectionHours(c, job.Server, job.Role, job.Kind == "SmtpReceive" ? "Receive" : "Send");
                     break;
                 case "Tracking":
                     detail = 11;
@@ -1610,18 +1642,27 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
                         if (ins.Run() > 0)
                         {
                             r.Stored++; NoteRollup(row[4] as string, row[25] as long?, ins, false); NoteFlow(row[0], row[1]);
+                            if (_held != null && row[4] is string) _held.AddEvent((string)row[4], ins.LastRowId, row);
                             // The accepted domains and the server address the row proves.
                             LearnMailFlow(row);
                         }
                         _batch.Rows++;
                     }
                     break;
+                case "QueueLog": try { ApplyQueueLog(f, c); } catch (Exception error) { HookFailed(c, "ApplyQueueLog", error); } break;
+                case "Connectivity": try { ApplyConnectivity(f, c); } catch (Exception error) { HookFailed(c, "ApplyConnectivity", error); } break;
+                case "PerfLog": try { ApplyPerfLog(f, c); } catch (Exception error) { HookFailed(c, "ApplyPerfLog", error); } break;
+                case "EwsBackEnd": try { ApplyEwsBackEnd(f, c); } catch (Exception error) { HookFailed(c, "ApplyEwsBackEnd", error); } break;
             }
             Time(slot, detail, mark);
+            ForwardHookFailures(c, run);
             mark = Stopwatch.GetTimestamp();
             state.Offset = p.NewOffset;
             state.Fields = p.Fields;
             state.Size = w.Length;
+            state.CountedTo = c.ConnectionsCountedTo > p.NewOffset ? c.ConnectionsCountedTo : 0;
+            state.CountedToMs = state.CountedTo > 0 ? c.ConnectionsCountedToMs : 0;
+            if (state.CountedTo != w.State.CountedTo || state.CountedToMs != w.State.CountedToMs) _store.SaveCountedTo(state.Id, state.CountedTo, state.CountedToMs, _batch.Tx);
             state.LastWriteMs = new DateTimeOffset(w.LastWriteUtc).ToUnixTimeMilliseconds();
             state.Lines += r.Lines; state.Kept += r.Kept; state.Noise += r.Noise;
             if (r.FirstMs > 0 && (state.FirstMs == 0 || r.FirstMs < state.FirstMs)) state.FirstMs = r.FirstMs;
@@ -1653,6 +1694,17 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
                 job.FilesApplied++;
                 if (r.Reset) { job.Resets++; run.LogLines.Add("WARN|" + w.Path + " was shorter than the position already read: read again from the beginning."); }
             }
+        }
+
+        // The observers that threw while a file was read or applied (ParseContext.HookFailures), reported once per collection each.
+        readonly HashSet<string> _hookReported = new HashSet<string>(StringComparer.Ordinal);
+
+        void ForwardHookFailures(ParseContext c, CollectionRun run)
+        {
+            if (c.HookFailures == null) return;
+            foreach (var failure in c.HookFailures)
+                if (_hookReported.Add(failure.Key))
+                    lock (run.Lock) run.LogLines.Add("WARN|" + failure.Key + " failed and was skipped (" + failure.Value + ")");
         }
 
         /// <summary>Dictionary id of a '#Fields' header text (the row is created by the first file that has the text); null for no header.</summary>
@@ -1687,6 +1739,8 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
                 noise.Set(0, _o.RunId); noise.Set(1, parts[0]); noise.Set(2, parts[1]); noise.Set(3, parts[2]); noise.Set(4, kv.Value);
                 noise.Run();
             }
+            FlushConnectionHours();
+            QueueTlsHours();
             Time(5, mark); mark = Stopwatch.GetTimestamp();
             // After the resolver (it moves transactions between clients): the buckets of the batch, then any work queued by the triggers.
             if (_clients != null) { _clients.Flush(); Time(9, mark); }
@@ -1707,10 +1761,11 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
                 string[] messages; long[] smtp;
                 SortedRollupKeys(_batch, out messages, out smtp);
                 if (_o.RollupQueueTrace != null) { var dump = RollupKeysDump(messages, _batch.DirtyMessages, smtp); lock (_o.RollupQueueTrace) _o.RollupQueueTrace.Add(dump); }
-                _store.ReconcileMessageRollupKeys(_batch.Tx, messages, _batch.DirtyMessages, smtp); run.RollupKeys += _store.LastReconciledKeys;
+                _store.ReconcileMessageRollupKeys(_batch.Tx, messages, _batch.DirtyMessages, smtp, _held); run.RollupKeys += _store.LastReconciledKeys;
             }
             else
             {
+                if (_held != null) _held.Clear();
                 FlushRollupDirty();
                 if (_o.RollupQueueTrace != null) { var dump = DirtyQueueDump(_batch.Tx); lock (_o.RollupQueueTrace) _o.RollupQueueTrace.Add(dump); }
                 // Deferred rollups stay queued (durably, with the batch) until the drain after the last batch.
@@ -1719,10 +1774,11 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
             Time(8, mark); mark = Stopwatch.GetTimestamp();
             _batch.Tx.Commit();
             _batch.Tx.Dispose();
+            if (_held != null) _held.EndBatch();
             foreach (var pair in _batch.PendingFiles)
             {
                 var state = pair.Key; var saved = pair.Value;
-                state.Id = saved.Id; state.Offset = saved.Offset; state.Size = saved.Size; state.Fields = saved.Fields;
+                state.Id = saved.Id; state.Offset = saved.Offset; state.Size = saved.Size; state.Fields = saved.Fields; state.CountedTo = saved.CountedTo; state.CountedToMs = saved.CountedToMs;
                 state.LastWriteMs = saved.LastWriteMs; state.FirstMs = saved.FirstMs; state.LastMs = saved.LastMs;
                 state.Lines = saved.Lines; state.Kept = saved.Kept; state.Noise = saved.Noise;
             }

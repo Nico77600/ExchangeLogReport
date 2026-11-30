@@ -227,6 +227,8 @@ namespace ExchangeLogReport
 
         static readonly ServeColumn[] IssueColumns = ServeColumn.Parse(ReportBuilder.IssueColumns);
         static readonly ServeColumn[] UserListColumns = ServeColumn.Parse(ReportBuilder.UserColumns.Take(13).Concat(new[] { ReportBuilder.UserColumns[15] }));
+        /// <summary>The columns of the detail of a user: the report's, then its devices; the portal reads the timeline with its own call and leaves its cell empty.</summary>
+        static readonly ServeColumn[] UserDetailColumns = ServeColumn.Parse(ReportBuilder.UserColumns.Concat(ReportBuilder.UserDeviceColumns));
 
         // ------------------------------------------------------------------------------------------------------------ overview: servers, daily
 
@@ -565,7 +567,16 @@ namespace ExchangeLogReport
             var devices = new List<object[]>();
             string clients = " FROM access_client INDEXED BY ix_client_user WHERE user=@eu AND day >= @d0 AND day <= @d1" +
                 (f.Server == null ? "" : " AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0");
-            foreach (var r in Read(ReportBuilder.ClientSql(clients), f, d0, d1, exact)) devices.Add(ReportBuilder.DeviceRow(ReportBuilder.ClientRow(r, LocalIso)));
+            // The devices of the account: the same rows, identities and letters as the report; the sessions of the selection complete the cards.
+            var book = new DeviceBook();
+            foreach (var r in Read(ReportBuilder.ClientSql(clients, true), f, d0, d1, exact))
+            {
+                book.AddClientRow(r);
+                devices.Add(ReportBuilder.DeviceRow(ReportBuilder.ClientRow(r, LocalIso)));
+            }
+            book.Finish();
+            var account = book.Account(user);
+            CountAccountSessions(user, f, account);
             // The security identifiers of the user (identity_map, absent from a database of an earlier 3.0 build): resolved to it, or the user itself.
             Dictionary<string, List<object[]>> identities = null;
             if (HasIdentityMap())
@@ -577,7 +588,11 @@ namespace ExchangeLogReport
             var list = ReportBuilder.UserRows(sql => Read(sql, f, d0, d1, exact), " FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1" + UsageFilter(f),
                 byUser, new Dictionary<string, List<object[]>>(StringComparer.Ordinal) { { user, devices } }, LocalIso, true, clients, identities);
             if (list.Count == 0) throw new ServeError(404, "NotFound", "No such user in this selection.");
-            return new { id = key, title = "User", columns = ServeColumn.Parse(ReportBuilder.UserColumns), cells = list[0] };
+            return new
+            {
+                id = key, title = "User", columns = UserDetailColumns, cells = list[0].Concat(new object[] { ReportBuilder.DeviceCardRows(account, LocalIso), null }).ToArray(),
+                devices = account.Cards.OrderBy(c => c.Letter.Length).ThenBy(c => c.Letter, StringComparer.Ordinal).Select(c => ReportBuilder.DeviceCardObject(c, LocalIso)).ToArray()
+            };
         }
 
         // ------------------------------------------------------------------------------------------------------------ operations
@@ -689,7 +704,21 @@ namespace ExchangeLogReport
         /// <summary>The report columns of a day-sliced list (messages, sessions, issues): its dataset in report-meta, the columns of the page's table.</summary>
         internal static ServeColumn[] ListDataset(string view)
         {
-            return view == "sessions" ? ServeColumn.Parse(ReportBuilder.SessionColumns) : view == "issues" ? IssueColumns : ServeColumn.Parse(ReportBuilder.ServeMessageColumns);
+            return view == "sessions" ? ServeColumn.Parse(ReportBuilder.SessionColumns) : view == "issues" ? IssueColumns : MessageDataset();
+        }
+        /// <summary>
+        /// The columns of the export of a list, as the page draws its grid: the messages have the result, the sendings and the marks after the first event,
+        /// and no status (the result says what it says).
+        /// </summary>
+        internal static ServeColumn[] ExportColumns(string view)
+        {
+            var columns = ListDataset(view).Where(c => c.grid).ToList();
+            if (view != "messages") return columns.ToArray();
+            columns.RemoveAll(c => c.name == "Status");
+            var moved = new[] { "Result", "Sendings", "Marks" }.Select(n => columns.FirstOrDefault(c => c.name == n)).Where(c => c != null).ToList();
+            columns.RemoveAll(moved.Contains);
+            columns.InsertRange(columns.FindIndex(c => c.name == "First event") + 1, moved);
+            return columns.ToArray();
         }
         /// <summary>The columns of the rows of a day-sliced list (Keyed).</summary>
         internal static ServeColumn[] ListColumns(string view) { return view == "issues" ? IssueColumns : Columns(view); }
@@ -720,13 +749,14 @@ namespace ExchangeLogReport
             {
                 Tuple.Create("servers", ServeColumn.Parse(ReportBuilder.ServerColumns), "/api/overview/servers", (string)null, ServeColumn.Parse(ReportBuilder.ServerColumns), (long?)null),
                 Tuple.Create("daily", ServeColumn.Parse(ReportBuilder.DailyColumns), "/api/overview/servers", (string)null, ServeColumn.Parse(ReportBuilder.DailyColumns), (long?)null),
-                Tuple.Create("users", ServeColumn.Parse(ReportBuilder.UserColumns), "/api/users", "/api/users/{id}", UserListColumns, (long?)users),
+                Tuple.Create("users", UserDetailColumns, "/api/users", "/api/users/{id}", UserListColumns, (long?)users),
             };
             if (withOperations) sets.Add(Tuple.Create("operations", ServeColumn.Parse(ReportBuilder.OperationColumns), "/api/operations", (string)null, ServeColumn.Parse(ReportBuilder.OperationColumns), (long?)operations));
             sets.Add(Tuple.Create("authentication", AuthenticationColumns, "/api/authentication", "/api/authentication/{id}", AuthenticationListColumns, (long?)null));
             sets.Add(Tuple.Create("smtpclients", SmtpClientColumns, "/api/smtp/clients", "/api/smtp/clients/{id}", SmtpClientColumns, (long?)null));
             sets.Add(Tuple.Create("sessions", ListDataset("sessions"), "/api/sessions", "/api/sessions/{id}", SessionColumns, (long?)null));
             sets.Add(Tuple.Create("issues", ListDataset("issues"), "/api/requests", (string)null, IssueColumns, (long?)null));
+            // The recipients' results and the chronology of a message are read with its detail only: no list column, no export column.
             sets.Add(Tuple.Create("messages", ListDataset("messages"), "/api/messages", "/api/messages/{id}", MessageColumns, (long?)null));
             sets.Add(Tuple.Create("smtp", SmtpColumns, "/api/smtp/transactions", "/api/smtp/transactions/{id}", SmtpColumns, (long?)null));
             var sliced = new HashSet<string>(new[] { "sessions", "issues", "messages", "smtp" }, StringComparer.Ordinal);
@@ -744,7 +774,7 @@ namespace ExchangeLogReport
                 // Absent figures are left out, never sent as an estimate.
                 var entry = new Dictionary<string, object>(StringComparer.Ordinal);
                 if (set.Item6.HasValue) { entry["rows"] = set.Item6.Value; entry["total"] = set.Item6.Value; }
-                entry["columns"] = columns;
+                entry["columns"] = columns.Select(c => new Dictionary<string, object>(StringComparer.Ordinal) { { "name", c.name }, { "kind", c.kind }, { "grid", c.grid }, { "class", ColumnClasses.Of(name, c.name) } }).ToArray();
                 if (detail.Length > 0) entry["detailColumns"] = detail;
                 entry["list"] = set.Item3; entry["detail"] = set.Item4; entry["listColumns"] = set.Item5.Select(c => c.name).ToArray();
                 entry["daySliced"] = sliced.Contains(name);
@@ -765,13 +795,74 @@ namespace ExchangeLogReport
                         url = set.Item3 + "?" + query + (orderFrom == null ? "" : "&orderFrom=" + Uri.EscapeDataString(orderFrom)) + (orderTo == null ? "" : "&orderTo=" + Uri.EscapeDataString(orderTo)) });
                 }
             }
+            var ext = new Dictionary<string, object>(StringComparer.Ordinal);
+            ExtendReportMeta(f, ext);
             // slowRequestMs: the default threshold of a report request (the collector classified the slow requests with its own setting).
             return new { served = true, title = "Exchange Server usage and troubleshooting", toolVersion = ProductVersion, generated = Iso(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
                 timeZone = zone.Id, timeZoneIana = IanaZone(zone), periodStart = TimeUtil.Format(f.From, zone, "yyyy-MM-dd HH:mm"), periodEnd = TimeUtil.Format(f.To, zone, "yyyy-MM-dd HH:mm"),
                 from = Iso(f.From), to = Iso(f.To), firstDay = d0, lastDay = d1, detailed = true, edge = false, includeRouting = true, includeSessions = true,
                 slowRequestMs = new ReportRequest().SlowRequestMs, users = f.User == null ? new string[0] : new[] { f.User }, servers = f.Server == null ? new string[0] : new[] { f.Server },
                 configuredServers = SourceServers(), notes, clientRowsMax = _options.ClientRowsMax, scanBudgetMs = Math.Min(_options.ScanBudgetMs, _options.RequestTimeoutSeconds * 1000), aggregateTimeoutSeconds = _options.AggregateTimeoutSeconds,
-                datasets, data = new { files } };
+                longRunningPatterns = (_options.LongRunningPatterns ?? new string[0]).Take(MaxLongRunningPatterns).ToArray(),
+                help = TemplateObject(ReportBuilder.HelpFileName), reasons = TemplateObject(ReportBuilder.ReasonsFileName),
+                datasets, ext, data = new { files } };
+        }
+
+        // The summaries of the modules the report description carries ("ext"), from the portal calls of the modules.
+        partial void ExtendReportMeta(ServeFilter f, Dictionary<string, object> ext);
+
+        partial void ExtendReportMeta(ServeFilter f, Dictionary<string, object> ext)
+        {
+            Summarize(ext, "devices", () => UserTimeline(null, f));
+            // The figures of the two modules are read by their own calls (/api/smtp/statistics, /api/queues) when their tab opens: the description only says they exist.
+            Summarize(ext, "mailStatistics", () => MailStatisticsPresence(f));
+            ext["queues"] = new Dictionary<string, object>(StringComparer.Ordinal) { { "available", true }, { "served", true } };
+            Summarize(ext, "onboarding", Onboarding);
+        }
+
+        /// <summary>
+        /// What the portal gives the first-visit help: the panels of the page open and close as the static report's do. The sentences and the
+        /// coverage strip are read from the datasets of a report, which the portal does not build, so neither is carried.
+        /// </summary>
+        static object Onboarding()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                { "available", true },
+                { "options", new Dictionary<string, object>(StringComparer.Ordinal) { { "summary", false }, { "howToRead", "FirstVisit" } } }
+            };
+        }
+
+        /// <summary>A data file of the report template (help or reasons) as the object the description carries; null when the portal has no template folder.</summary>
+        object TemplateObject(string fileName)
+        {
+            if (string.IsNullOrEmpty(_options.WebRoot)) return null;
+            string text = ReportBuilder.TemplateData(System.IO.Path.Combine(_options.WebRoot, ReportBuilder.TemplateName), fileName);
+            using (var doc = System.Text.Json.JsonDocument.Parse(text)) return doc.RootElement.Clone();
+        }
+
+        /// <summary>A module whose summary cannot be built is not available in the description; it never fails the description.</summary>
+        static void Summarize(Dictionary<string, object> ext, string module, Func<object> summary)
+        {
+            try { ext[module] = summary(); }
+            catch (Exception error) when (!(error is OperationCanceledException) && !(error is SqliteException))
+            {
+                var known = error as ServeError;
+                ext[module] = new Dictionary<string, object>(StringComparer.Ordinal) { { "available", false }, { "reason", known != null ? known.Code : error.GetType().Name } };
+            }
+        }
+
+        /// <summary>At most this many long-running patterns are sent to the page.</summary>
+        const int MaxLongRunningPatterns = 100;
+
+        /// <summary>The selection of the calls of the modules is at most this many days.</summary>
+        internal const int ModuleSelectionDays = 31;
+
+        /// <summary>Refuses a selection longer than the calls of the modules read (ModuleSelectionDays).</summary>
+        internal static void LimitSelection(ServeFilter f)
+        {
+            if (f.To - f.From > ModuleSelectionDays * 86400000L)
+                throw new ServeError(422, "PeriodTooLarge", "More than " + ModuleSelectionDays.ToString(CultureInfo.InvariantCulture) + " days; narrow the period.");
         }
     }
 }

@@ -3,6 +3,35 @@
 All notable changes are listed here. Versions follow MAJOR.MINOR.PATCH (see the developer guide, Annex C).
 Author: Nicolas Fabert.
 
+## [3.2.0] — 2026-11-30
+
+A report that a reader who does not know Exchange can follow, and more of what happens to mail. The database is upgraded once, by itself (see the upgrade notes below).
+
+### What changed for you
+
+- **Results you can trust.** Each message shows its final result as a short pill and one plain sentence that says only what the logs prove: *Delivered*, *Sent to next hop*, *Sent to Edge*, *No later event*, *Pending*, *Not delivered* (with the reason), *Not sent, by design* or *Refused (SMTP)*. What 3.1 called *Sent to external* is now the sentence "outside the organization" of *Sent to next hop*. A message opens as one block per server with one sentence per step; a Message-ID used several times shows each sending, and a non-delivery report is linked to its original. A **Result** list above the Messages grid filters on these words; the CSV keeps the old word in a column *Status (3.1)* for one more version, and an address with `m.Status=` still filters on it.
+- **Devices.** Each account shows its devices (a phone, a laptop, a browser) as cards and on a timeline, and the client sessions say which device each one belongs to.
+- **Mail statistics.** A new tab with the volumes per hour, delivery times and sizes, connectors, TLS versions, domains and relays, and three new CSV files. The SMTP connections without mail and the TLS cipher are counted from the upgrade.
+- **Queues over time.** A new tab built from the queue and connectivity logs: the queues of each server over days and months, the backlogs, the next hops that fail. The daily performance logs of Exchange are an opt-in source, off by default.
+- **A report that explains itself.** A summary of what the report says, a four-step reading order, a glossary, the days the data covers and clear empty states. The page and the user guide use the same words.
+- **Fewer unresolved accounts.** An account that signs in with a token on ActiveSync or EWS is named by the back-end log instead of staying a security identifier.
+- **Discover and scheduled tasks.** `-Mode Discover` also records your transport rules, Send connectors and Edge servers, so that a report names the rule that rejected a message. `-Mode Status`, the collection log and the report header say when a scheduled task is missing, disabled or failing, when Discover is out of date, and when the disk of the database is nearly full. Nothing changes an exit code.
+- **The database is for administrators.** The `data` and `logs` folders are announced, then set back to the administrators and SYSTEM after seven days (`Security.DataFolderProtection`, `Security.DataFolderAccounts`). The portal opens a browser without administrator rights. Every run that writes adds a signed seal, so that an older file put back or a changed row is noticed (`-Mode Status -VerifyIntegrity`).
+- **Mode names.** `-Mode Serve` is now `-Mode Portal`, and `-Mode MailTest` is now `-Mode MailCheck`. The old names still work, in any letter case, and print a warning; they are removed in 4.0 at the earliest.
+- **Security and supply chain.** The saved e-mail password gets its own random entropy, the engine sources and the SQLite libraries are locked while they are hashed and loaded, a start verifies the package once and compares each file with the signed manifest again where it uses it, and every release has a CycloneDX software bill of materials next to the SPDX one.
+- **Speed.** 3.2 keeps collection and report time and memory close to 3.1; switches in the configuration turn off the new sources.
+
+### Upgrade from 3.1.0
+
+Replace the folder, keep `config` and `data`, and run `.\Run-Collector.cmd -Mode Status` once from a console run as administrator.
+
+- **The database is upgraded to the new format on the first command**, by itself and without a question, after a message that gives the size and an estimate. It takes seconds on a small database and several minutes on a large one (five to ten minutes for a database of about 5 GB); the hourly task can do it too. **Version 3.1 cannot open the upgraded database**: keep a copy first if you may go back, or let `Database-Storage.cmd --storage-copy --migrate` make an upgraded copy and leave the original.
+- **Mode names.** A task or script that uses `-Mode Serve` or `-Mode MailTest` keeps working with a warning. The event 1000 of the Application log now reads *Run started: mode Portal* (or *mode MailCheck*): change an alert that looks for the old text.
+- **Messages.** The words of the result changed (above). Update a saved CSV filter that uses *Sent to external*, *Handed off outside collection* or another word of 3.1.
+- **Folders.** After the notice, `-Mode Report`, `-Mode Status`, `Database-Storage.cmd` and the portal need a console run as administrator. Name a backup or monitoring account in `Security.DataFolderAccounts` during the notice, or set `Security.DataFolderProtection` to `'Warn'`.
+- **E-mail.** The saved password of 3.1 is read, with a warning; write it again with `-Mode MailCheck -Credential`. Version 3.1 cannot read a file written by 3.2.
+- **Settings.** Your configuration file loads unchanged; every new setting is optional. Run `-Mode Discover` once so that the reports can name rules and connectors. Exit codes do not change.
+
 ## [3.1.0] — 2026-11-22
 
 Security hardening. Upgrading from 3.0.x needs no migration, and the new checks warn: they do not block your work.

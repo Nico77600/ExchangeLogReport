@@ -17,6 +17,10 @@
     return t + pad((r / 3600) | 0) + ":" + pad(((r % 3600) / 60) | 0) + ":" + pad(r % 60);
   };
   const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  // What the page modules register through the api (see Page modules, below): the core reads these at its extension points and does nothing
+  // more than today while they are empty.
+  const hooks = { detail: new Map(), column: new Map(), caption: new Map(), placement: new Map(), empty: [] };
+  const panelTabs = []; let panelOpen = null;
   const portal = served ? Portal() : null;
   const meta = served ? await portal.start() : embedded;
   if (!meta) return;
@@ -30,6 +34,7 @@
     el("servers-caption").textContent = "Real mail flow only: SMTP sessions with a message and tracking events, without load balancer and monitoring probes. Click a server for details.";
     scope.push(`Edge Transport report: mail flow only (an Edge Transport server has no client access). SMTP clients: who sends mail to the Edge (internet servers, partners, the Exchange organization). SMTP destinations: where the Edge sends it (Exchange Online, internet MX, the organization).${meta.detailed ? " Messages: one row per message with its route, including the mail refused during the SMTP conversation." : ""}`);
   }
+  else if (served) scope.push("The portal: the detailed report of this database, read on demand, read-only, from this computer only. Choose the days above the overview; the tabs list the client sessions, failed and slow requests, users, operations, messages, SMTP clients and queues of those days.");
   else scope.push(meta.detailed ? "Detailed report: one row per client session with its timeline across the front-end and back-end logs, failed and slow requests with their resolution, users with their clients and devices, operations and their latency, one row per message with its route, SMTP clients." : "Usage report: which servers are really used, by whom, with which protocols, clients, devices and operations, and which SMTP clients send mail through them.");
   if (meta.users.length) scope.push(`Users: ${meta.users.join(", ")}.`);
   if (meta.servers.length) scope.push(`Servers: ${meta.servers.join(", ")}.`);
@@ -600,7 +605,7 @@
     { name: "users", title: "Users", caption: "Real users (accounts that authenticated), with the protocols, clients and servers they used. Click a user to see each client and device (versions, addresses, servers) and its client sessions. A user shown as s-1-5-21-... is a security identifier of token (OAuth) requests that no log line names yet: open it for its evidence.", filters: ["Servers", "Protocols", "Clients"], sort: [5, -1] },
     { name: "operations", title: "Operations", caption: "One row per protocol and operation (MAPI request type, ActiveSync command, OWA action, IMAP/POP command, or method and page), all users: volume, failures and latency. Slow = successful requests above the slow threshold.", filters: ["Protocol", "Servers"], sort: [2, -1] },
     { name: "authentication", title: "Authentication", caption: "One row per protocol and authentication type, as the front end logged it: who still signs in with a user name and password (Basic), with Windows authentication (Negotiate, NTLM, Kerberos) or with a token (OAuth). A user or a device that used two types in the period is counted once under each. Unknown: no type recorded (ActiveSync/EWS/MAPI logs collected before 3.0, IMAP4 and POP3, logons rejected by IIS). OAuth possible follows Microsoft's table of the protocols that support modern authentication. Click a row to see its users and devices.", filters: ["Protocol", "Authentication", "OAuth possible"], sort: [3, -1] },
-    { name: "messages", title: "Messages", caption: meta.edge ? "One row per message (Message-ID) that went through the Edge, inbound and outbound, plus the mail refused during the SMTP conversation (relay denied, blocked sender or recipient: no Message-ID). Click a message to see its route: every tracking event and SMTP session, in order." : "One row per message (Message-ID), consolidated over all servers, plus the mail refused during the SMTP conversation (relay denied, unknown recipient: no Message-ID). Click a message to see its route: every tracking event and SMTP session, in order.", filters: ["Status", "Direction"], sort: [0, -1] },
+    { name: "messages", title: "Messages", caption: meta.edge ? "One row per message (Message-ID) that went through the Edge, inbound and outbound, plus the mail refused during the SMTP conversation (relay denied, blocked sender or recipient: no Message-ID). Click a message to see its route: every tracking event and SMTP session, in order." : "One row per message (Message-ID), consolidated over all servers, plus the mail refused during the SMTP conversation (relay denied, unknown recipient: no Message-ID). Click a message to see its route: every tracking event and SMTP session, in order.", filters: ["Direction"], sort: [0, -1] },
     { name: "smtpclients", title: "SMTP clients", caption: meta.edge ? "One row per SMTP client of the Edge (address and HELO name): internet servers and partners (inbound), and the mailbox servers of the organization (outbound mail handed over to the Edge), with their volume and refusals. Click a client to see its transactions and their SMTP transcript." : "One row per SMTP client (address and HELO name): the applications, devices, servers and users that send mail to the collected servers, with their volume and refusals. Hops between the collected Exchange servers are not listed. Click a client to see its transactions and their SMTP transcript.", filters: ["Servers", "Connectors", "TLS", "Authentication", "Authentication mechanism", "Authentication result"], sort: [4, -1] },
     { name: "smtpdestinations", title: "SMTP destinations", caption: "One row per destination of the Edge (remote address and send connector): Exchange Online, the MX of the internet domains, the mailbox servers of the organization (inbound mail handed over by the Edge). Remote host: name of its 220 banner. Click a destination to see its transactions, deferrals and failures with their SMTP transcript.", filters: ["Connector", "Servers", "TLS"], sort: [4, -1] }
   ].filter(t => meta.datasets[t.name]);
@@ -610,6 +615,8 @@
     const t = tabs.find(x => x.name === "smtpclients"), k = col("smtpclients", "Transactions");
     if (t) { t.filters = ["Server", "Direction", "Role", "Connector", "TLS", "Authentication mechanisms", "Authentication results"]; if (k >= 0) t.sort = [k, -1]; }
   }
+  // What the number on a tab counts, when it is not one row per thing named by the tab.
+  const TAB_HINTS = { messages: "One row per message (Message-ID), plus one row for each mail refused during the SMTP conversation: that mail has no Message-ID and is not counted as a message in the summary." };
   let pendingHash = null;
   let tab = null, view = new Int32Array(0), sortState = null, filterDefs = [];
   // The table drawn in the grid: the open tab, or the table that will open while its rows are still loading (preview).
@@ -617,7 +624,7 @@
   for (const t of tabs) {
     const b = make("button", null, t.title); b.type = "button"; b.setAttribute("role", "tab");
     b.append(make("span", "count", number(meta.datasets[t.name].total)));
-    b.disabled = !ready[t.name]; b.classList.toggle("loading", b.disabled); if (b.disabled) b.title = "Loading...";
+    b.disabled = !ready[t.name]; b.classList.toggle("loading", b.disabled); if (b.disabled) b.title = "Loading..."; else if (TAB_HINTS[t.name]) b.title = TAB_HINTS[t.name];
     b.addEventListener("click", () => openTab(t)); t.button = b; el("tabs").append(b);
   }
   // Everything under the tabs waits for the first table.
@@ -625,11 +632,11 @@
   for (const p of dataParts) p.hidden = true;
   el("tab-caption").textContent = "The tables open as soon as their rows are loaded.";
 
-  const widthOf = c => c.kind === "time" ? "160px" : c.kind === "num" ? "minmax(90px,0.5fr)" : (c.name === "Message ID" || c.name === "Request ID" || c.name === "User agent" || c.name === "Last user agent") ? "minmax(180px,1.2fr)" : (c.name === "Subject" || c.name === "URL" || c.name === "Operations" || c.name === "Last error" || c.name === "First error") ? "minmax(200px,1.6fr)" : "minmax(120px,1fr)";
+  const widthOf = c => c.kind === "time" ? "160px" : c.kind === "num" ? "minmax(90px,0.5fr)" : (c.name === "Message ID" || c.name === "Request ID" || c.name === "User agent" || c.name === "Last user agent") ? "minmax(180px,1.2fr)" : (c.name === "Subject" || c.name === "URL" || c.name === "Operations" || c.name === "Last error" || c.name === "First error" || c.name === "Result") ? "minmax(200px,1.6fr)" : "minmax(120px,1fr)";
   const cellText = (c, v) => {
     if (v == null) return "";
     if (c.kind === "time") return stamp(v);
-    if (c.kind === "num") return number(v);
+    if (c.kind === "num") return /(^|\s)ID$/.test(c.name) ? String(v) : number(v);
     if (c.kind === "list") return v.length ? (v.length > 1 ? `${v[0]} (+${v.length - 1})` : v[0]) : "";
     return String(v);
   };
@@ -894,11 +901,12 @@
       find.addEventListener("input", () => { const q = find.value.trim().toLowerCase(); for (const [value, label] of labels) label.hidden = !!q && !value.toLowerCase().includes(q); });
       panel.append(find);
     }
-    for (const [value, n] of Array.from(f.values).sort((a, b) => collator.compare(a[0], b[0]))) {
+    // A fixed list keeps the order of its vocabulary and shows no count.
+    for (const [value, n] of f.fixed ? Array.from(f.values) : Array.from(f.values).sort((a, b) => collator.compare(a[0], b[0]))) {
       const label = make("label"), box = make("input"); box.type = "checkbox"; box.checked = f.sel.has(value);
       box.addEventListener("change", () => { if (box.checked) f.sel.add(value); else f.sel.delete(value); refreshMulti(f); applyFilters(); });
       // A list counted on the server shows its counts while the days are still being counted.
-      label.append(box, make("span", null, value), make("span", "n", f.counting ? `${number(n)} (counting...)` : number(n))); rowsBox.append(label); labels.push([value, label]);
+      label.append(box, make("span", null, value)); if (!f.fixed) label.append(make("span", "n", f.counting ? `${number(n)} (counting...)` : number(n))); rowsBox.append(label); labels.push([value, label]);
     }
     panel.append(rowsBox);
     ex.addEventListener("change", () => { f.exclude = ex.checked; refreshMulti(f); applyFilters(); });
@@ -929,10 +937,12 @@
     // The value lists of a table browsed on the server come from the server (/facets), as they arrive.
     const remote = served && portal.remote(t.name);
     const valuesOf = (c, listed) => remote ? portal.facetValues(t.name, c) : distinctValues(t.name, c, listed, listed ? 300 : 50);
+    // The column of a fixed list keeps its text box: the list above the grid is the only list of its words.
+    const fixed = resultList(t.name, def);
     for (const c of columns) {
       const cell = make("div"); filterRow.append(cell);
       let f = null;
-      if (c.kind === "text" || c.kind === "list") {
+      if ((c.kind === "text" || c.kind === "list") && !(fixed && fixed.c.name === c.name)) {
         const listed = t.filters.includes(c.name), values = valuesOf(c, listed), kept = remote && restore ? restore.getAll(`m.${c.name}`) : [];
         if (values && values.size >= 2) f = multiControl(c, values, listed);
         // An address that selects values of a list not counted yet keeps them.
@@ -946,15 +956,27 @@
     for (const name of t.filters) {
       if (named.includes(name)) continue;
       const i = def.columns.findIndex(c => c.name === name); if (i < 0) continue;
-      const c = { ...def.columns[i], i }, values = valuesOf(c, true); if (!values || values.size < 2) continue;
-      const f = multiControl(c, values, true), label = make("label", null, name); label.append(f.button); box.append(label); filterDefs.push(f);
+      const c = { ...def.columns[i], i }, values = valuesOf(c, true), kept = remote && restore ? restore.getAll(`m.${name}`) : [];
+      // An address that selects values of a list not counted yet keeps them.
+      if ((!values || values.size < 2) && !kept.length) continue;
+      const f = multiControl(c, values && values.size >= 2 ? values : new Map([...(values || new Map()), ...kept.filter(v => !(values && values.has(v))).map(v => [v, 0])]), true), label = make("label", null, name); label.append(f.button); box.append(label); filterDefs.push(f);
     }
+    if (fixed) {
+      const f = multiControl(fixed.c, new Map(fixed.words.map(w => [w, 0])), true), label = make("label", null, fixed.c.name);
+      f.fixed = fixed; label.append(f.button); box.append(label); filterDefs.push(f);
+    }
+    if (restore) filterDefs.push(...hiddenList(t.name, def, restore, columns));
     if (remote) portal.facets(t.name);
     if (!restore) return;
     for (const f of filterDefs) {
       if (f.type === "search") f.input.value = restore.get("q") || "";
       else if (f.type === "box") f.input.value = restore.get(`f.${f.c.name}`) || "";
-      else { f.sel = new Set(restore.getAll(`m.${f.c.name}`).filter(v => f.values.has(v))); f.exclude = restore.get(`x.${f.c.name}`) === "1"; refreshMulti(f); }
+      else {
+        // The words of a fixed list are taken whatever their case.
+        const asked = restore.getAll(`m.${f.c.name}`), words = f.fixed ? new Map(f.fixed.words.map(w => [w.toLowerCase(), w])) : null;
+        f.sel = new Set(f.fixed ? asked.map(v => words.get(v.toLowerCase())).filter(Boolean) : asked.filter(v => f.values.has(v)));
+        f.exclude = restore.get(`x.${f.c.name}`) === "1"; refreshMulti(f);
+      }
     }
   }
 
@@ -986,10 +1008,55 @@
     if (i >= 0) sortState = [i, +m[2]];
   }
 
+  // A column that says what another column of the table says is not drawn when both are there; its filter stays above the grid and the CSV file keeps it.
+  const SUPERSEDED = { messages: [["Result", "Status"]] };
+  // The portal counts no value list for a column whose words the server does not read from an index (the result of a message): its filter is a text box.
+  const UNCOUNTED = { messages: new Set(["Result", "Marks"]) };
+  // The list of the results above the grid of the messages. Its words are the fixed vocabulary of the result (the pills of the reasons file, in the order of
+  // their codes), never counted over the rows: the portal counts no list for a result, and a static report holds the pill of a row in its result code. A
+  // row passes with the word of its code; the portal filters on the stored code (m.Result). The words of the earlier rules (3.1) are not offered: an address
+  // that carries m.Status still filters on the stored status, without a list (hiddenList).
+  const RESULT_WORDS = ["Delivered", "Sent to next hop", "Sent to Edge", "No later event", "Pending", "Not delivered", "Not sent, by design", "Refused (SMTP)"];
+  const RESULT_FAMILY_WORDS = { 1: "Delivered", 2: "Sent to next hop", 3: "No later event", 4: "Pending", 5: "Not delivered", 6: "Not sent, by design", 7: "Refused (SMTP)" };
+  const resultPills = () => (meta.reasons && meta.reasons.results && meta.reasons.results.pills) || {};
+  function resultWords() {
+    const pills = resultPills(), words = [];
+    for (const code of Object.keys(pills).map(Number).filter(n => n > 0).sort((a, b) => a - b)) { const word = pills[String(code)]; if (word && !words.includes(word)) words.push(word); }
+    return words.length ? words : RESULT_WORDS;
+  }
+  // The pill word of a stored result code: the word of the reasons file, else the one of its family; null when the code has none.
+  function resultWordOf(value) {
+    const code = typeof value === "number" ? value : value == null || value === "" ? NaN : Number(value);
+    if (!Number.isFinite(code) || code <= 0) return null;
+    const word = resultPills()[String(code)];
+    return word || RESULT_FAMILY_WORDS[Math.floor(code / 100)] || null;
+  }
+  const RESULT_LISTS = { messages: { name: "Result", code: "Result code" } };
+  function resultList(set, def) {
+    const rule = RESULT_LISTS[set], at = rule ? def.columns.findIndex(c => c.name === rule.name) : -1, code = rule ? def.columns.findIndex(c => c.name === rule.code) : -1;
+    return at >= 0 && code >= 0 ? { c: { ...def.columns[at], i: at }, code, words: resultWords() } : null;
+  }
+  // The list of a column that another column supersedes is not offered; what an address selects in it is kept, as a filter without a list.
+  function hiddenList(set, def, restore, columns) {
+    const kept = [];
+    for (const [by, hidden] of SUPERSEDED[set] || []) {
+      const values = restore.getAll(`m.${hidden}`), i = def.columns.findIndex(c => c.name === hidden);
+      if (!values.length || i < 0 || !columns.some(c => c.name === by)) continue;
+      const f = multiControl({ ...def.columns[i], i }, new Map(values.map(v => [v, 0])), true);
+      f.hidden = true; kept.push(f);
+    }
+    return kept;
+  }
+  function withoutSuperseded(set, columns) {
+    const rules = SUPERSEDED[set];
+    if (!rules) return columns;
+    const names = new Set(columns.map(c => c.name));
+    return columns.filter(c => !rules.some(([by, hidden]) => c.name === hidden && names.has(by)));
+  }
   // Columns, widths and head of the grid for table t; a head that is not sortable has no click handler. sortable: true, false, or a test of a
   // column (a table browsed on the server sorts by its list key only; the other heads say when they sort).
   function prepareGrid(t, def, sortable) {
-    const columns = def.columns.map((c, i) => ({ ...c, i })).filter(c => c.grid);
+    const columns = withoutSuperseded(t.name, placeColumns(t.name, def.columns.map((c, i) => ({ ...c, i })).filter(c => c.grid)));
     t.columns = columns;
     document.documentElement.style.setProperty("--columns", columns.map(widthOf).join(" "));
     document.documentElement.style.setProperty("--min-width", `${columns.length * 130}px`);
@@ -1005,10 +1072,15 @@
     }
     return columns;
   }
-  const captionOf = (t, def) => t.caption + (served ? portal.caption(t.name) : def.total > def.rows ? ` Showing the first ${number(def.rows)} of ${number(def.total)} rows: the CSV file has them all.` : "");
+  // The caption of a table is its description followed by a note on the rows that are loaded; the modules that reword the description keep the note.
+  let captionNote = "";
+  const captionOf = (t, def, more = "") => {
+    captionNote = (served ? portal.caption(t.name) : def.total > def.rows ? ` Showing the first ${number(def.rows)} of ${number(def.total)} rows: the CSV file has them all.` : "") + more;
+    return t.caption + captionNote;
+  };
   function openTab(t, restore) {
     if (!ready[t.name] && !skipped[t.name]) return;
-    closePanel(); tab = t; pendingHash = null; noticeSet = null; grid = null; previewIds = null;
+    closePanel(); closePanelTab(); tab = t; pendingHash = null; noticeSet = null; grid = null; previewIds = null;
     // The rows of another table must not be drawn with this table before its first pass has run.
     view = new Int32Array(0);
     // Lower-case copies of the dictionaries (free search) are kept for the open table only.
@@ -1016,7 +1088,7 @@
     wordCache.clear();
     for (const x of tabs) x.button.classList.toggle("active", x === t);
     const def = meta.datasets[t.name];
-    el("tab-caption").textContent = captionOf(t, def);
+    el("tab-caption").textContent = captionOf(t, def); captionHooks(t.name);
     if (skipped[t.name]) { showSkipped(t); return; }
     el("tab-notice").hidden = true;
     // A table browsed on the server (the portal, above clientRowsMax rows) sorts by its list key, in both directions.
@@ -1044,7 +1116,7 @@
     // A static report draws its overview first; the portal draws the first rows as they arrive and the overview when its request answers.
     if (!overviewDone && !served) { pendingPreview = set; return; }
     const t = tabs.find(x => x.name === set);
-    if (tab || grid || !t || ready[set] || skipped[set] || set !== previewSet()) return;
+    if (tab || grid || panelOpen || !t || ready[set] || skipped[set] || set !== previewSet()) return;
     const def = meta.datasets[set], columns = prepareGrid(t, def, false);
     grid = { set, columns, preview: true };
     const box = el("filters"); box.replaceChildren(); filterRow.replaceChildren();
@@ -1056,7 +1128,7 @@
     for (const x of tabs) x.button.classList.toggle("active", x === t);
     el("tab-notice").hidden = true;
     const restored = initialHash.get("tab") === set && [...initialHash.keys()].some(k => /^(f\.|m\.|x\.|q$|sort$)/.test(k));
-    el("tab-caption").textContent = captionOf(t, def) + (restored ? " Filters of the address are applied when the table is complete." : "");
+    el("tab-caption").textContent = captionOf(t, def, restored ? " Filters of the address are applied when the table is complete." : ""); captionHooks(set);
     for (const p of dataParts) p.hidden = false;
     viewport.scrollTop = 0;
     refreshPreview();
@@ -1101,7 +1173,9 @@
         if (!f.sel.size) continue;
         // Values are compared as text on both sides (the lists were built with String()); a value joined with ", " is split once.
         const sel = f.sel, not = f.exclude, col = table.cols[f.c.i];
-        lists.push(col ? col.multiPred(sel, not, f.multi) : () => not);
+        // A fixed list tests the word of the result code of the row, not the text of its cell.
+        const coded = f.fixed ? table.cols[f.fixed.code] : null;
+        lists.push(coded ? coded.pred({ test: v => (resultWordOf(v) !== null && sel.has(resultWordOf(v))) !== not }) : col ? col.multiPred(sel, not, f.multi) : () => not);
         active.push(`${f.c.name} ${not ? "not in" : "in"} ${sel.size <= 2 ? Array.from(sel).join(", ") : `${sel.size} values`}`);
       } else if (f.type === "box") {
         const expr = compileColumn(f.c, f.input.value, f.split), invalid = !!expr && !!expr.error;
@@ -1176,7 +1250,7 @@
     view = out;
     el("export").title = view.length > 500000 ? "Exports the rows shown (a large file). The CSV file of the report holds every row of the table." : "";
     render(true); markSort();
-    const text = `${number(view.length)} of ${number(n)} rows${served ? portal.resultNote(set) : ""}${active.length ? ` - ${active.join("; ")}` : ""}`;
+    const text = `${number(view.length)} of ${number(n)} ${n === 1 ? "row" : "rows"}${served ? portal.resultNote(set) : ""}${active.length ? ` - ${active.join("; ")}` : ""}`;
     el("result-state").textContent = text.length > 300 ? `${text.slice(0, 297)}...` : text;
     stats.passMs = performance.now() - t0; stats.shown = view.length; stats.seq++;
     stats.parts = { predicates: Math.round(t1 - t0), mask: Math.round(tm - t1), collect: Math.round(t2 - tm), sort: Math.round(t3 - t2), draw: Math.round(performance.now() - t3) };
@@ -1243,6 +1317,7 @@
     const height = Math.min(n * ROW, MAX_HEIGHT);
     spacer.style.height = `${height}px`;
     el("empty").hidden = n > 0 || (remote && table.counting);
+    if (hooks.empty.length) emptyState();
     const pos = topRank(n), top = viewport.scrollTop;
     const first = Math.max(0, Math.floor(pos) - 10), last = Math.min(n, Math.ceil(pos + viewport.clientHeight / ROW) + 10);
     const fragment = document.createDocumentFragment();
@@ -1258,8 +1333,8 @@
       }
       for (const c of grid.columns) {
         const v = table.get(i, c.i), text = cellText(c, v), cell = make("div", c.kind === "num" ? "num" : (c.name.endsWith(" ID") ? "mono" : null));
-        const sid = sidCell(c.name, text);
-        if (sid) cell.append(sid); else if (pill(grid.set, c.name) && text) cell.append(make("span", `pill ${tone(text)}`, text)); else cell.textContent = text;
+        const sid = sidCell(c.name, text), custom = hooks.column.size ? customCell(grid.set, c.name, v, () => rowOf(grid.set, i)) : null;
+        if (custom) cell.append(custom); else if (sid) cell.append(sid); else if (pill(grid.set, c.name) && text) cell.append(make("span", `pill ${tone(text)}`, text)); else cell.textContent = text;
         cell.title = c.kind === "list" && v ? v.join("; ") : text; line.append(cell);
       }
       fragment.append(line);
@@ -1288,6 +1363,8 @@
     // The portal reads another selection by reloading the page.
     if (served && !portal.sameSelection(p)) { location.reload(); return; }
     restorePeriod(p);
+    const pt = panelTabs.find(x => x.id === p.get("tab"));
+    if (pt) { openPanelTab(pt); return; }
     if (t && (ready[t.name] || skipped[t.name])) openTab(t, p); else if (t) pendingHash = { t, p };
   });
 
@@ -1387,13 +1464,16 @@
     const titleColumn = { servers: "Server", users: "User", messages: "Subject", smtp: "Mail from", issues: "User", daily: "Day", sessions: "User", clients: "User", operations: "Operation", authentication: "Protocol", smtpclients: "Remote IP", smtpdestinations: "Remote IP" }[set];
     const t = set === "smtpdestinations" ? (r[col(set, "Remote host")] || r[col(set, "Remote IP")]) : r[col(set, titleColumn)];
     el("detail-title").textContent = (t == null || t === "" ? (set === "messages" ? `(no subject) - ${r[col(set, "Status")]}` : "(no subject)") : t) + (set === "issues" ? ` - ${r[col(set, "Protocol")]} ${r[col(set, "Status")]}` : set === "sessions" ? ` - ${r[col(set, "Protocol")]} - ${r[col(set, "Client")]}` : set === "clients" ? ` - ${r[col(set, "Client")]}` : set === "operations" ? ` - ${r[col(set, "Protocol")]}` : set === "authentication" ? ` - ${r[col(set, "Authentication")]}` : set === "smtpclients" && r[col(set, "HELO")] ? ` - ${r[col(set, "HELO")]}` : set === "smtpdestinations" ? ` - ${r[col(set, "Connector")]}` : "");
+    // A module may replace the detail of a row, or draw before and after the standard one.
+    const after = [];
+    if (hooks.detail.size && detailHooks(set, r, body, def, after)) { finishDetails(after, r, body); return; }
     const dl = make("dl");
     def.columns.forEach((c, k) => {
       if (c.kind === "steps" || c.kind === "list" || (!c.grid && c.kind === "text")) return;
       const v = r[k]; if (v == null || v === "") return;
       const dd = make("dd"); const text = cellText(c, v);
-      const sid = sidCell(c.name, text);
-      if (sid) dd.append(sid); else if (pill(set, c.name)) dd.append(make("span", `pill ${tone(text)}`, text)); else dd.textContent = text;
+      const sid = sidCell(c.name, text), custom = hooks.column.size ? customCell(set, c.name, v, () => r) : null;
+      if (custom) dd.append(custom); else if (sid) dd.append(sid); else if (pill(set, c.name)) dd.append(make("span", `pill ${tone(text)}`, text)); else dd.textContent = text;
       dl.append(make("dt", null, c.name), dd);
     });
     body.append(dl);
@@ -1560,7 +1640,7 @@
           }
         }
         body.append(table);
-      } else if (c.kind === "steps") {
+      } else if (c.kind === "steps" && Array.isArray(v) && Array.isArray(v[0])) {
         body.append(make("h3", null, c.name));
         miniTable(body, ["Protocol", "Requests", "Failed", "Last seen", "Servers"].slice(0, v[0].length), v, { 1: "num", 2: "num", 3: "time" });
       } else if (!c.grid && c.kind === "text") {
@@ -1594,6 +1674,7 @@
     }
     if (set === "messages" && !meta.includeRouting) body.append(make("p", "muted", "The route was not included in this report (IncludeRoutingDetails is off)."));
     if (set === "sessions" && !(r[col(set, "Timeline")] || []).length) body.append(make("p", "muted", "No timeline step was kept for this session."));
+    finishDetails(after, r, body);
   }
   // A placeholder row (still being read from the server) does not open.
   spacer.addEventListener("click", e => { const r = e.target.closest(".grid-row"); if (r && grid && !r.classList.contains("loading")) showDetails(grid.set, Number(r.dataset.row)); });
@@ -1626,6 +1707,209 @@
   footer.append(make("p", null, meta.edge
     ? `Times are shown in ${meta.timeZone}. Real mail flow only: SMTP connections without any message (load balancer and monitoring probes) and probe or system messages are removed before storage. This file contains e-mail addresses: store and share it accordingly. Generated ${meta.generated} by Exchange Log Report ${meta.toolVersion}.`
     : `Times are shown in ${meta.timeZone}. Real activity only: health mailboxes, system mailboxes, monitoring probes, anonymous authentication challenges and SMTP connections without any message are removed before storage. ${served ? "This page shows user names and e-mail addresses: share its exports accordingly. Read" : "This file contains user names and e-mail addresses: store and share it accordingly. Generated"} ${meta.generated} by Exchange Log Report ${meta.toolVersion}.`));
+
+  // ---- Page modules ---------------------------------------------------------------------------------------
+  // The Report.module.<name>.js files (the same script, in front of this code) each register { name, init(api) } in __exl.modules. A module
+  // reaches the page only through its api: it reads no variable of this script, builds its nodes with make and textContent, and calls the
+  // local API through api.get. Every extension point of the core does nothing while no module uses it. A module that throws is named in the
+  // footer and the page goes on without it.
+  const failedModules = new Set();
+  function moduleFailed(name, what, error) {
+    const key = `${name}\u0001${what}`;
+    if (failedModules.has(key)) return;
+    failedModules.add(key);
+    const text = `The page module "${name}" failed (${what}): ${error && error.message ? error.message : String(error)}`;
+    try { console.warn(text); } catch { }
+    footer.append(make("p", "module-failure", text));
+  }
+  const guarded = (name, what, fn) => { try { return fn(); } catch (error) { moduleFailed(name, what, error); return undefined; } };
+  const lowerKey = s => String(s).toLowerCase();
+  const pushHook = (map, key, entry) => { const k = lowerKey(key); const list = map.get(k); if (list) list.push(entry); else map.set(k, [entry]); };
+  // The detail of a row: handlers run before the standard detail; one that returns true replaces it. Their after(fn) calls run once it is drawn.
+  function detailHooks(set, row, body, def, after) {
+    for (const h of hooks.detail.get(lowerKey(set)) || []) {
+      const context = { set, columns: def.columns, setTitle: text => { el("detail-title").textContent = String(text); }, after: fn => { if (typeof fn === "function") after.push({ module: h.module, fn }); } };
+      if (guarded(h.module, `detail of ${set}`, () => h.fn(row, body, context)) === true) return true;
+    }
+    return false;
+  }
+  function finishDetails(after, row, body) { for (const a of after) guarded(a.module, "detail", () => a.fn(row, body)); }
+  // A cell drawn by a module: the first handler that returns a node or a text wins; null leaves the standard cell.
+  function customCell(set, name, value, row) {
+    const list = hooks.column.get(`${lowerKey(set)}\u0001${lowerKey(name)}`);
+    if (!list) return null;
+    const full = row();
+    for (const h of list) {
+      const out = guarded(h.module, `cell ${set}.${name}`, () => h.fn(value, full));
+      if (out instanceof Node) return out;
+      if (typeof out === "string" || typeof out === "number") return document.createTextNode(String(out));
+    }
+    return null;
+  }
+  function captionHooks(id) {
+    const list = hooks.caption.get(lowerKey(id));
+    if (!list) return;
+    const node = el("tab-caption");
+    const note = captionNote && node.textContent.endsWith(captionNote) ? captionNote : "";
+    for (const h of list) guarded(h.module, `caption of ${id}`, () => h.fn(node, note));
+  }
+  // The message of an empty grid: a handler may return a node or a text for it; null leaves the standard message.
+  let emptyDefault = null;
+  function emptyState() {
+    const box = el("empty");
+    if (box.hidden) return;
+    if (emptyDefault === null) emptyDefault = box.textContent;
+    const context = { set: grid ? grid.set : null, filtered: filterDefs.some(f => (f.input && f.input.value.trim()) || (f.sel && f.sel.size)), rows: grid && meta.datasets[grid.set] ? meta.datasets[grid.set].total : null };
+    for (const h of hooks.empty) {
+      const out = guarded(h.module, "empty state", () => h.fn(context));
+      if (out instanceof Node) { box.replaceChildren(out); return; }
+      if (typeof out === "string" && out) { box.textContent = out; return; }
+    }
+    if (box.textContent !== emptyDefault) box.textContent = emptyDefault;
+  }
+  // The columns of a grid in the order the modules ask: the named columns go after the column `after` (at the end when it is not given).
+  function placeColumns(set, columns) {
+    const rules = hooks.placement.get(lowerKey(set));
+    if (!rules) return columns;
+    let out = columns.slice();
+    for (const rule of rules) {
+      const names = rule.names.map(lowerKey), moving = out.filter(c => names.includes(lowerKey(c.name)));
+      if (!moving.length) continue;
+      moving.sort((a, b) => names.indexOf(lowerKey(a.name)) - names.indexOf(lowerKey(b.name)));
+      out = out.filter(c => !moving.includes(c));
+      const at = rule.after ? out.findIndex(c => lowerKey(c.name) === lowerKey(rule.after)) : -1;
+      if (at >= 0) out.splice(at + 1, 0, ...moving); else out.push(...moving);
+    }
+    return out;
+  }
+  // A tab that is a panel, not a grid: it replaces the grid area while it is open.
+  function closePanelTab() {
+    if (!panelOpen) return;
+    panelOpen.button.classList.remove("active"); panelOpen.button.removeAttribute("aria-selected"); panelOpen.body.hidden = true; panelOpen = null;
+  }
+  function openPanelTab(p) {
+    closePanel(); closePanelTab();
+    panelOpen = p; tab = null; grid = null; previewIds = null; pendingHash = null; noticeSet = null; view = new Int32Array(0);
+    for (const x of tabs) x.button.classList.remove("active");
+    for (const x of panelTabs) { x.button.classList.toggle("active", x === p); x.body.hidden = x !== p; }
+    p.button.setAttribute("aria-selected", "true");
+    for (const part of dataParts) part.hidden = true;
+    el("tab-notice").hidden = true;
+    el("tab-caption").textContent = p.caption; captionHooks(p.id);
+    if (!p.rendered) { p.rendered = true; guarded(p.module, `tab ${p.id}`, () => p.render && p.render(p.body)); }
+    try { const h = new URLSearchParams(); h.set("tab", p.id); if (served) portal.hash(h); history.replaceState(null, "", `#${h}`); } catch { }
+  }
+  const sizeText = n => {
+    n = Number(n);
+    if (!Number.isFinite(n)) return "";
+    const units = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+    while (Math.abs(n) >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return `${i === 0 || n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} ${units[i]}`;
+  };
+  const durationText = ms => {
+    ms = Number(ms);
+    if (!Number.isFinite(ms) || ms < 0) return "";
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    const s = Math.round(ms / 1000);
+    if (ms < 60000) return `${Math.round(ms / 100) / 10} s`;
+    if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}`;
+    const m = Math.round(s / 60);
+    return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  };
+  const MODULE_PREFIX = "exl-module:";
+  let moduleStyle = null;
+  const moduleId = id => { const s = String(id).replace(/[^A-Za-z0-9_-]/g, "-"); if (!s) throw new Error("An identifier is required."); return s; };
+  function makeApi(name) {
+    const api = {
+      name, meta, served, help: meta.help || {}, reasons: meta.reasons || {},
+      ext: key => Promise.resolve(meta.ext && meta.ext[key] !== undefined ? meta.ext[key] : { available: false, reason: "This report holds no data for this module." }),
+      get: (path, extra) => {
+        if (!served) return Promise.reject(new Error("The local API is available in the portal only."));
+        const p = String(path);
+        if (!/^\/api\/[A-Za-z0-9_\-\/]*$/.test(p) || p.includes("//")) return Promise.reject(new Error("Only the paths of the local API (/api/...) can be called."));
+        return portal.get(p, extra);
+      },
+      el, make, number, stamp, duration: durationText, bytes: sizeText,
+      css: text => {
+        if (!moduleStyle) { moduleStyle = document.createElement("style"); document.head.append(moduleStyle); }
+        moduleStyle.append(document.createTextNode(`${String(text)}\n`));
+      },
+      addHeaderButton: (label, onClick) => {
+        const button = make("button", null, String(label)); button.type = "button";
+        button.addEventListener("click", () => guarded(name, `button ${label}`, () => onClick(button)));
+        // The buttons of the modules come first, whenever they are added: the portal's own buttons (theme, Stop portal) stay at the end.
+        const box = el("header-actions"); box.hidden = false;
+        const own = box.querySelector("button[data-own]");
+        if (own) box.insertBefore(button, own); else box.append(button);
+        return button;
+      },
+      addTopPanel: (id, title, options = {}) => {
+        const key = moduleId(id), host = el("top-panels");
+        if (el(`top-panel-${key}`)) throw new Error(`The panel ${key} exists already.`);
+        const section = make("section", "block top-panel"); section.id = `top-panel-${key}`;
+        const body = make("div", "panel-body");
+        if (options.collapsible) {
+          const details = make("details"), summary = make("summary", null, String(title));
+          const saved = options.remember ? api.recall(`panel:${key}`) : undefined;
+          details.open = typeof saved === "boolean" ? saved : !!options.open;
+          if (options.remember) details.addEventListener("toggle", () => api.remember(`panel:${key}`, details.open));
+          details.append(summary, body); section.append(details);
+        } else section.append(make("h2", null, String(title)), body);
+        host.append(section);
+        return body;
+      },
+      addTab: (id, label, options = {}) => {
+        const key = moduleId(id), body = make("div", "tab-panel");
+        if ((options.edge && !meta.edge) || (options.usage && meta.edge)) return body;
+        if (panelTabs.some(x => x.id === key) || tabs.some(x => x.name === key)) throw new Error(`The tab ${key} exists already.`);
+        const button = make("button", null, String(label)); button.type = "button"; button.setAttribute("role", "tab");
+        body.hidden = true; body.id = `tab-panel-${key}`; body.setAttribute("role", "tabpanel");
+        const p = { id: key, module: name, button, body, render: options.render, caption: options.caption ? String(options.caption) : "", rendered: false };
+        button.addEventListener("click", () => openPanelTab(p));
+        const before = options.before ? lowerKey(options.before) : null;
+        const ref = before ? (tabs.find(x => lowerKey(x.name) === before) || panelTabs.find(x => x.id === before) || {}).button : null;
+        if (ref) el("tabs").insertBefore(button, ref); else el("tabs").append(button);
+        el("tab-panels").append(body); panelTabs.push(p);
+        return body;
+      },
+      openTab: (id, expression) => {
+        const key = lowerKey(id), p = panelTabs.find(x => x.id === key);
+        if (p) { openPanelTab(p); return true; }
+        const t = tabs.find(x => lowerKey(x.name) === key);
+        if (!t) return false;
+        const restore = new URLSearchParams(); restore.set("tab", t.name);
+        if (expression) restore.set("q", String(expression));
+        if (ready[t.name] || skipped[t.name]) openTab(t, restore); else pendingHash = { t, p: restore };
+        return true;
+      },
+      openDetail: (title, node) => {
+        detailSeq++;
+        el("detail-title").textContent = String(title); el("detail-body").replaceChildren(node);
+        if (!el("detail").open) el("detail").showModal();
+      },
+      onDetail: (dataset, fn) => pushHook(hooks.detail, dataset, { module: name, fn }),
+      onColumn: (dataset, column, fn) => pushHook(hooks.column, `${lowerKey(dataset)}\u0001${lowerKey(column)}`, { module: name, fn }),
+      onEmptyState: fn => { hooks.empty.push({ module: name, fn }); },
+      onCaption: (tabId, fn) => pushHook(hooks.caption, tabId, { module: name, fn }),
+      columns: (dataset, placement) => pushHook(hooks.placement, dataset, { module: name, after: placement && placement.after, names: Array.isArray(placement && placement.names) ? placement.names : [] }),
+      remember: (key, value) => { try { localStorage.setItem(`${MODULE_PREFIX}${name}:${key}`, JSON.stringify(value)); } catch { } },
+      recall: key => { try { const text = localStorage.getItem(`${MODULE_PREFIX}${name}:${key}`); return text === null ? undefined : JSON.parse(text); } catch { return undefined; } }
+    };
+    return Object.freeze(api);
+  }
+  // Called once, when every helper above exists and before the first table is drawn.
+  function initModules() {
+    const registered = Array.isArray(live.modules) ? live.modules.splice(0) : [], seen = new Set();
+    for (const module of registered) {
+      const name = module && typeof module.name === "string" && /^[a-z][a-z0-9-]*$/.test(module.name) ? module.name : null;
+      if (!name || typeof module.init !== "function" || seen.has(name)) { moduleFailed(module && typeof module.name === "string" ? module.name : "(unnamed)", "registration", new Error("A module needs a unique lower-case name and an init function.")); continue; }
+      seen.add(name);
+      try { Promise.resolve(module.init(makeApi(name))).catch(error => moduleFailed(name, "init", error)); }
+      catch (error) { moduleFailed(name, "init", error); }
+    }
+    const first = panelTabs.find(x => x.id === initialHash.get("tab"));
+    if (first) openPanelTab(first);
+  }
 
   // ---- Portal (served mode) -------------------------------------------------------------------------------
   // The same page, served by the portal of this computer (Serve): the description, the rows and the details come from its local read-only API
@@ -1775,7 +2059,7 @@
     const errorText = (status, error) => status === 401 || status === 403
       ? "Access refused. Open the private launch address of the portal in this browser tab (Start-Portal opens it); never put its token in a ticket."
       : status === 429 ? "The server is busy with other requests: try again in a moment."
-      : error && typeof error.message === "string" ? error.message : `Request failed (HTTP ${status}). Narrow the period or look at the Serve window.`;
+      : error && typeof error.message === "string" ? error.message : `Request failed (HTTP ${status}). Narrow the period or look at the portal window.`;
     // A loading request (a lane, or the start of the page) or a patient one (the counts and the pages of a filter) that the server turns away
     // because its workers are busy waits for them, up to the aggregate deadline of the server: an aggregate holds its worker until it ends.
     // options.busy says so where the person is looking (the result line of a filter); by default the loading line.
@@ -1794,7 +2078,7 @@
           let response;
           const headers = options.body != null ? { "X-Portal-Token": token, "Content-Type": "application/json" } : { "X-Portal-Token": token };
           try { response = await fetch(path + (query ? `?${query}` : ""), { method: options.method || "GET", headers, body: options.body, cache: "no-store", credentials: "same-origin", signal: options.signal }); }
-          catch (e) { if (e && e.name === "AbortError") throw e; throw failure("The portal does not answer: keep the Serve window open, then try again.", 0); }
+          catch (e) { if (e && e.name === "AbortError") throw e; throw failure("The portal does not answer: keep the portal window open, then try again.", 0, "NoAnswer"); }
           if (response.ok) return { ok: true, value: await response.json() };
           let body = null; try { body = await response.json(); } catch { body = null; }
           return { ok: false, response, body };
@@ -1882,7 +2166,7 @@
       const datasets = {}, files = [];
       for (const [name, d] of Object.entries(rm.datasets)) {
         if (name === "smtp") continue;
-        const columns = d.columns.map(c => ({ name: c.name, kind: c.kind, grid: c.grid }));
+        const columns = d.columns.map(c => c.class ? { name: c.name, kind: c.kind, grid: c.grid, class: c.class } : { name: c.name, kind: c.kind, grid: c.grid });
         if (name === "smtpclients") columns.push({ name: "Transactions detail", kind: "steps", grid: false });
         const count = d.rows != null ? d.rows : null;
         expected[name] = count;
@@ -1895,7 +2179,8 @@
         orderFrom: f.orderFrom ? Date.parse(f.orderFrom) : null, orderTo: f.orderTo ? Date.parse(f.orderTo) : null });
       return { served: true, title: rm.title, toolVersion: rm.toolVersion, generated: rm.generated, timeZone: rm.timeZone, periodStart: rm.periodStart, periodEnd: rm.periodEnd,
         detailed: true, edge: false, includeRouting: rm.includeRouting, includeSessions: rm.includeSessions, slowRequestMs: rm.slowRequestMs, users: rm.users, servers: rm.servers,
-        configuredServers: rm.configuredServers, notes: rm.notes, clientRowsMax: rm.clientRowsMax, datasets, data: { id: "", folder: null, files } };
+        configuredServers: rm.configuredServers, notes: rm.notes, clientRowsMax: rm.clientRowsMax, longRunningPatterns: rm.longRunningPatterns, help: rm.help, reasons: rm.reasons, ext: rm.ext,
+        datasets, data: { id: "", folder: null, files } };
     }
 
     // ---- Day bar (above the overview and the tabs), hero buttons, footer.
@@ -1903,10 +2188,11 @@
       el("loading").hidden = true; progress.hidden = false;
       for (const id of ["metric-servers", "metric-users", "metric-requests", "metric-messages", "metric-auth"]) if (el(id)) el(id).textContent = "...";
       el("servers-caption").textContent = `${el("servers-caption").textContent} Reading the overview of the selection...`;
-      el("subtitle").textContent += " Portal: read-only, on this computer, from the database of the collection; choose the days above the overview.";
       // Hero: theme and Stop portal.
-      const actions = make("div", "hero-actions"), theme = make("button", null, ""), stop = make("button", null, "Stop portal");
-      theme.type = "button"; stop.type = "button"; theme.id = "portal-theme"; stop.id = "portal-stop";
+      // The container is the one of the page modules' header buttons (header-actions): theirs come first, then these two.
+      const actions = el("header-actions"), theme = make("button", null, ""), stop = make("button", null, "Stop portal");
+      actions.hidden = false;
+      theme.type = "button"; stop.type = "button"; theme.id = "portal-theme"; stop.id = "portal-stop"; theme.dataset.own = stop.dataset.own = "1";
       const themeText = () => { theme.textContent = document.documentElement.getAttribute("data-theme") === "dark" ? "Light theme" : "Dark theme"; };
       theme.addEventListener("click", () => {
         const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -1914,7 +2200,7 @@
         try { sessionStorage.setItem(THEME, next); } catch { }
       });
       stop.addEventListener("click", () => stopPortal(stop));
-      themeText(); actions.append(theme, stop); el("range").parentNode.append(actions);
+      themeText(); actions.append(theme, stop);
 
       // Day bar: presets keep the end day, Previous / Next day move the period by one day, Jump to day keeps its length, From / To set any
       // period; the server and the user filter the rows the server sends. Apply reads the selection.
@@ -1979,10 +2265,23 @@
       el("detail").addEventListener("close", () => { if (openKey) { openKey = null; hashLater(); } });
     }
     const tabTitle = set => { const t = tabs.find(x => x.name === set); return t ? t.title : set; };
+    async function portalGone() {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const probe = new AbortController(), timer = setTimeout(() => probe.abort(), 1500);
+        try { await fetch("/api/meta", { headers: { "X-Portal-Token": token }, cache: "no-store", credentials: "same-origin", signal: probe.signal }); }
+        catch (e) { if (!(e && e.name === "AbortError")) return true; }
+        finally { clearTimeout(timer); }
+        await sleep(250);
+      }
+      return false;
+    }
     async function stopPortal(button) {
       button.disabled = true;
       try { await request("/api/shutdown", null, { method: "POST" }); }
-      catch (e) { button.disabled = false; notice(e.message); return; }
+      catch (e) {
+        // A connection closed after the stop was asked is the portal going away: it is stopped once the port no longer answers.
+        if (!(e && e.code === "NoAnswer" && await portalGone())) { button.disabled = false; notice(e.message); return; }
+      }
       stopped = true;
       for (const c of loads) c.abort();
       try { sessionStorage.removeItem(TOKEN); } catch { }
@@ -2415,9 +2714,9 @@
       finally { b.disabled = false; }
     }
     // The value lists of a list browsed on the server: per day (/facets, every text and list column of the grid and the listed columns), summed;
-    // a column with more values than the page lists is a text box, as in the static report. The lists that an index answers (Status, Direction and
+    // a column with more values than the page lists is a text box, as in the static report. The lists that an index answers (Direction and
     // Servers of the messages) are asked first, for every day, in requests of their own: they appear at once, the others as they are counted.
-    const QUICK_LISTS = { messages: new Set(["Status", "Direction", "Servers"]) };
+    const QUICK_LISTS = { messages: new Set(["Direction", "Servers"]) };
     function facetValues(set, c) {
       const st = facetState[set];
       if (!st) return undefined;
@@ -2428,7 +2727,8 @@
     function facets(set) {
       if (facetState[set]) { updateFacets(set); return; }
       const t = tabs.find(x => x.name === set), def = meta.datasets[set], days = listDays[set] || [];
-      const names = [...new Set([...t.columns.map(c => c.name), ...t.filters])].filter(n => def.columns.some(c => c.name === n && (c.kind === "text" || c.kind === "list")));
+      const names = [...new Set([...t.columns.map(c => c.name), ...t.filters])].filter(n => def.columns.some(c => c.name === n && (c.kind === "text" || c.kind === "list")) &&
+        !(UNCOUNTED[set] && UNCOUNTED[set].has(n)));
       const quick = names.filter(n => QUICK_LISTS[set] && QUICK_LISTS[set].has(n)), rest = names.filter(n => !quick.includes(n));
       // done: the days counted of each column.
       const st = facetState[set] = { values: new Map(), truncated: new Set(), done: new Map(), days: days.length };
@@ -2543,7 +2843,7 @@
       if (!Object.keys(query).length) table = base;
       else if (!(table && table.remote && table !== base && table.key === key && table.complete)) table = new RemoteTable(set, packDays(set), query, dir, null);
       table.setDir(dir); data[set] = table;
-      el("tab-caption").textContent = captionOf(tab, def);
+      el("tab-caption").textContent = captionOf(tab, def); captionHooks(set);
       if (!table.complete) {
         table.counting = true; table.stopped = false; table.layout(); render(true);
         el("result-state").textContent = "Counting...";
@@ -2579,12 +2879,12 @@
         if (!tab || tab.name !== set || data[set] !== table || JSON.stringify(serverQuery(set).query) !== key) return;
         return narrow(set, table, active, signal, key);
       }
-      el("tab-caption").textContent = captionOf(tab, def);
+      el("tab-caption").textContent = captionOf(tab, def); captionHooks(set);
       render(true); markSort();
       const searched = table.days.filter(d => d.total != null && !d.partial).length;
       const miss = !table.stopped && table.days.some(d => d.exactMiss);
       const text = table.stopped ? `Stopped: ${number(table.len)} matches so far - searched ${searched} of ${table.days.length} days (${dir === "asc" ? "oldest" : "newest"} first)`
-        : `${number(table.len)} of ${number(base.len)} rows${active.length ? ` - ${active.join("; ")}` : ""}`;
+        : `${number(table.len)} of ${number(base.len)} ${base.len === 1 ? "row" : "rows"}${active.length ? ` - ${active.join("; ")}` : ""}`;
       const note = miss ? " (no message holds this Message-ID as typed, in lower case or in upper case)" : "";
       el("result-state").textContent = (text.length + note.length > 300 ? `${text.slice(0, 297 - note.length)}...` : text) + note;
       spellingButton(miss ? set : null);
@@ -2798,7 +3098,7 @@
       const c = cut[set], def = meta.datasets[set];
       if (remote(set)) {
         const t = data[set], base = remoteBase[set], order = t && t.dir === "asc" ? "oldest first" : "newest first";
-        const rows = t && t !== base && t.complete && !t.stopped ? `${number(t.len)} of the ${number(base.len)} rows of the selection` : `the ${number(base.len)} rows of the selection`;
+        const rows = t && t !== base && t.complete && !t.stopped ? `${number(t.len)} of the ${number(base.len)} ${base.len === 1 ? "row" : "rows"} of the selection` : `the ${number(base.len)} ${base.len === 1 ? "row" : "rows"} of the selection`;
         return ` Browsing ${rows} on the server - sorted by ${KEY[set]}, ${order}. Filters, value lists, the search and Export view run on the server over the whole period; sorting by another column opens when the selection holds at most ${number(report.clientRowsMax)} rows.`;
       }
       if (!c) return set === "smtpclients" ? " In the portal an SMTP client is one server, direction, role, connector, address, HELO name and authenticated account." : "";
@@ -2817,7 +3117,9 @@
       if (c) for (const [k, v] of Object.entries(c.query)) if (!p.has(k)) { if (k.startsWith("m.")) for (const x of v.split("|")) p.append(k, x); else p.set(k, v); }
       if (tab && anyCaseUsed === tab.name && remote(tab.name)) p.set("anyCase", "1");
     }
-    return { start, controls, loadSets, fullRow, fullRowById, transcript, keptFields, tableReady, restoreOpen, caption, resultNote, hash, sameSelection,
+    // A call of a module: the path of the local API with the current selection (extra may override its parameters).
+    const get = (path, extra) => request(path, params(extra), { patient: true });
+    return { start, controls, get, loadSets, fullRow, fullRowById, transcript, keptFields, tableReady, restoreOpen, caption, resultNote, hash, sameSelection,
       isCut: set => !!cut[set] || (LISTS.has(set) && whole[set] !== true), whole: set => whole[set] === true, remote, sortable, sortTitle, boxHelp, defaultSort, exportTitle, exportRemote,
       facetValues, facets, remotePass, visible, opened, userSessions, get selection() { return selection; } };
   }
@@ -2836,11 +3138,11 @@
     const t = tabs.find(x => x.name === set);
     if (served && t) queueMicrotask(() => portal.tableReady(set));
     if (!t) return;
-    t.button.disabled = false; t.button.classList.remove("loading"); t.button.removeAttribute("title");
+    t.button.disabled = false; t.button.classList.remove("loading"); t.button.removeAttribute("title"); if (TAB_HINTS[t.name]) t.button.title = TAB_HINTS[t.name];
     // A tab asked for by an address change while its rows were still loading opens when it is complete.
     if (noticeSet === set) { noticeSet = null; openTab(t, null); }
     else if (pendingHash && pendingHash.t === t) { const { p } = pendingHash; pendingHash = null; openTab(t, p); }
-    else if (t === wanted && !tab) openTab(t, initialHash.get("tab") === t.name ? initialHash : null);
+    else if (t === wanted && !tab && !panelOpen) openTab(t, initialHash.get("tab") === t.name ? initialHash : null);
   }
 
   // ---- Memory guard -----------------------------------------------------------------------------------
@@ -2868,7 +3170,7 @@
     skipped[set] = estimate(set);
     const t = tabs.find(x => x.name === set); if (!t) return;
     t.button.disabled = false; t.button.classList.remove("loading"); t.button.classList.add("skipped"); t.button.title = "Not loaded automatically (memory)";
-    if (t === wanted && !tab) openTab(t, null);
+    if (t === wanted && !tab && !panelOpen) openTab(t, null);
   }
   function showSkipped(t) {
     const box = el("tab-notice"), d = meta.datasets[t.name], button = make("button", "primary-button", "Load anyway"); button.type = "button";
@@ -2973,9 +3275,10 @@
       box.append(b);
     }
     for (const t of tabs) if (!ready[t.name] && !skipped[t.name]) t.button.title = message;
-    if (!tab) el("tab-caption").textContent = message;
+    if (!tab && !panelOpen) el("tab-caption").textContent = message;
   }
-  if (!tabs.length) el("data").hidden = true;
+  initModules();
+  if (!tabs.length && !panelTabs.length) el("data").hidden = true;
   if (served) { portal.controls(); portal.restoreOpen(initialHash, wanted); }
   for (const name in ready) if (ready[name]) datasetReady(name);
   loader = loadAll();

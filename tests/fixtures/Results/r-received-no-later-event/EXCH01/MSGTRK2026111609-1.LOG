@@ -1,0 +1,6 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Message Tracking Log
+#Date: 2026-11-16T09:00:00.100Z
+#Fields: date-time,client-ip,client-hostname,server-ip,server-hostname,source-context,connector-id,source,event-id,internal-message-id,message-id,network-message-id,recipient-address,recipient-status,total-bytes,recipient-count,related-recipient-address,reference,message-subject,sender-address,return-path,message-info,directionality,tenant-id,original-client-ip,original-server-ip,custom-data,transport-traffic-type,log-id,schema-version
+2026-11-16T09:00:00.100Z,198.51.100.10,mx1.fabrikam.example,10.20.0.11,exch01.contoso.com,08DE41ADB536E326;2026-11-16T09:00:00.100Z;0,EXCH01\Default EXCH01,SMTP,RECEIVE,10988611,<r-received-no-later-event.1@mail.fabrikam.example>,826c7f03-8dac-e378-29b4-0ecc37beaee2,alice@contoso.com,,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,fa861bb4-4db1-0e0b-e8df-34bc909497f6,15.02.1544.004

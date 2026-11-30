@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "description": "Fingerprints of the logs written by the synthetic log generator as it was before -MultiDevice and -TransportLogs existed, for the runs named here. Recorded once from that generator; never refreshed to make a test pass.",
+  "parameters": {
+    "Days": 1,
+    "Scale": 0.002,
+    "Users": 30,
+    "Seed": 1,
+    "End": "2026-11-10T12:00:00Z",
+    "Production": "-Server EXCH01,EXCH02 -Profile Production",
+    "Decommission": "-Server EXCH01,EXCH02,EXCH03 -Profile Decommission"
+  },
+  "fingerprint": "SHA-256 of the lines relative-path TAB file-SHA-256 LF, sorted by ordinal comparison of the path (forward slashes)",
+  "profiles": {
+    "Production": {
+      "files": 625,
+      "sha256": "9f654618eaaa34931da47cfdd2d2c02fea074fe40d73201c394f1f0c762e8113"
+    },
+    "Decommission": {
+      "files": 909,
+      "sha256": "bfb9f77962ba079d110ea87afb6958f60f18d536df2b99349ddae0b57763f4c4"
+    }
+  }
+}

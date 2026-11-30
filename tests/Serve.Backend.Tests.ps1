@@ -211,7 +211,7 @@ Describe 'Serve schema and incremental publication' {
         $messages=@(Import-Csv -LiteralPath ($result.Files | Where-Object Dataset -EQ 'messages').Path -Delimiter ';')
         foreach($row in $messages | Where-Object { $_.'Message ID' }){
             $expected=$script:HttpStore.Query("SELECT v.text FROM message_rollup r JOIN message_rollup_value v ON v.id=r.status WHERE r.kind=0 AND r.identity=@id COLLATE BINARY;",@{id=$row.'Message ID'}).Rows[0][0]
-            $row.Status | Should -BeExactly $expected
+            $row.'Status (3.1)' | Should -BeExactly $expected
         }
     }
 
@@ -243,8 +243,8 @@ INSERT INTO message_event(time_ms,server,event_id,message_id,log_id,sender,recip
             $messages.Count | Should -Be 4
             $expected=@{ '<dl@invalid>'='Delivered'; '<empty@invalid>'='Suppressed (by design)'; '<oof@invalid>'='Suppressed (by design)'; '<relay@invalid>'='Delivered and handed off' }
             foreach($row in $messages){
-                $row.Status | Should -BeExactly $expected[$row.'Message ID']
-                $s.Query("SELECT v.text FROM message_rollup r JOIN message_rollup_value v ON v.id=r.status WHERE r.kind=0 AND r.identity=@id COLLATE BINARY;",@{id=$row.'Message ID'}).Rows[0][0] | Should -BeExactly $row.Status
+                $row.'Status (3.1)' | Should -BeExactly $expected[$row.'Message ID']
+                $s.Query("SELECT v.text FROM message_rollup r JOIN message_rollup_value v ON v.id=r.status WHERE r.kind=0 AND r.identity=@id COLLATE BINARY;",@{id=$row.'Message ID'}).Rows[0][0] | Should -BeExactly $row.'Status (3.1)'
             }
         } finally { $s.Dispose() }
     }
@@ -272,8 +272,10 @@ UPDATE metadata SET value='invalid' WHERE key='mailflow_accepted_domains';
             $q.WriteHtml=$false; $q.WriteCsv=$true; $q.MemoryBudgetMB=64; $q.Parallelism=1
             $result=[ExchangeLogReport.ReportBuilder]::Build($s,$q)
             $csv=@{}; foreach ($row in Import-Csv -LiteralPath ($result.Files | Where-Object Dataset -EQ 'messages').Path -Delimiter ';') { $csv[$row.'Message ID'] = $row }
-            $csv['<ext@invalid>'].Status | Should -BeExactly 'Sent to external'
-            $csv['<extd@invalid>'].Status | Should -BeExactly 'Delivered and sent to external'
+            $csv['<ext@invalid>'].'Status (3.1)' | Should -BeExactly 'Sent to external'
+            $csv['<extd@invalid>'].'Status (3.1)' | Should -BeExactly 'Delivered and sent to external'
+            $csv['<ext@invalid>'].Family | Should -BeExactly 'Sent to next hop'
+            $csv['<extd@invalid>'].Family | Should -BeExactly 'Sent to next hop'
             $h = Start-ServeTest $path
             foreach ($status in 'Sent to external', 'Delivered and sent to external') {
                 $list = (Request $h "/api/messages?$script:Period&status=$([Uri]::EscapeDataString($status))").Content | ConvertFrom-Json
@@ -281,7 +283,7 @@ UPDATE metadata SET value='invalid' WHERE key='mailflow_accepted_domains';
                 $list.rows[0].cells[3] | Should -BeExactly $status
                 $detail = (Request $h "/api/messages/$($list.rows[0].id)?$script:Period").Content | ConvertFrom-Json
                 $detail.cells[3] | Should -BeExactly $status
-                @($detail.cells[5]) -join '; ' | Should -BeExactly $csv[$detail.cells[15]].Recipients
+                @($detail.cells[5]) -join '; ' | Should -Match 'partner@fabrikam\.example \(Sent to external\)$'
             }
             $counts = (Request $h "/api/overview/counts?$script:Period").Content | ConvertFrom-Json
             $messages = @($counts.rows | Where-Object { $_.cells[0] -eq 'Messages' })
@@ -385,7 +387,7 @@ UPDATE metadata SET value='invalid' WHERE key='mailflow_accepted_domains';
         $path = $s.FilePath; $s.Dispose()
         $s = [ExchangeLogReport.Store]::new($path,$false,'synthetic')
         try {
-            $s.Scalar("SELECT CAST(value AS INTEGER) FROM metadata WHERE key='schema_version';",$null) | Should -Be 13
+            $s.Scalar("SELECT CAST(value AS INTEGER) FROM metadata WHERE key='schema_version';",$null) | Should -Be 14
             $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='ix_smtp_latest';",$null) | Should -Be 0
             $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN('ix_msg_hash','ix_smtp_hash','ix_session_latest');",$null) | Should -Be 0
             [ServeFixtures]::RawBaseline($s) | Should -BeExactly $rawBaseline
@@ -484,9 +486,9 @@ Describe 'Serve actual HttpListener endpoints' {
         $r = Request $script:Http '/api/meta'
         $r.StatusCode | Should -Be 200
         $m = $r.Content | ConvertFrom-Json
-        $m.schemaVersion | Should -Be 13
-        $m.supportedSchemaVersion | Should -Be 13
-        $m.version | Should -BeExactly '3.1.0'
+        $m.schemaVersion | Should -Be 14
+        $m.supportedSchemaVersion | Should -Be 14
+        $m.version | Should -BeExactly '3.2.0'
         $m.readOnly | Should -BeTrue
         $m.mode | Should -BeExactly 'Serve'
         $r.Headers['Cache-Control'] | Should -Contain 'no-store'
@@ -598,7 +600,8 @@ Describe 'Serve actual HttpListener endpoints' {
         $script = Request $script:Http '/report.js'
         $script.StatusCode | Should -Be 200
         $script.Headers['Content-Type'][0] | Should -Match '^text/javascript'
-        $script.Content | Should -BeExactly ([IO.File]::ReadAllText((Join-Path $script:Root 'templates\Report.template.js')))
+        $script.Content | Should -BeExactly ([ExchangeLogReport.ReportBuilder].GetMethod('TemplateScript', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, @([string](Join-Path $script:Root 'templates\Report.template.html'))))
+        $script.Content.EndsWith([IO.File]::ReadAllText((Join-Path $script:Root 'templates\Report.template.js'))) | Should -BeTrue
         (Request $script:Http '/' @{} 'HEAD').StatusCode | Should -Be 200
         foreach ($path in '/index.html', '/messages', '/sessions/1', '/main.js', '/Report.template.js', '/Report.template.html', '/unrecognized', '/report.js/x') {
             (Request $script:Http $path).StatusCode | Should -Be 404 -Because $path
@@ -921,6 +924,19 @@ SELECT @t,printf('EX%05d',i),'Synthetic','alpha@invalid','OK',printf('limit-%d',
         @($d.cells[16] | Where-Object { $_.Count -ne 7 -or $_[5] -lt 1 -or $_[6] -le 0 }).Count | Should -Be 0
         $d.cells[18].Count | Should -Be 4
         $d.cells[19].Count | Should -Be 1
+        # The result of the message and its chronology follow the evidence, as the cells of the report's row do (the chronology in the wall clock of the portal's
+        # zone, in seconds); the list and the cells of the 3.1 row keep their place and their words.
+        (@($d.columns | Select-Object -Skip 20 | ForEach-Object name)) -join '|' | Should -BeExactly 'Result|Family|Result code|Sendings|Marks|Status (3.1)|Recipient results|Report of|Reported by|Chronology'
+        $d.columns[29].kind | Should -BeExactly 'steps' -Because 'the data of the chronology is a detail column, composed by the page'
+        $d.cells[21] | Should -Not -BeNullOrEmpty
+        [int]$d.cells[22] | Should -BeGreaterThan 0
+        $d.cells[25] | Should -BeExactly $d.cells[3]
+        @($d.cells[26] | ConvertFrom-Json).Count | Should -BeGreaterThan 0
+        $chronology = $d.cells[29] | ConvertFrom-Json
+        # The portal sends the data of the chronology; the page composes it.
+        $chronology.v | Should -Be 1
+        @($chronology.e).Count | Should -BeGreaterThan 0
+        $chronology.PSObject.Properties.Name | Should -Not -Contain 'sendings'
         $r.Content | Should -Match 'internal_id|auth_evidence_id'
         $r.Content | Should -Match 'proved@invalid|AUTH.*redacted'
         $r.Content | Should -Not -Match 'smtp-refused|smtp-outside'
@@ -1243,6 +1259,39 @@ INSERT INTO smtp_transaction(time_ms,end_ms,server,direction,session_id,message_
         } finally {$client.Dispose();$s.Dispose()}
     }
 
+    It 'sends the whole answer to a stop request, and closes its connection, before the listener closes' {
+        $s = New-ServeStore 'shutdown-answer'; Add-Mail $s
+        try {
+            $incomplete = [Collections.Generic.List[string]]::new(); $listening = 0
+            foreach ($round in 1..20) {
+                $h = Start-ServeTest $s.FilePath 5
+                $client = [Net.Sockets.TcpClient]::new('127.0.0.1', [int]$h.Port)
+                try {
+                    $client.ReceiveTimeout = 5000
+                    $stream = $client.GetStream()
+                    $bytes = [Text.Encoding]::ASCII.GetBytes("POST /api/shutdown HTTP/1.1`r`nHost: 127.0.0.1:$($h.Port)`r`nX-Portal-Token: $($h.Token)`r`nContent-Length: 0`r`nConnection: keep-alive`r`n`r`n")
+                    $stream.Write($bytes, 0, $bytes.Length)
+                    # A client that reads late (a busy browser) finds the answer in its buffers, not a reset connection.
+                    Start-Sleep -Milliseconds 300
+                    $received = [IO.MemoryStream]::new(); $buffer = [byte[]]::new(4096); $failure = $null
+                    try { while (($n = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) { $received.Write($buffer, 0, $n) } }
+                    catch { $failure = $_.Exception.Message }
+                    $text = [Text.Encoding]::ASCII.GetString($received.ToArray())
+                    $cut = $text.IndexOf("`r`n`r`n", [StringComparison]::Ordinal)
+                    $head = if ($cut -ge 0) { $text.Substring(0, $cut) } else { $text }
+                    $body = if ($cut -ge 0) { $text.Substring($cut + 4) } else { '' }
+                    $complete = $null -eq $failure -and $head.StartsWith('HTTP/1.1 200') -and $head -match '(?im)^Content-Length: 16\r?$' -and $head -match '(?im)^Connection: close\r?$' -and $body -ceq '{"stopped":true}'
+                    if (-not $complete) { $incomplete.Add("round ${round}: failure=$failure received=$($text.Length) bytes") }
+                } finally { $client.Dispose() }
+                $h.Task.Wait(10000) | Should -BeTrue
+                [void]$h.Task.GetAwaiter().GetResult()
+                try { [Net.Sockets.TcpClient]::new('127.0.0.1', [int]$h.Port).Dispose(); $listening++ } catch [Net.Sockets.SocketException] { }
+            }
+            $incomplete | Should -BeNullOrEmpty
+            $listening | Should -Be 0
+        } finally { $s.Dispose() }
+    }
+
     It 'refuses to overwrite readiness evidence and requires authenticated empty shutdown' {
         (Request $script:Http '/api/shutdown' @{} 'GET').StatusCode | Should -Be 400
         (Request $script:Http '/api/shutdown?token=x' @{} 'POST').StatusCode | Should -Be 400
@@ -1274,26 +1323,34 @@ INSERT INTO smtp_transaction(time_ms,end_ms,server,direction,session_id,message_
         $start=[Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
         $start.UseShellExecute=$false; $start.CreateNoWindow=$true
         $start.RedirectStandardOutput=$true; $start.RedirectStandardError=$true
-        foreach($arg in @('-NoProfile','-File',(Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'),'-Mode','Serve',
+        foreach($arg in @('-NoProfile','-File',(Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'),'-Mode','Portal',
             '-DatabasePath',$script:HttpStore.FilePath,'-ConfigPath',(Join-Path $script:Work 'missing-config.psd1'),
             '-Port','0','-NoBrowser','-ReadyFile',$ready,'-ReadyFileWithToken','-DevelopmentMode','-Collect','-SendMail','-OutputPath',$out)){
             $start.ArgumentList.Add($arg)
         }
         $process=[Diagnostics.Process]::Start($start)
+        # The console of the portal is read as it is written: a pipe that nobody reads holds a few kilobytes, and the banner and the summary fill it.
+        $standardOutput=$process.StandardOutput.ReadToEndAsync(); $standardError=$process.StandardError.ReadToEndAsync()
         try {
+            # A new process compiles the engine before it listens: the wait bounds a hang, not the speed of a machine that runs other work.
             $clock=[Diagnostics.Stopwatch]::StartNew()
             while(-not(Test-Path -LiteralPath $ready)){
-                if($process.HasExited){throw ($process.StandardError.ReadToEnd()+$process.StandardOutput.ReadToEnd())}
-                if($clock.Elapsed.TotalSeconds -gt 15){throw 'CLI ready timeout.'}
+                if($process.HasExited){throw ($standardError.GetAwaiter().GetResult()+$standardOutput.GetAwaiter().GetResult())}
+                if($clock.Elapsed.TotalSeconds -gt 90){throw 'CLI ready timeout.'}
                 Start-Sleep -Milliseconds 30
             }
-            $signal=Get-Content -LiteralPath $ready -Raw | ConvertFrom-Json
+            # The file exists as soon as it is created: it is read again until the host has written it.
+            $signal=$null
+            while(-not $signal -and $clock.Elapsed.TotalSeconds -le 90){
+                $text=Get-Content -LiteralPath $ready -Raw
+                if($text){$signal=$text | ConvertFrom-Json}else{Start-Sleep -Milliseconds 30}
+            }
             Invoke-WebRequest -Uri ($signal.url.TrimEnd('/')+'/api/shutdown') -Method Post -Headers @{'X-Portal-Token'=$signal.token} | Out-Null
             $process.WaitForExit(10000) | Should -BeTrue
             $process.ExitCode | Should -Be 0
             Test-Path -LiteralPath $out | Should -BeFalse
             Test-Path -LiteralPath $ready | Should -BeFalse
-            $process.StandardOutput.ReadToEnd() | Should -Not -Match $signal.token
+            $standardOutput.GetAwaiter().GetResult() | Should -Not -Match $signal.token
         } finally {
             if(-not $process.HasExited){Stop-Process -Id $process.Id -Force}
             $process.Dispose()
@@ -1415,7 +1472,7 @@ Describe 'Serve covering indexes and span bounds' {
         $r.StatusCode | Should -Be 422
         $body = $r.Content | ConvertFrom-Json
         $body.error.code | Should -BeExactly 'MigrationRequired'
-        $body.error.message | Should -Match 'Schema 13 is required'
+        $body.error.message | Should -Match 'Schema 14 is required'
         (Request $h '/api/meta').StatusCode | Should -Be 200
         $s = [ExchangeLogReport.Store]::new($path, $false, 'synthetic'); $s.Dispose()
         (Request $h "/api/messages?$script:Period").StatusCode | Should -Be 200
@@ -1436,7 +1493,7 @@ Describe 'Serve covering indexes and span bounds' {
             $r.StatusCode | Should -Be 422 -Because $api
             $body = $r.Content | ConvertFrom-Json
             $body.error.code | Should -BeExactly 'MigrationRequired' -Because $api
-            $body.error.message | Should -Match 'Schema 13 is required'
+            $body.error.message | Should -Match 'Schema 14 is required'
         }
         $s = [ExchangeLogReport.Store]::new($path, $false, 'synthetic')
         try {
@@ -1613,7 +1670,9 @@ INSERT INTO access_client(day,user,protocol,client_ip,user_agent,device_id,devic
             $expected = $script:DsReportMeta.datasets.$set
             $actual = $meta.datasets.$set
             $expected | Should -Not -BeNullOrEmpty -Because $set
-            @($actual.columns | ForEach-Object { "$($_.name):$($_.kind):$($_.grid)" }) -join '|' | Should -BeExactly (@($expected.columns | ForEach-Object { "$($_.name):$($_.kind):$($_.grid)" }) -join '|') -Because $set
+            # The device of a session is drawn from the cards and the timeline of its account (the user detail): the session list of the portal has no Device columns.
+            $notListed = if ($set -eq 'sessions') { 'Device', 'Device identifier' } else { @() }
+            @($actual.columns | ForEach-Object { "$($_.name):$($_.kind):$($_.grid)" }) -join '|' | Should -BeExactly (@($expected.columns | Where-Object { $_.name -notin $notListed } | ForEach-Object { "$($_.name):$($_.kind):$($_.grid)" }) -join '|') -Because $set
             (@(Prop $actual 'detailColumns') -join ',') | Should -BeExactly (@(Prop $expected 'detailColumns') -join ',') -Because $set
         }
         # SMTP clients keep the Serve grouping (per server, connector and account): their columns are those of /api/smtp/clients.
@@ -1794,11 +1853,12 @@ INSERT INTO identity_map(sid,user,status,names,hints,lines,first_ms,last_ms,reso
             $users = $meta.datasets.users
             ($users.columns | Where-Object name -EQ 'Identifiers').grid | Should -BeFalse
             @($users.columns.name).IndexOf('Identifiers') | Should -Be 16
-            @($users.detailColumns) -join ',' | Should -BeExactly '13,14,16'
-            @($users.detailColumns) -join ',' | Should -BeExactly (@($staticMeta.datasets.users.detailColumns) -join ',')
+            @($users.detailColumns) -join ',' | Should -BeExactly '13,14,16,17,18'
+            # The report of this test has no sessions, hence no device timeline column (18): the portal reads the timeline with a call of its own.
+            @($users.detailColumns | Where-Object { $_ -ne 18 }) -join ',' | Should -BeExactly (@($staticMeta.datasets.users.detailColumns) -join ',')
             @((& $get "/api/users?$script:DsPeriod").columns.name).Count | Should -Be 14
             $hank = & $get "/api/users/$(UserKey 'contoso\hank')?$script:DsPeriod"
-            @($hank.cells).Count | Should -Be 17
+            @($hank.cells).Count | Should -Be 19
             $ids = @($hank.cells[16])
             $ids.Count | Should -Be 2
             # The days of the back-end evidence are not shown; a SID no longer resolved names the account its rows were merged with.
@@ -2178,7 +2238,7 @@ INSERT INTO smtp_transaction(time_ms,end_ms,server,direction,session_id,message_
         $report.Counts['messages'] | Should -Be 3
         @($list.rows).Count | Should -Be $report.Counts['messages']
         (@($list.rows | ForEach-Object { "$($_.cells[15])|$($_.cells[3])" } | Sort-Object -CaseSensitive) -join "`n") |
-            Should -BeExactly (@($csv | ForEach-Object { "$($_.'Message ID')|$($_.Status)" } | Sort-Object -CaseSensitive) -join "`n")
+            Should -BeExactly (@($csv | ForEach-Object { "$($_.'Message ID')|$($_.'Status (3.1)')" } | Sort-Object -CaseSensitive) -join "`n")
         $counts = ZJson "/api/overview/counts?$script:ZPeriod"
         (@($counts.rows | Where-Object { $_.cells[0] -eq 'Messages' }) | ForEach-Object { [long]$_.cells[2] } | Measure-Object -Sum).Sum | Should -Be $report.Counts['messages']
         # The overview card counts the tracked messages of each server (each of these is on one server): the list without the refused mail.

@@ -9,6 +9,7 @@ logs/
 *.sqlite-*
 *.db
 *.log
+!tests/fixtures/**
 *.lock
 *.zip
 *.credential

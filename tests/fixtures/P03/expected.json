@@ -1,0 +1,17 @@
+{
+  "fixture": "eas-backend-token.txt",
+  "source": "documented",
+  "note": "Shape of the Exchange Back End (W3SVC2) ActiveSync lines of two token accounts and one Basic account; the @@Tn@@ markers are replaced by the test with the time n minutes after its base. The URL User= of the third line names another account than the server-written SmtpAdrs.",
+  "sids": {
+    "s-1-5-21-1-2-3-3607": { "evidence": "eas-mailbox:tokenuser@contoso.example=2", "resolvesTo": "tokenuser@contoso.example" },
+    "s-1-5-21-1-2-3-15601": { "evidence": "eas-mailbox:tokenuser2@contoso.example=1", "resolvesTo": "tokenuser2@contoso.example" }
+  },
+  "noEvidenceFrom": [ "contoso\\legacy1" ],
+  "ewsFixture": "ews-backend-token.txt",
+  "ewsNote": "Shape of the Exchange Web Services back-end log (Logging\\Ews) for a user token, an application token without a user, and a request made for another mailbox; the @@Tn@@ markers are replaced by the test with the time n minutes after its base. The test writes one front-end request per request id under the SID that owns it. Documented shape, to confirm by a lab recording.",
+  "ews": {
+    "s-1-5-21-1-2-3-3607": { "requestIds": [ "5b1f6a52-0c4e-4d63-9a51-7e0a1c2d3e01", "5b1f6a52-0c4e-4d63-9a51-7e0a1c2d3e02" ], "status": "resolved", "resolvesTo": "tokenuser@contoso.example", "evidence": "ews-backend:tokenuser@contoso.example=2" },
+    "s-1-5-21-1-2-3-3608": { "requestIds": [ "5b1f6a52-0c4e-4d63-9a51-7e0a1c2d3e03" ], "status": "unresolved" },
+    "s-1-5-21-1-2-3-3609": { "requestIds": [ "5b1f6a52-0c4e-4d63-9a51-7e0a1c2d3e04" ], "status": "unresolved" }
+  }
+}
