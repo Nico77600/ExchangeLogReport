@@ -1,0 +1,8 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Message Tracking Log
+#Date: 2026-11-19T10:00:00.100Z
+#Fields: date-time,client-ip,client-hostname,server-ip,server-hostname,source-context,connector-id,source,event-id,internal-message-id,message-id,network-message-id,recipient-address,recipient-status,total-bytes,recipient-count,related-recipient-address,reference,message-subject,sender-address,return-path,message-info,directionality,tenant-id,original-client-ip,original-server-ip,custom-data,transport-traffic-type,log-id,schema-version
+2026-11-19T10:00:00.100Z,198.51.100.10,mx1.fabrikam.example,10.20.0.11,exch01.contoso.com,08DEE3C4CFC27AED;2026-11-19T10:00:00.100Z;0,EXCH01\Default EXCH01,SMTP,RECEIVE,11112811,<s-list-empty.1@mail.fabrikam.example>,ba0b5a59-0b5f-089d-711e-ededa9e87931,empty-list@contoso.com,,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,06b3d8d9-721f-d86a-fba2-ae7605afb385,15.02.1544.004
+2026-11-19T10:00:00.300Z,,,10.20.0.11,exch01.contoso.com,,,ROUTING,EXPAND,11112811,<s-list-empty.1@mail.fabrikam.example>,ba0b5a59-0b5f-089d-711e-ededa9e87931,,,4096,0,empty-list@contoso.com,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,c6cabc10-81db-cec7-0638-a3c3ca3873b2,15.02.1544.004
+2026-11-19T10:00:00.310Z,,,10.20.0.11,exch01.contoso.com,,,ROUTING,DROP,11112811,<s-list-empty.1@mail.fabrikam.example>,ba0b5a59-0b5f-089d-711e-ededa9e87931,empty-list@contoso.com,250 2.1.5 RESOLVER.GRP.Expanded; list expanded,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,76c33c5b-0335-f726-65ae-ceeace16f87a,15.02.1544.004

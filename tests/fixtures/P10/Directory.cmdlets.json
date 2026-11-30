@@ -1,0 +1,42 @@
+{
+  "exchangeServers": [
+    { "Name": "EXCH01", "IsMailboxServer": true, "IsEdgeServer": false, "ServerRole": "Mailbox", "AdminDisplayVersion": "Version 15.2 (Build 2562.17)", "Site": "contoso.example/Configuration/Sites/Paris", "DataPath": "D:\\Exchange\\Mailbox", "Fqdn": "exch01.contoso.example" },
+    { "Name": "EXCH02", "IsMailboxServer": true, "IsEdgeServer": false, "ServerRole": "Mailbox", "AdminDisplayVersion": "Version 15.2 (Build 2562.17)", "Site": "contoso.example/Configuration/Sites/Lyon", "DataPath": "D:\\Exchange\\Mailbox", "Fqdn": "exch02.contoso.example" },
+    { "Name": "EDGE01", "IsMailboxServer": false, "IsEdgeServer": true, "ServerRole": "Edge", "AdminDisplayVersion": "Version 15.2 (Build 2562.17)", "Site": "contoso.example/Configuration/Sites/Paris", "Fqdn": "edge01.dmz.contoso.example" },
+    { "Name": "EDGE02", "IsMailboxServer": false, "IsEdgeServer": true, "ServerRole": "Edge", "AdminDisplayVersion": "Version 15.2 (Build 2562.17)", "Site": "contoso.example/Configuration/Sites/Lyon", "Fqdn": "edge02.dmz.contoso.example" }
+  ],
+  "transportService": [
+    { "Name": "EXCH01", "ReceiveProtocolLogPath": "D:\\Exchange\\Logs\\Hub\\ProtocolLog\\SmtpReceive", "SendProtocolLogPath": "D:\\Exchange\\Logs\\Hub\\ProtocolLog\\SmtpSend", "MessageTrackingLogPath": "D:\\Exchange\\Logs\\MessageTracking", "MessageTrackingLogEnabled": true, "QueueLogPath": "D:\\Exchange\\Logs\\Hub\\QueueViewer", "ConnectivityLogPath": "D:\\Exchange\\Logs\\Hub\\Connectivity", "IntraOrgConnectorProtocolLoggingLevel": "Verbose" },
+    { "Name": "EXCH02", "ReceiveProtocolLogPath": "E:\\Logs\\Hub\\ProtocolLog\\SmtpReceive", "SendProtocolLogPath": "E:\\Logs\\Hub\\ProtocolLog\\SmtpSend", "MessageTrackingLogPath": "E:\\Logs\\MessageTracking", "MessageTrackingLogEnabled": true, "IntraOrgConnectorProtocolLoggingLevel": "Verbose" }
+  ],
+  "frontEnd": [
+    { "Name": "EXCH01", "ReceiveProtocolLogPath": "D:\\Exchange\\Logs\\FrontEnd\\ProtocolLog\\SmtpReceive", "SendProtocolLogPath": "D:\\Exchange\\Logs\\FrontEnd\\ProtocolLog\\SmtpSend", "IntraOrgConnectorProtocolLoggingLevel": "Verbose" },
+    { "Name": "EXCH02", "ReceiveProtocolLogPath": "E:\\Logs\\FrontEnd\\ProtocolLog\\SmtpReceive", "SendProtocolLogPath": "E:\\Logs\\FrontEnd\\ProtocolLog\\SmtpSend", "IntraOrgConnectorProtocolLoggingLevel": "Verbose" }
+  ],
+  "mailbox": [
+    { "Name": "EXCH01", "ReceiveProtocolLogPath": "D:\\Exchange\\Logs\\Mailbox\\ProtocolLog\\SmtpReceive", "SendProtocolLogPath": "D:\\Exchange\\Logs\\Mailbox\\ProtocolLog\\SmtpSend", "MailboxDeliveryConnectorProtocolLoggingLevel": "Verbose", "MailboxSubmissionConnectorProtocolLoggingLevel": "Verbose" },
+    { "Name": "EXCH02", "ReceiveProtocolLogPath": "E:\\Logs\\Mailbox\\ProtocolLog\\SmtpReceive", "SendProtocolLogPath": "E:\\Logs\\Mailbox\\ProtocolLog\\SmtpSend", "MailboxDeliveryConnectorProtocolLoggingLevel": "Verbose", "MailboxSubmissionConnectorProtocolLoggingLevel": "Verbose" }
+  ],
+  "imap": { "LogFileLocation": "D:\\Exchange\\Logging\\Imap4", "ProtocolLogEnabled": true },
+  "pop": { "LogFileLocation": "D:\\Exchange\\Logging\\Pop3", "ProtocolLogEnabled": true },
+  "receiveConnectors": [],
+  "sendConnectors": [
+    { "Guid": "5b0b1c64-6d63-4a5e-9a64-0a1f6a2d1e01", "Name": "To the Internet", "Enabled": true, "DNSRoutingEnabled": true, "SmartHosts": [], "AddressSpaces": [ "SMTP:*;1" ], "SourceTransportServers": [ "contoso.example/Configuration/Servers/EXCH01", "contoso.example/Configuration/Servers/EXCH02" ], "ProtocolLoggingLevel": "Verbose" },
+    { "Guid": "c7d3a1f0-2b8e-4c41-8f1d-5e6a7b8c9d02", "Name": "To the Partner Relay", "Enabled": false, "DNSRoutingEnabled": false, "SmartHosts": [ "Relay.Partner.example", "198.51.100.25" ], "AddressSpaces": [ "SMTP:partner.example;10" ], "SourceTransportServers": [ "contoso.example/Configuration/Servers/EXCH01" ], "ProtocolLoggingLevel": "Verbose" }
+  ],
+  "transportRules": [
+    { "Guid": "0e5f4a10-3b6c-4d7e-8a9b-1c2d3e4f5a01", "Name": "Block executable attachments", "State": "Enabled", "Mode": "Enforce", "Priority": 0 },
+    { "Guid": "1f6a5b21-4c7d-4e8f-9b0c-2d3e4f5a6b02", "Name": "R\u00e8gle - Pi\u00e8ces jointes \u00e9trang\u00e8res", "State": "Disabled", "Mode": "Audit", "Priority": 1 },
+    { "Guid": "2a7b6c32-5d8e-4f90-8c1d-3e4f5a6b7c03", "Name": "<script>alert(1)</script> =cmd|'/C calc'!A0\r\nsecond line", "State": "Enabled", "Mode": "AuditAndNotify", "Priority": 2 }
+  ],
+  "edgeSubscriptions": [
+    { "Name": "EDGE01", "Site": "contoso.example/Configuration/Sites/Paris" },
+    { "Name": "EDGE02", "Site": "contoso.example/Configuration/Sites/Lyon" }
+  ],
+  "dns": {
+    "edge01.dmz.contoso.example": [ "192.0.2.10", "2001:db8::10" ],
+    "edge02.dmz.contoso.example": [ "192.0.2.20" ]
+  },
+  "fail": {},
+  "absent": []
+}

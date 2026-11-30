@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "id": "r-awaiting-moderation",
+  "kind": "result",
+  "source": "documented",
+  "description": "A moderated list: the approval request was created and nobody decided yet.",
+  "covers": [
+    "AwaitingModeration",
+    "AwaitingModerator"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111915-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-awaiting-moderation.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Pending",
+      "familyValue": 4,
+      "code": "AwaitingModeration",
+      "codeValue": 401,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "sales-list@contoso.com",
+          "code": "AwaitingModeration",
+          "codeValue": 401,
+          "family": "Pending",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:AwaitingModerator"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

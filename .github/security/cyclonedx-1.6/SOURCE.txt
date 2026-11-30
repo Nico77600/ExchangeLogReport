@@ -1,0 +1,14 @@
+CycloneDX 1.6 JSON schema, used only by tests\SupplyChain.CycloneDx.Tests.ps1 to validate the SBOM written by tools\New-Sbom.ps1.
+Not shipped in the release ZIP and not loaded by any product code.
+
+Source:  https://github.com/CycloneDX/specification, tag 1.6, folder schema
+License: Apache-2.0 (stated in the schema files)
+
+Files, byte for byte as published upstream (SHA-256):
+  bom-1.6.schema.json   3e92dddbc30cf7f6a02b80f0942b1a4cfd4fb1c26f1dfc4310afa9d613cafb93
+  spdx.schema.json      baa9d3bd1ed57b6751b0887edead6b5063ff53ff7429cf85d476c6c94af0166e
+
+The signature schema of the same folder (jsf-0.82.schema.json) is not kept: the generator writes no signature, and the test reduces
+that one definition to an object. The two files above are otherwise used unchanged.
+
+To update: take the files of a newer tagged release, replace both and these hashes, and run the supply-chain tests.

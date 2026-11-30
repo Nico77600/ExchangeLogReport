@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "r-duplicate-ignored",
+  "kind": "result",
+  "source": "documented",
+  "description": "The recipient had the message already: the second delivery is ignored.",
+  "covers": [
+    "DuplicateIgnored"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-duplicate-ignored.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DuplicateIgnored",
+      "codeValue": 101,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "DuplicateIgnored",
+          "codeValue": 101,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:DuplicateIgnored"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

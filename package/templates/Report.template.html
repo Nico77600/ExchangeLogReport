@@ -9,7 +9,10 @@
                       (summary rows of a table and the detail columns of its rows, JSON -> gzip -> base64); in a page + folder
                       report nothing: the same files are read from the <FilePrefix>_data folder next to this page
       META marker   : the report description (period, filters, datasets and their columns, manifest of the data files) as JSON
-      SCRIPT marker : the main script of the page, Report.template.js next to this file, copied as it is
+      SCRIPT marker : the script of the page, copied as it is: the page modules (Report.module.<name>.js next to this file, in the order
+                      of ReportBuilder.TemplateModules), then the core script Report.template.js. One script element, one nonce.
+      Mount points  : header-actions (buttons of the header), top-panels (panels under the tiles) and tab-panels (the tabs that are panels),
+                      empty until a page module uses them. Report.help.json and Report.reasons.json travel in the report description.
       NONCE marker : any number of times, the nonce of a static report (new for each report): in the Content-Security-Policy element and on
                       every script element that runs, the data files included. The portal drops the policy element and the nonce attributes.
     The portal (src\Engine.Serve.cs) builds its page from the same two files: no data files, {"served":true} as the description, and
@@ -35,6 +38,7 @@
   --cp-success-soft: rgba(22,163,74,0.12); --cp-danger-soft: rgba(220,38,38,0.12); --cp-warning-soft: rgba(217,119,6,0.14); --cp-neutral-soft: rgba(120,120,120,0.12);
   --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.12); --cp-overlay: rgba(255, 255, 255, 0.8);
   --cp-highlight: rgba(177, 31, 75, 0.12);
+  --dev-1: #2a78d6; --dev-2: #eda100; --dev-3: #6250d6; --dev-4: #1baf7a; --dev-other: #8a8a8a;
 }
 html[data-theme="dark"] {
   color-scheme: dark;
@@ -45,6 +49,7 @@ html[data-theme="dark"] {
   --cp-success-soft: rgba(74,222,128,0.14); --cp-danger-soft: rgba(248,113,113,0.16); --cp-warning-soft: rgba(251,191,36,0.16); --cp-neutral-soft: rgba(200,200,200,0.12);
   --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.32); --cp-overlay: rgba(41, 41, 41, 0.88);
   --cp-highlight: rgba(253, 142, 161, 0.12);
+  --dev-1: #3987e5; --dev-2: #c98500; --dev-3: #9085e9; --dev-4: #199e70; --dev-other: #8a8a8a;
 }
 * { box-sizing: border-box; }
 body { margin:0; padding:28px 32px; background:var(--cp-bg); color:var(--cp-text); font:14px "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif; }
@@ -133,7 +138,7 @@ dialog::backdrop { background:rgba(0,0,0,0.35); }
 .dialog-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:16px 20px; border-bottom:1px solid var(--cp-border); }
 .dialog-head h2 { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dialog-body { padding:16px 20px; max-height:76vh; overflow:auto; }
-dl { display:grid; grid-template-columns:180px 1fr; gap:6px 16px; margin:0 0 8px; } dt { color:var(--cp-text-muted); } dd { margin:0; word-break:break-word; }
+dl { display:grid; grid-template-columns:180px minmax(0,1fr); gap:6px 16px; margin:0 0 8px; } dt { color:var(--cp-text-muted); } dd { margin:0; overflow-wrap:break-word; }
 .timeline { list-style:none; margin:8px 0 0; padding:0 0 0 18px; border-left:2px solid var(--cp-border); }
 .timeline li { position:relative; margin:0 0 12px; padding-left:8px; }
 .timeline li::before { content:""; position:absolute; left:-25px; top:4px; width:10px; height:10px; border-radius:50%; background:var(--cp-surface); border:2px solid var(--cp-accent); }
@@ -160,7 +165,7 @@ dl { display:grid; grid-template-columns:180px 1fr; gap:6px 16px; margin:0 0 8px
 .step-more .cmd button { padding:4px 10px; font-size:12px; white-space:nowrap; }
 .timeline .when { font-variant-numeric:tabular-nums; color:var(--cp-text-muted); font-size:12px; }
 .timeline .what { font-weight:600; }
-.timeline .detail { font-size:12px; color:var(--cp-text-soft); word-break:break-word; }
+.timeline .detail { font-size:12px; color:var(--cp-text-soft); overflow-wrap:break-word; }
 .sub-head { margin:18px 0 0; padding:6px 10px; border-radius:8px; background:var(--cp-surface-soft); border:1px solid var(--cp-border); font-size:13px; font-weight:600; }
 .sub-head .muted { font-weight:400; color:var(--cp-text-muted); }
 .timeline li.warn::before { border-color:var(--cp-warning); background:var(--cp-warning); }
@@ -176,7 +181,7 @@ dl { display:grid; grid-template-columns:180px 1fr; gap:6px 16px; margin:0 0 8px
 .timeline .rcpts .more { font-size:12px; line-height:20px; font-style:normal; color:var(--cp-text-muted); }
 .timeline .rcpts span { padding:0 8px; border-radius:999px; background:var(--cp-neutral-soft); font-size:12px; line-height:20px; word-break:break-all; }
 table.mini { border-collapse:collapse; width:100%; font-size:12px; } table.mini th, table.mini td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--cp-border); }
-table.mini td { word-break:break-word; } table.mini td.nowrap { white-space:nowrap; word-break:normal; }
+table.mini td { overflow-wrap:break-word; } table.mini td.nowrap { white-space:nowrap; word-break:normal; }
 table.mini td.num, table.mini th.num { text-align:right; }
 pre { background:var(--cp-surface-soft); border:1px solid var(--cp-border); border-radius:10px; padding:12px; font:12px/1.45 Consolas, "Cascadia Mono", monospace; white-space:pre-wrap; word-break:break-all; max-height:420px; overflow:auto; }
 details { margin:8px 0; } summary { cursor:pointer; font-weight:600; }
@@ -230,12 +235,17 @@ input.invalid { border-color:var(--cp-danger); background:var(--cp-danger-soft);
 #scan-stop, #scan-spellings { padding:3px 10px; font-size:12px; }
 .hero-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .hero-actions button { padding:5px 12px; font-size:12px; }
+/* The mount points of the page modules: panels under the tiles, tabs that are panels, and the notice of a module that failed. */
+.top-panel summary { font-size:18px; font-weight:600; cursor:pointer; }
+.top-panel .panel-body { margin-top:12px; }
+.tab-panel { margin:0 0 12px; }
+.module-failure { color:var(--cp-danger); }
 @media (max-width: 900px) { .metrics, .metrics.four, .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style></head><body>
 <div id="loading"><div class="box"><span class="label">Loading report</span><p id="loading-text">Preparing data...</p><div class="track"><div class="fill" id="loading-fill"></div></div></div></div>
 <header><div class="hero-top"><div><span id="origin">Exchange Server SE / on-premises</span><h1 id="title">Exchange Server usage</h1>
 <p class="subtitle" id="subtitle"></p></div>
-<div class="period"><span class="label">Period</span><div id="range"></div></div></div>
+<div class="period"><span class="label">Period</span><div id="range"></div><div class="hero-actions" id="header-actions" hidden></div></div></div>
 <div class="metrics">
 <article class="tile tile-primary"><span class="tile-label" id="metric-servers-label">Servers really used</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01"/></svg><strong id="metric-servers">0</strong><small id="metric-servers-note"></small></article>
 <article class="tile tile-tinted"><span class="tile-label" id="metric-users-label">Real users</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><strong id="metric-users">0</strong><small id="metric-users-note">System mailboxes and probes excluded</small></article>
@@ -244,6 +254,7 @@ input.invalid { border-color:var(--cp-danger); background:var(--cp-danger-soft);
 <article class="tile" id="metric-auth-tile" title="Share of the users with a recorded authentication type that used OAuth at least once in the period; the note counts the users still seen with a password (Basic) or Windows authentication."><span class="tile-label" id="metric-auth-label">Users on OAuth</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 2 2m-4 0 2 2"/></svg><strong id="metric-auth">...</strong><small id="metric-auth-note"></small></article>
 </div>
 </header>
+<div id="top-panels"></div>
 <section class="block" id="servers-block"><h2>Servers</h2><p class="caption" id="servers-caption">Real activity only: users and messages, without health mailboxes, monitoring probes and load balancer checks. Click a server for details.</p><div class="cards" id="cards"></div></section>
 <section class="block" id="activity-block"><h2>Activity by day</h2><div class="legend"><span id="legend-a"><i style="background:var(--cp-accent)"></i>Client requests</span><span id="legend-b"><i style="background:var(--cp-link)"></i>Messages</span></div><svg class="chart" id="chart" role="img" aria-label="Client requests and messages per day"></svg></section>
 <section class="block" id="data"><div class="progress" id="progress" hidden><span id="progress-text"></span><div class="track"><div class="fill" id="progress-fill"></div></div></div>
@@ -251,6 +262,7 @@ input.invalid { border-color:var(--cp-danger); background:var(--cp-danger-soft);
 <nav class="tabs" id="tabs" role="tablist"></nav>
 <p class="caption" id="tab-caption"></p>
 <div class="notice" id="tab-notice" hidden></div>
+<div id="tab-panels"></div>
 <div class="filters" id="filters"></div>
 <div class="controls"><button id="clear-filters" type="button">Clear filters</button><button id="export" type="button" class="primary-button">Export view to CSV</button>
 <span id="result-state" class="muted" role="status" aria-live="polite"></span></div>

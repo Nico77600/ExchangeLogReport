@@ -25,6 +25,8 @@ namespace ExchangeLogReport
         public string WebRoot { get; set; }
         public int Port { get; set; } = 8765;
         public bool NoBrowser { get; set; }
+        /// <summary>Security.PortalBrowser: Unelevated (an elevated portal has the desktop shell open the browser without administrator rights) or AsIs.</summary>
+        public string BrowserMode { get; set; } = "Unelevated";
         public string ReadyFile { get; set; }
         public bool ReadyFileWithToken { get; set; }
         /// <summary>Deadline of a list, a detail or an export request (seconds).</summary>
@@ -46,6 +48,28 @@ namespace ExchangeLogReport
         public int ScanBudgetMs { get; set; } = 2000;
         /// <summary>The portal stops after this many minutes without a request (0: no limit). Fractions of a minute are allowed.</summary>
         public double IdleMinutes { get; set; }
+        /// <summary>"Protocol|Action|Url" patterns of the long-polling requests (Collection.LongRunningPatterns), returned by /api/report-meta for the page to name them.</summary>
+        public string[] LongRunningPatterns { get; set; } = new string[0];
+        /// <summary>When set, the host reports what it does here and writes nothing to the console: the caller shows it in its own output. Null: the host writes its lines to the console.</summary>
+        public ServeNotices Notices { get; set; }
+    }
+
+    /// <summary>
+    /// What a running portal tells its caller: the lines it would print (kind and text, in order) and a signal for the moment the listener accepts
+    /// requests. The access token is never part of a notice.
+    /// </summary>
+    public sealed class ServeNotices
+    {
+        public readonly ConcurrentQueue<string[]> Queue = new ConcurrentQueue<string[]>();
+        public readonly ManualResetEventSlim Started = new ManualResetEventSlim(false);
+        /// <summary>The address the listener serves (without the token), set when it started.</summary>
+        public volatile string Address;
+        public bool TryTake(out string kind, out string text)
+        {
+            string[] item;
+            if (Queue.TryDequeue(out item)) { kind = item[0]; text = item[1]; return true; }
+            kind = null; text = null; return false;
+        }
     }
 
     /// <summary>
@@ -66,6 +90,13 @@ namespace ExchangeLogReport
 
     public static class ServeHost
     {
+        /// <summary>One line of the portal: to the caller of the host when it asked for the notices, to the console otherwise.</summary>
+        internal static void Say(ServeOptions options, string kind, string text)
+        {
+            if (options != null && options.Notices != null) options.Notices.Queue.Enqueue(new[] { kind, text });
+            else Console.WriteLine(text);
+        }
+
         public static void Run(ServeOptions options) { RunAsync(options, CancellationToken.None).GetAwaiter().GetResult(); }
         public static Task RunAsync(ServeOptions options) { return RunAsync(options, CancellationToken.None); }
         public static async Task RunAsync(ServeOptions options, CancellationToken cancellationToken)
@@ -169,7 +200,7 @@ namespace ExchangeLogReport
                                     Abort(request.Key.Response);
                                     string left = null;
                                     try { left = request.Key.Request.Url.AbsolutePath; } catch (Exception u) when (u is InvalidOperationException || u is ObjectDisposedException) { }
-                                    Console.WriteLine("Serve: client left before the answer of " + Logged(left));
+                                    Say(options, "client-left", "Portal: client left before the answer of " + Logged(left));
                                 }
                                 catch { stop.Cancel(); throw; }
                                 finally { release(); Interlocked.Decrement(ref answering); Volatile.Write(ref lastActivity, Environment.TickCount64); }
@@ -187,7 +218,7 @@ namespace ExchangeLogReport
                                     await Task.Delay((int)Math.Max(50, Math.Min(1000, idleMs / 4)), stop.Token).ConfigureAwait(false);
                                     if (Volatile.Read(ref answering) == 0 && work.Count == 0 && Environment.TickCount64 - Volatile.Read(ref lastActivity) >= idleMs)
                                     {
-                                        Console.WriteLine("Serve: stopped after " + options.IdleMinutes.ToString("0.##", CultureInfo.InvariantCulture) + " minute(s) without a request.");
+                                        Say(options, "idle-stop", "Portal: stopped after " + options.IdleMinutes.ToString("0.##", CultureInfo.InvariantCulture) + " minute(s) without a request.");
                                         stop.Cancel();
                                     }
                                 }
@@ -202,14 +233,22 @@ namespace ExchangeLogReport
                             token = options.ReadyFileWithToken ? token : null }));
                         readyCreated = true;
                     }
-                    Console.WriteLine("Serve (read-only): " + origin + "/");
+                    Say(options, "ready", "Portal (read-only): " + origin + "/");
+                    if (options.Notices != null) { options.Notices.Address = origin + "/"; options.Notices.Started.Set(); }
                     if (!options.NoBrowser)
                     {
-                        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                        try
+                        {
+                            var opened = PortalBrowser.Open(url, options.BrowserMode, note => Say(options, "browser", note));
+                            if (opened.Action == PortalBrowserAction.StartProcess || opened.Action == PortalBrowserAction.StartProcessElevatedDesktop)
+                                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                            else if (opened.Action == PortalBrowserAction.PrintAddress)
+                                Say(options, "address", "For authenticated automation, restart with -NoBrowser -ReadyFile <private path> -ReadyFileWithToken. The token was not logged.");
+                        }
                         catch { throw new InvalidOperationException("Could not open the browser. Restart with -NoBrowser -ReadyFile <private path> -ReadyFileWithToken for an explicit private automation token. The token was not logged."); }
                     }
                     else if (!options.ReadyFileWithToken || options.ReadyFile == null)
-                        Console.WriteLine("Browser suppressed. For authenticated automation, explicitly request a private ReadyFile with ReadyFileWithToken.");
+                        Say(options, "no-browser", "Browser suppressed. For authenticated automation, explicitly request a private ReadyFile with ReadyFileWithToken.");
                     // The download of an export ticket (a link the browser follows and does not retry) waits for its export admission and for a
                     // worker, up to RequestTimeoutSeconds, instead of being turned away as busy; at most MaxTickets downloads wait at once.
                     int downloads = 0;
@@ -409,9 +448,11 @@ namespace ExchangeLogReport
         static bool AggregatePath(string path)
         {
             return path == "/api/overview" || path == "/api/overview/counts" || path == "/api/overview/servers" || path == "/api/users" || path == "/api/operations" ||
-                path == "/api/authentication" || AuthenticationDetailPath.IsMatch(path);
+                path == "/api/authentication" || AuthenticationDetailPath.IsMatch(path) || path == "/api/smtp/statistics" || path == "/api/queues";
         }
         static readonly Regex AuthenticationDetailPath = new Regex(@"^/api/authentication/(?<id>[A-Za-z0-9_-]+)$", RegexOptions.CultureInvariant);
+        // The timeline of one account: a request of the list layer (it may scan the events of the period).
+        static readonly Regex UserTimelinePath = new Regex(@"^/api/users/(?<id>[A-Za-z0-9_-]+)/timeline$", RegexOptions.CultureInvariant);
         static bool AggregateDeadline(string path) { return AggregatePath(path) || path == "/api/report-meta"; }
         // The admission classes of a request (the index of its counter): light, aggregate, a request of the list layer that may scan, an export (the
         // download of an export ticket, /api/export.csv), counted among the aggregates too.
@@ -440,6 +481,7 @@ namespace ExchangeLogReport
         /// </summary>
         static bool ListPath(string path, System.Collections.Specialized.NameValueCollection query)
         {
+            if (UserTimelinePath.IsMatch(path)) return true;
             var keyset = KeysetPath.Match(path);
             if (!keyset.Success) return false;
             if (keyset.Groups["part"].Value.Length > 0) return true;
@@ -533,9 +575,13 @@ namespace ExchangeLogReport
                     {
                         if (request.HttpMethod != "POST" || request.QueryString.Count != 0 || request.HasEntityBody)
                             throw new ServeError(400, "InvalidShutdown", "Use an authenticated empty POST without query parameters.");
-                        submitted = true;
-                        Json(response, 200, new { stopped = true }, deadline.Token).GetAwaiter().GetResult();
-                        shutdown = true; return;
+                        submitted = true; shutdown = true;
+                        // The answer leaves with its headers and body, on a connection that closes after it, before the listener stops.
+                        byte[] farewell = JsonSerializer.SerializeToUtf8Bytes(new { stopped = true });
+                        response.StatusCode = 200; response.ContentType = "application/json; charset=utf-8"; response.KeepAlive = false;
+                        response.ContentLength64 = farewell.Length;
+                        response.Close(farewell, true);
+                        return;
                     }
                     if (path == "/api/export/ticket")
                     {
@@ -558,8 +604,10 @@ namespace ExchangeLogReport
                         ServeFilter.Parse(request.QueryString, meta ? new string[0] :
                         path == "/api/export.csv" ? ListParameters.Concat(new[]{"view"}).Except(new[]{"page","size"}).ToArray() :
                         path == "/api/overview" || path == "/api/overview/counts" || path == "/api/report-meta" ? BaseParameters :
-                        path == "/api/overview/servers" || path == "/api/users" || Regex.IsMatch(path, @"^/api/users/[A-Za-z0-9_-]+$") ||
+                        path == "/api/overview/servers" || path == "/api/users" || Regex.IsMatch(path, @"^/api/users/[A-Za-z0-9_-]+$") || UserTimelinePath.IsMatch(path) ||
                         path == "/api/authentication" || AuthenticationDetailPath.IsMatch(path) ? DailyParameters :
+                        path == "/api/smtp/statistics" ? BaseParameters.Concat(new[]{"direction"}).ToArray() :
+                        path == "/api/queues" ? BaseParameters :
                         path == "/api/operations" ? DailyParameters.Except(new[]{"user"}).ToArray() :
                         path == "/api/requests" ? KeysetListParameters :
                         path.StartsWith("/api/requests/", StringComparison.Ordinal) ? new[]{"from","to","user"} :
@@ -598,6 +646,9 @@ namespace ExchangeLogReport
                         else if (path == "/api/smtp/transactions") result = db.Page("smtp", filter);
                         else if (path == "/api/report-meta") result = db.ReportMeta(filter);
                         else if (path == "/api/overview/servers") result = db.OverviewServers(filter);
+                        else if (path == "/api/smtp/statistics") result = db.MailStatistics(filter);
+                        else if (path == "/api/queues") result = db.Queues(filter);
+                        else if (UserTimelinePath.IsMatch(path)) { ServeRead.LimitSelection(filter); result = db.UserTimeline(UserTimelinePath.Match(path).Groups["id"].Value, filter); }
 
                         else if (path == "/api/users") result = db.Users(filter);
                         else if (path == "/api/operations") result = db.Operations(filter);
@@ -666,7 +717,7 @@ namespace ExchangeLogReport
                         // A count or value lists stopped by the scan budget is not a complete answer: it is not kept.
                         if (version.HasValue && !(result is IServePartial partial && !partial.Finished))
                         {
-                            byte[] body = JsonSerializer.SerializeToUtf8Bytes(result);
+                            byte[] body = ServeCache.Mark(JsonSerializer.SerializeToUtf8Bytes(result));
                             cache.Put(cacheKey, version.Value, body);
                             submitted = true;
                             Bytes(response, 200, body, deadline.Token).GetAwaiter().GetResult();
@@ -692,7 +743,7 @@ namespace ExchangeLogReport
                         {
                             response.Headers["Retry-After"] = "2";
                             // One console line per 504 (Serve writes no log file): tells a cold cache from a structurally slow request.
-                            Console.WriteLine("Serve: 504 " + Logged(path) + " after " + clock.ElapsedMilliseconds.ToString("N0", CultureInfo.InvariantCulture) +
+                            Say(options, "slow", "Portal: 504 " + Logged(path) + " after " + clock.ElapsedMilliseconds.ToString("N0", CultureInfo.InvariantCulture) +
                                 " ms (deadline " + deadlineSeconds.ToString(CultureInfo.InvariantCulture) + " s)");
                         }
                         string message = status == 504 ? "The request exceeded its deadline of " + deadlineSeconds.ToString(CultureInfo.InvariantCulture) +
@@ -897,9 +948,12 @@ namespace ExchangeLogReport
                 string script = ReportBuilder.TemplateScriptPath(template);
                 if (!File.Exists(script)) throw new FileNotFoundException("The report template needs its main script next to it: " + script);
                 CheckPath(root, template); CheckPath(root, script);
-                string page = ReportBuilder.ServedPage(File.ReadAllText(template, Encoding.UTF8), File.ReadAllText(script, Encoding.UTF8), template);
+                foreach (var module in ReportBuilder.TemplateModules) CheckPath(root, ReportBuilder.TemplateModulePath(template, module));
+                ReportBuilder.TemplateData(template, ReportBuilder.HelpFileName); ReportBuilder.TemplateData(template, ReportBuilder.ReasonsFileName);
+                string pageScript = ReportBuilder.TemplateScript(template);
+                string page = ReportBuilder.ServedPage(ReportBuilder.ReadTemplateText(template), pageScript, template);
                 var utf8 = new UTF8Encoding(false);
-                return new Site(ContentSecurity(page), utf8.GetBytes(page), utf8.GetBytes(File.ReadAllText(script, Encoding.UTF8)));
+                return new Site(ContentSecurity(page), utf8.GetBytes(page), utf8.GetBytes(pageScript));
             }
 
             internal Task Serve(HttpListenerResponse response, HttpListenerRequest request, string path, CancellationToken cancel)
@@ -945,7 +999,7 @@ namespace ExchangeLogReport
         {
             _zone = zone;
             var list = ServeRead.ListColumns(view).Select(c => c.name).ToList();
-            var grid = ServeRead.ListDataset(view).Where(c => c.grid).ToArray();
+            var grid = ServeRead.ExportColumns(view);
             _names = grid.Select(c => c.name).ToArray(); _kinds = grid.Select(c => c.kind).ToArray(); _cells = grid.Select(c => list.IndexOf(c.name)).ToArray();
         }
 
@@ -1129,7 +1183,7 @@ namespace ExchangeLogReport
 
         internal static bool Cached(string path)
         {
-            return path == "/api/overview/servers" || path == "/api/users" || path == "/api/operations" || path == "/api/authentication" ||
+            return path == "/api/overview/servers" || path == "/api/users" || path == "/api/operations" || path == "/api/authentication" || path == "/api/report-meta" || path == "/api/queues" || path == "/api/smtp/statistics" ||
                 Regex.IsMatch(path, @"^/api/(?:messages|sessions|requests)/(?:count|facets)$", RegexOptions.CultureInvariant);
         }
 
@@ -1185,6 +1239,17 @@ namespace ExchangeLogReport
                 _recent.Remove(node); _recent.AddFirst(node);
                 return node.Value.Value;
             }
+        }
+
+        /// <summary>An answer that is an object without the "cached" member gets it first (false), so that the cache can keep it and say when it was kept.</summary>
+        internal static byte[] Mark(byte[] body)
+        {
+            byte[] has = Encoding.UTF8.GetBytes("{\"cached\"");
+            if (body.Length < 3 || body[0] != (byte)'{' || body[1] == (byte)'}' || (body.Length >= has.Length && body.AsSpan(0, has.Length).SequenceEqual(has))) return body;
+            var marked = new byte[body.Length + Fresh.Length - 1];
+            Fresh.CopyTo(marked, 0);
+            Buffer.BlockCopy(body, 1, marked, Fresh.Length, body.Length - 1);
+            return marked;
         }
 
         /// <summary>Keeps a complete answer read under version (an answer that does not start with "cached":false is not kept).</summary>

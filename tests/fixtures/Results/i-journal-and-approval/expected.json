@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "id": "i-journal-and-approval",
+  "kind": "identity",
+  "source": "documented",
+  "description": "System-generated messages (a journal report, an approval request) are rows of their own with a type, so that statistics can leave them out.",
+  "covers": [
+    "JournalReport",
+    "ApprovalRequest"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<journal.i-journal-and-approval.1@exch01.contoso.com>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "JournalReport"
+      ],
+      "marksValue": 1024,
+      "recipients": [
+        {
+          "address": "archive@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    },
+    {
+      "messageId": "<approval.i-journal-and-approval.1@exch01.contoso.com>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "ApprovalRequest"
+      ],
+      "marksValue": 2048,
+      "recipients": [
+        {
+          "address": "moderator@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "r-smtp-retry-asked",
+  "kind": "result",
+  "source": "documented",
+  "description": "The server asks the sender to try again later.",
+  "covers": [
+    "SmtpRetryAsked"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/FrontEnd/ProtocolLog/SmtpReceive/RECV2026111909-1.LOG"
+  ],
+  "messages": [],
+  "smtpSessions": [
+    {
+      "sessionId": "08DE000000000A02",
+      "status": "retry",
+      "response": "451",
+      "enhanced": "4.7.0",
+      "code": "SmtpRetryAsked",
+      "codeValue": 701,
+      "detail": "MAIL FROM answered with a temporary error"
+    }
+  ]
+}

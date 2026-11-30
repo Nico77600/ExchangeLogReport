@@ -2,7 +2,7 @@
 #  Exchange Log Report - configuration file
 #  --------------------------------------------------------------------------
 #  Author  : Nicolas Fabert
-#  Version : 3.1.0
+#  Version : 3.2.0
 #
 #  This file is read by Invoke-ExchangeLogReport.ps1. It is a PowerShell data
 #  file: text between quotes, $true / $false, numbers, and @( ) for lists.
@@ -20,7 +20,8 @@
     # A folder can also be forced here; it wins over Discover:
     #   HttpProxyPath, MapiHttpPath, ImapLogPath, PopLogPath, IisFrontEndPath, IisBackEndPath (W3SVCn folder),
     #   FrontEndReceivePath, FrontEndSendPath, HubReceivePath, HubSendPath, MailboxReceivePath,
-    #   MailboxSendPath, EdgeReceivePath, EdgeSendPath, MessageTrackingPath; or a root: ExchangePath,
+    #   MailboxSendPath, EdgeReceivePath, EdgeSendPath, MessageTrackingPath, QueueLogPath, ConnectivityLogPath,
+    #   EwsLogPath, PerformanceLogPath; or a root: ExchangePath,
     #   IisLogPath, LoggingPath, TransportLogPath.
     # HttpProxy and MAPI HTTP log folders customized in application web.config are detected at Discover
     # and checked at every collection. Forced HttpProxyPath / MapiHttpPath / LoggingPath still win;
@@ -54,6 +55,11 @@
         EasBackEnd      = $true    # inetpub\logs\LogFiles\<IisBackEndSite>: ActiveSync results hidden behind HTTP 200 (only ActiveSync lines are kept)
         IisBackEndSite  = 'W3SVC2' # Exchange Back End web site when -Mode Discover has not been run
         PopImap         = $false   # Logging\Imap4 and Logging\Pop3 (optional). Needs Set-ImapSettings / Set-PopSettings -ProtocolLogEnabled $true
+        # Transport history. A folder that does not exist is a warning in the log file, never a failure.
+        QueueLog        = $true    # TransportRoles\Logs\Hub\QueueViewer\TRANSPORTQUEUE*.LOG (queue length over time)
+        ConnectivityLog = $true    # TransportRoles\Logs\Hub\Connectivity (Edge: ...\Edge\Connectivity), CONNECTLOG*.LOG
+        PerformanceLog  = $false   # Opt-in, off by default: Logging\Diagnostics\DailyPerformanceLogs\*.blg, converted by a relog.exe child process, sixteen fixed counters (measured queue lengths and back pressure); read guide 9.8 first
+        EwsBackEnd      = 'Auto'   # Auto | Never. Auto reads Logging\Ews only while an account that EWS requests name by security identifier cannot be resolved, within Collection.EwsEvidenceMBPerRun
     }
 
     # ---------------------------------------------------------------------
@@ -113,9 +119,9 @@
         # Files of one server read at the same time (0 = no limit): the threads spread over the servers, and no
         # server - nor the local disk when the tool runs on an Exchange server - serves all of them.
         MaxFilesPerServer      = 4
-        # Message rollups (the Serve message list) of a collection. Never = reconciled with every batch (default: the work runs
+        # Message rollups (the portal message list) of a collection. Never = reconciled with every batch (default: the work runs
         # while the next files are read). Auto = the same, except for an initial import of more than 5 GB into an empty database,
-        # which reconciles them once at the end. Always = once at the end. Deferred rollups of a stopped import leave Serve
+        # which reconciles them once at the end. Always = once at the end. Deferred rollups of a stopped import leave the portal
         # answering 503 until the next collection drains them (with Never or Auto, before its first batch).
         DeferRollups           = 'Never'
         # Exchange logs token (OAuth) requests under the security identifier (SID) of the account. $true: the SID is paired with the account
@@ -134,6 +140,13 @@
         # Send connectors that hand mail to a system inside your company (journaling, archiving, an internal relay): regular expressions on
         # the connector name, e.g. @('^Journal'). Exchange's own internal connectors are always included (also Outbound to Office 365, hybrid).
         InternalConnectors     = @()
+        # What a collection counts and keeps besides the transactions themselves. Each one only adds counters or a nullable value.
+        SmtpConnectionCounts   = $true  # SMTP connections per hour, by direction, connector, TLS and outcome
+        TlsDetail              = $true  # cipher and key exchange of each SMTP session
+        TrackingCustomData     = $true  # rule identifier, action and mode kept from the custom-data field of agent events
+        EwsEvidenceMBPerRun    = 512    # Sources.EwsBackEnd = 'Auto': most MB of Logging\Ews read per collection (1 to 1048576)
+        MessageExpiryHours     = 48     # a message still queued after N hours is shown as expired (1 to 8760)
+        DiscoverMaxAgeDays     = 30     # -Mode Discover older than N days: a warning (1 to 3650)
     }
 
     # ---------------------------------------------------------------------
@@ -145,6 +158,14 @@
         DatabasePath        = '.\data\ExchangeLogReport.sqlite'
         RetentionDays       = 60
         DetailRetentionDays = 14
+        QueueDetailRetentionDays = 35   # 5-minute queue figures (1 to 3650, not more than QueueRetentionDays)
+        QueueRetentionDays  = 400       # hourly queue figures, episodes and next-hop figures (1 to 3650)
+        # The volume of the database: below MinFreeSpaceMB (0 to 104857600) a run warns (Warn), stops before it starts (Stop) or does not check (Off).
+        MinFreeSpaceMB      = 1024
+        FreeSpaceAction     = 'Warn'    # Warn | Stop | Off
+        # The temporary files SQLite writes when a large query does not fit in memory hold rows of the database: they go to this folder.
+        # Empty: a tmp folder next to the database (inside its protected folder). Give it a folder on a volume with room for the largest report.
+        TempFolder          = ''
     }
 
     # ---------------------------------------------------------------------
@@ -173,6 +194,25 @@
         MaxDataAgeMinutes     = 90
         RetentionDays         = 0                # 0 = reports are never deleted; N: a report run removes the report folders this tool created more than N days ago (folders without its mark file are never removed)
         Title                 = 'Exchange Server usage and troubleshooting'
+        Devices               = $true            # one row per device (computer, phone, browser) in the client sessions, with its cards
+        Queues                = $true            # queue and connectivity history views
+        Summary               = $true            # the summary of the period at the top of the HTML report (collapsible)
+        HowToRead             = 'FirstVisit'     # FirstVisit: "How to read this report" open on the first visit | Closed | Off
+        MailStatistics = @{
+            Enabled           = $true            # the mail statistics tab and its three CSV files
+            TopDomains        = 20               # domains listed in the top tables (1 to 1000)
+            MinDomainMessages = 5                # a domain with fewer messages is grouped as "other" (1 to 1000000)
+            MaxDomains        = 50000            # domains kept per report (100 to 1000000)
+            TopAddresses      = $false           # $true adds the top sender and recipient addresses
+        }
+        # Anonymised export (-Anonymised): not available in this version. The keys are accepted and not used.
+        Anonymise = @{
+            KeyFile           = '.\config\ExchangeLogReport.anonymise.key'
+            ExternalDomains   = 'Group'          # Group | Pseudonym | Keep
+            KeyMode           = 'PerExport'      # PerExport: a key for each export, kept nowhere | File: the key file must exist | CreateFile: made when missing
+            Ipv4Bits          = 24               # bits of a client IPv4 address kept (8 to 32)
+            Ipv6Bits          = 48               # bits of a client IPv6 address kept (16 to 128)
+        }
     }
 
     # ---------------------------------------------------------------------
@@ -181,7 +221,7 @@
     Logging = @{
         Path          = '.\logs'
         RetentionDays = 14
-        EventLog      = $false           # $true: security-relevant events (start and end of a run, package refused, warnings, e-mail sent, portal) in the Windows Application log, source ExchangeLogReport
+        EventLog      = $false           # $true: security-relevant events (start and end of a run, package refused, warnings, e-mail sent, portal) in the Windows Application log, source ExchangeLogReport; the permissions set back (3004) and the integrity ledger (5000, 5001) are written whatever this says
     }
 
     # ---------------------------------------------------------------------
@@ -189,22 +229,56 @@
     #   RequireProtectedFolder  $false: when the tool runs elevated and an account that is not an administrator can change the package
     #                           folder, its code folders or a parent folder, a warning says which account and where (the run goes on).
     #                           $true: the run is refused instead.
+    #   DataFolderProtection    The data and logs folders are for the administrators and SYSTEM (and the account that collects, when it is
+    #                           neither). The tool looks at their permissions and at the SMB shares that reach them at every start.
+    #                           Enforce: it says what it found, names every account that would lose access, and after DataFolderNoticeDays it
+    #                           sets the permissions back (the previous ones are saved in logs\permissions-before-<time>Z.txt; a share is
+    #                           never removed; a folder that also holds other files is never changed).
+    #                           Warn: it says what it found at every run and never changes anything.   Off: no check.
+    #   DataFolderNoticeDays    Days between the first notice and the correction (0 to 90). 0: no notice period.
+    #   DataFolderAccounts      Accounts or security identifiers that keep their access (a backup or monitoring account).
+    #   ProtectReports          $true: the reports folder follows the same rule. By default it is only checked and warned about.
+    #   PortalBrowser           Unelevated: the portal (started elevated) has the desktop shell open the browser without administrator
+    #                           rights.   AsIs: the browser is started by the portal, with its rights.
+    #   IntegrityLedger         $true: every run that wrote adds one signed seal with the digest of the mail-flow rows it added; notes only,
+    #                           nothing is ever blocked. -Mode Status -VerifyIntegrity reads everything again.
+    #   IntegrityKeyScope       Computer: any account of this computer can sign (the scheduled task and the administrators).
+    #                           User: only the account that created the signing key.
     # ---------------------------------------------------------------------
     Security = @{
         RequireProtectedFolder = $false
+        DataFolderProtection   = 'Enforce'
+        DataFolderNoticeDays   = 7
+        DataFolderAccounts     = @()
+        ProtectReports         = $false
+        PortalBrowser          = 'Unelevated'
+        IntegrityLedger        = $true
+        IntegrityKeyScope      = 'Computer'
+    }
+
+    # ---------------------------------------------------------------------
+    # Health of the scheduled tasks. Optional section. Adds lines to -Mode Status, to the collection log and to the
+    # report header; it never changes an exit code.
+    # ---------------------------------------------------------------------
+    Health = @{
+        Tasks = @{
+            Check          = $true
+            Names          = @('Exchange Log Report - collect', 'Exchange Log Report - daily report', 'Exchange Log Report - monthly report')
+            MissedRunHours = 3               # a task not run for N hours after its planned time is reported as missed (1 to 720)
+        }
     }
 
     # ---------------------------------------------------------------------
     # Sending the report by e-mail (SMTP). Every -Mode Report sends it when Enabled
     # is $true; -SendMail / -SendMail:$false decide for one execution.
-    # Check the settings first: .\Invoke-ExchangeLogReport.ps1 -Mode MailTest
+    # Check the settings first: .\Invoke-ExchangeLogReport.ps1 -Mode MailCheck
     #   Encryption      None      plain SMTP (trusted network only)
     #                   StartTls  STARTTLS required: never sent in clear (ports 25, 587)
     #                   Tls       TLS from the first byte (SMTPS, port 465)
     #   Authentication  Anonymous no account (receive connector open to the collector)
     #                   Basic     AUTH LOGIN / PLAIN with the account of CredentialFile,
     #                             over TLS only. Write the file once, with the account
-    #                             that runs the tool: -Mode MailTest -Credential (Get-Credential)
+    #                             that runs the tool: -Mode MailCheck -Credential (Get-Credential)
     #                   Kerberos  AUTH GSSAPI, Kerberos only: the account that runs the tool
     #                             (the computer account for SYSTEM), or the account of
     #                             CredentialFile when it exists. SmtpServer must be a name

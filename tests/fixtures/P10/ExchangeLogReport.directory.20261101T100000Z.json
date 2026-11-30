@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "takenUtc": "2026-11-01T10:00:00Z",
+  "by": "CONTOSO\\svc-elr",
+  "via": "Exchange Management Shell on EXCH01",
+  "transportRules": [
+    { "guid": "0e5f4a10-3b6c-4d7e-8a9b-1c2d3e4f5a01", "name": "Block executable attachments", "state": "Enabled", "mode": "Enforce", "priority": 0 },
+    { "guid": "1f6a5b21-4c7d-4e8f-9b0c-2d3e4f5a6b02", "name": "Footer for external mail", "state": "Enabled", "mode": "Enforce", "priority": 1 },
+    { "guid": "2a7b6c32-5d8e-4f90-8c1d-3e4f5a6b7c03", "name": "Legacy journaling bypass", "state": "Disabled", "mode": "Audit", "priority": 2 }
+  ],
+  "sendConnectors": [
+    { "guid": "5b0b1c64-6d63-4a5e-9a64-0a1f6a2d1e01", "name": "To the Internet", "enabled": true, "dnsRouting": true, "smartHosts": [], "addressSpaces": [ "SMTP:*;1" ], "sourceServers": [ "EXCH01", "EXCH02" ] },
+    { "guid": "c7d3a1f0-2b8e-4c41-8f1d-5e6a7b8c9d02", "name": "To the Partner Relay", "enabled": true, "dnsRouting": false, "smartHosts": [ "relay.partner.example" ], "addressSpaces": [ "SMTP:partner.example;10" ], "sourceServers": [ "EXCH01" ] }
+  ],
+  "edgeServers": [
+    { "name": "EDGE01", "fqdn": "edge01.dmz.contoso.example", "addresses": [ "192.0.2.10" ], "site": "PARIS" }
+  ]
+}

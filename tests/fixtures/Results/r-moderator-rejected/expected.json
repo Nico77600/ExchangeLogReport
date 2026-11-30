@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": "r-moderator-rejected",
+  "kind": "result",
+  "source": "documented",
+  "description": "The moderator rejects the message.",
+  "covers": [
+    "ModeratorRejected",
+    "ModeratorRejected"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-moderator-rejected.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "ModeratorRejected",
+      "codeValue": 506,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "sales-list@contoso.com",
+          "code": "ModeratorRejected",
+          "codeValue": 506,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:AwaitingModerator",
+        "EXCH01:ModeratorRejected"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

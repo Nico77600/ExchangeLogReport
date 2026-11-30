@@ -413,6 +413,34 @@ namespace ExchangeLogReport
             return e <= s ? null : Utf8.GetString(_line, s, e - s);
         }
 
+        /// <summary>
+        /// False when the field is absent or cannot hold this text (lower case ASCII) whatever its case: no string is created. A field with a byte
+        /// above 127 may hold it, whatever the culture says about the case of such a character.
+        /// </summary>
+        public bool MayHold(int index, string asciiLower)
+        {
+            if (index < 0 || index >= Count) return false;
+            int s = _start[index], e = _end[index];
+            if (e <= s) return false;
+            int last = e - asciiLower.Length;
+            bool outside = false;
+            for (int i = s; i < e; i++) if (_line[i] > 127) { outside = true; break; }
+            if (outside) return true;
+            for (int i = s; i <= last; i++)
+            {
+                int k = 0;
+                while (k < asciiLower.Length)
+                {
+                    byte c = _line[i + k];
+                    if (c >= (byte)'A' && c <= (byte)'Z') c += 32;
+                    if (c != asciiLower[k]) break;
+                    k++;
+                }
+                if (k == asciiLower.Length) return true;
+            }
+            return false;
+        }
+
         /// <summary>The field is exactly this ASCII text (no string is created).</summary>
         public bool Is(int index, string ascii)
         {

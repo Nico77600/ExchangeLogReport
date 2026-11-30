@@ -35,6 +35,9 @@ package/lib/sqlite/runtimes/win-x64/e_sqlite3.dll -text
 package/lib/sqlite/runtimes/win-arm64/e_sqlite3.dll -text
 package/templates/Report.template.html -text
 package/templates/Report.template.js -text
+package/templates/Report.module.*.js -text
+package/templates/Report.help.json -text
+package/templates/Report.reasons.json -text
 package/docs/ExchangeLogReport-Guide.html -text
 package/docs/ExchangeLogReport-UserGuide.html -text
 package/docs/images/*.svg -text

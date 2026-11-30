@@ -1,0 +1,7 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Message Tracking Log
+#Date: 2026-11-19T10:00:00.100Z
+#Fields: date-time,client-ip,client-hostname,server-ip,server-hostname,source-context,connector-id,source,event-id,internal-message-id,message-id,network-message-id,recipient-address,recipient-status,total-bytes,recipient-count,related-recipient-address,reference,message-subject,sender-address,return-path,message-info,directionality,tenant-id,original-client-ip,original-server-ip,custom-data,transport-traffic-type,log-id,schema-version
+2026-11-19T10:00:00.100Z,198.51.100.10,mx1.fabrikam.example,10.20.0.11,exch01.contoso.com,08DEC9DC48A9E81D;2026-11-19T10:00:00.100Z;0,EXCH01\Default EXCH01,SMTP,RECEIVE,510001,<i-same-message-several-servers.1@mail.fabrikam.example>,e948daf3-bef5-6109-fe4a-f1e3b5c4d7e7,bob@contoso.com,,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,318a8305-117e-5d95-f5d2-0d73b0013d3d,15.02.1544.004
+2026-11-19T10:00:00.500Z,,,10.20.0.12,exch02.contoso.com,,Intra-Organization SMTP Send Connector,SMTP,SEND,510001,<i-same-message-several-servers.1@mail.fabrikam.example>,e948daf3-bef5-6109-fe4a-f1e3b5c4d7e7,bob@contoso.com,250 2.6.0 Queued mail for delivery,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,c4173c41-c123-2be3-3656-4498a4ebb7f3,15.02.1544.004

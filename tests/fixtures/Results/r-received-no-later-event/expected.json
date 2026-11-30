@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "id": "r-received-no-later-event",
+  "kind": "result",
+  "source": "documented",
+  "description": "Received three days before the end of the logs, no later event: past the expiry time.",
+  "covers": [
+    "ReceivedNoLaterEvent"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111609-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-received-no-later-event.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "EndNotVisible",
+      "familyValue": 3,
+      "code": "ReceivedNoLaterEvent",
+      "codeValue": 301,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "alice@contoso.com",
+          "code": "ReceivedNoLaterEvent",
+          "codeValue": 301,
+          "family": "EndNotVisible",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

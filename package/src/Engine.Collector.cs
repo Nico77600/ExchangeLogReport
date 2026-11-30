@@ -42,7 +42,7 @@ namespace ExchangeLogReport
     public enum DeferRollupsMode { Auto, Never, Always }
 
     /// <summary>Settings of a collection, filled by PowerShell from the configuration file.</summary>
-    public sealed class CollectorOptions
+    public sealed partial class CollectorOptions
     {
         public TimeZoneInfo Zone = TimeZoneInfo.Utc;
         public long RunId;
@@ -66,10 +66,18 @@ namespace ExchangeLogReport
         /// account's (Collection.ResolveSids). false: the SIDs stay as logged, nothing is gathered or renamed.
         /// </summary>
         public bool ResolveSids = true;
+        /// <summary>Count every SMTP session per hour (smtp_connection_hour), with or without mail (Collection.SmtpConnectionCounts).</summary>
+        public bool SmtpConnectionCounts = true;
+        /// <summary>Keep the cipher, the key exchange and the hash negotiated by an SMTP session in smtp_transaction.tls_detail (Collection.TlsDetail).</summary>
+        public bool TlsDetail = true;
+        /// <summary>Keep the rule identifier, action and mode of the agent events of message tracking in message_event.custom_data (Collection.TrackingCustomData).</summary>
+        public bool TrackingCustomData = true;
         /// <summary>The optional mapping file (Collection.IdentityMapFile): SID -> account, for SIDs without evidence in the logs; null: none.</summary>
         public Dictionary<string, string> ManualIdentities;
         /// <summary>Bytes of already collected HttpProxy files read again for SID evidence per collection (Collection.EvidenceRescanMBPerRun).</summary>
         public long EvidenceRescanBytesPerRun = 2048L * 1048576;
+        /// <summary>Queue and connectivity lines older than QueueCutoffMs are not stored, and the five-minute queue figures older than QueueDetailCutoffMs are left out of the store (Storage.QueueRetentionDays, Storage.QueueDetailRetentionDays). 0: no cutoff.</summary>
+        public long QueueCutoffMs, QueueDetailCutoffMs;
         public long SlowRequestMs = 5000;         // successful requests slower than this are kept as "Slow"
         public string[] LongRunningPatterns = new string[0]; // "Protocol|Action|Url" of long-polling requests (never slow)
         public int SessionDetailRequests = 40;    // first requests of a session always kept in its timeline
@@ -465,6 +473,10 @@ namespace ExchangeLogReport
             public readonly Dictionary<string, ClientAcc> Clients = new Dictionary<string, ClientAcc>(StringComparer.Ordinal);
             public readonly Dictionary<string, List<long>> Successes = new Dictionary<string, List<long>>(StringComparer.Ordinal);
             public readonly CountMemo Counts = new CountMemo();   // the entries of the last record counted in the four dictionaries above
+            public Dictionary<string, string> HookFailures;       // the observers that threw while this file was read, by name: the first failure of each (HookFailed)
+            public SmtpConnectionStats Connections;               // the sessions of the SMTP file counted per hour (null: not counted)
+            public int CustomDataIndex = -1;                      // column of custom-data in the tracking file (-1: not read)
+            public long ConnectionsCountedTo, ConnectionsCountedToMs;   // a file read again from its start (it shrank or was replaced): the sessions that start before this offset and no later than this time were counted by the earlier read
 
             /// <summary>
             /// The two lists that grow with a large file are sized from the bytes to read, so that they are not copied into a new large array at every
@@ -603,8 +615,45 @@ namespace ExchangeLogReport
                 case "EasBackEnd": return ParseEasBackEnd(c);
                 case "Imap4": return ParsePopImap(c, "Imap4");
                 case "Pop3": return ParsePopImap(c, "Pop3");
+                case "QueueLog": return ParseQueueLog(c);
+                case "Connectivity": return ParseConnectivity(c);
+                case "PerfLog": return ParsePerfLog(c);
+                case "EwsBackEnd": return ParseEwsBackEnd(c);
                 default: throw new ArgumentException("Unknown log kind: " + kind);
             }
+        }
+
+        // Observers of the SMTP protocol log and of message tracking, implemented in their own files; without an implementation the calls are
+        // removed at compile time. outcome of a session: 1 with mail (a message was accepted or sent), 2 without mail (no transaction, or only refused,
+        // deferred or unfinished ones), 3 proxied to a mailbox server, 4 probe or system only.
+        const int SessionWithMail = 1, SessionWithoutMail = 2, SessionProxied = 3, SessionProbeOrSystem = 4;
+        partial void OnSmtpSessionEnd(ParseContext c, SmtpSession s, string direction, int outcome);
+        partial void OnSmtpTlsLine(SmtpSession s, string text);
+        partial void OnTrackingRow(ParseContext c, FieldSplitter split, object[] row);
+
+        // An observer that throws never stops the file: its first failure of the file is kept, and the apply thread reports it once per collection.
+        void NotifySessionEnd(ParseContext c, SmtpSession s, string direction, int outcome)
+        {
+            try { OnSmtpSessionEnd(c, s, direction, outcome); }
+            catch (Exception error) { HookFailed(c, "OnSmtpSessionEnd", error); }
+        }
+
+        void NotifyTlsLine(ParseContext c, SmtpSession s, string text)
+        {
+            try { OnSmtpTlsLine(s, text); }
+            catch (Exception error) { HookFailed(c, "OnSmtpTlsLine", error); }
+        }
+
+        void NotifyTrackingRow(ParseContext c, object[] row)
+        {
+            try { OnTrackingRow(c, c.Split, row); }
+            catch (Exception error) { HookFailed(c, "OnTrackingRow", error); }
+        }
+
+        static void HookFailed(ParseContext c, string hook, Exception error)
+        {
+            if (c.HookFailures == null) c.HookFailures = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!c.HookFailures.ContainsKey(hook)) c.HookFailures[hook] = error.GetType().Name + ": " + Identity.Cap(error.Message, 300);
         }
 
         // ================================================================ HttpProxy
@@ -1235,6 +1284,7 @@ namespace ExchangeLogReport
             public AuthFragment Head;                     // what the parts of the evidence say of the session
             public long Spooled;                          // number of the session in the spool
             public int Txns, KeptTxns, SpooledTxns;       // transactions seen, kept, numbered for the spool
+            public int MailTxns;                          // kept transactions that ended with a 2xx answer to the message: mail accepted or sent
             // A transcript is the opening of the session, the part of the conversation of one transaction and the closing: the lines of the other
             // transactions are only counted. Opening: before the first MAIL FROM. Gap: since the end of the latest transaction (it becomes the
             // lead-in of the next one, or the closing of the session).
@@ -1247,6 +1297,9 @@ namespace ExchangeLogReport
             // the earlier ones are in the spool with their raw body (RawBodies), packed at the end of the session.
             public SmtpSpoolTx Pending;
             public int PendingOrd, RawBodies;
+            public bool Opened;                           // the session was opened ('+') in this file: only those are counted
+            public string TlsDetail;                      // cipher, key exchange and hash of the latest negotiation (OnSmtpTlsLine)
+            public LinkedListNode<SmtpSession> OpenNode;  // place among the sessions still open (SmtpConnectionStats)
         }
 
         SmtpSession StartSmtpSession(ParseContext c, string direction, bool receive, string sid, long t, long start)
@@ -1255,6 +1308,7 @@ namespace ExchangeLogReport
             var s = new SmtpSession { Id = sid, StartMs = t, StartOffset = start, Spooled = c.Spool.NewSession() };
             s.Head = new AuthFragment { Server = c.Server, Direction = direction, Role = c.Role ?? "", SessionId = sid, SourceKey = Store.FileKey(c.Server, c.Path), FirstOffset = start, FirstMs = t };
             s.Tracker = new SmtpAuthTracker(receive, s.Head, c.Spool, s.Spooled);
+            if (c.Connections != null) c.Connections.Started(s);
             return s;
         }
 
@@ -1277,6 +1331,8 @@ namespace ExchangeLogReport
             };
             if (c.Map.Load(c.Fields)) bind();
             bool receive = direction == "Receive";
+            bool active = _o.NowMs - c.LastWriteMs < _o.SmtpIdleMs;
+            if (_o.SmtpConnectionCounts) c.Connections = new SmtpConnectionStats(active, c.ConnectionsCountedTo, c.ConnectionsCountedToMs);
             foreach (var line in LogReader.Lines(c.Path, offset, c.Memo != null ? c.Memo.Read : null))
             {
                 long start = lineStart;
@@ -1306,6 +1362,7 @@ namespace ExchangeLogReport
                 {
                     if (sessions.TryGetValue(sid, out s)) EmitSession(c, s, direction);
                     s = StartSmtpSession(c, direction, receive, sid, t, start);
+                    s.Opened = true;
                     sessions[sid] = s;
                 }
                 else if (!sessions.TryGetValue(sid, out s))
@@ -1349,7 +1406,11 @@ namespace ExchangeLogReport
                     {
                         text = data + " " + ctx;
                         var tls = TlsRx.Match(text);
-                        if (tls.Success) s.Tls = tls.Groups[1].Value + " " + tls.Groups[2].Value + "." + tls.Groups[3].Value;
+                        if (tls.Success)
+                        {
+                            s.Tls = tls.Groups[1].Value + " " + tls.Groups[2].Value + "." + tls.Groups[3].Value;
+                            NotifyTlsLine(c, s, text);
+                        }
                     }
                     if (s.Current != null && s.Current.MessageId == null && (data.IndexOf('<') >= 0 || ctx.IndexOf('<') >= 0))
                     {
@@ -1423,13 +1484,13 @@ namespace ExchangeLogReport
                 }
                 if (evt == "-") { EmitSession(c, s, direction); sessions.Remove(sid); }
             }
-            bool active = _o.NowMs - c.LastWriteMs < _o.SmtpIdleMs;
             long safe = offset;
             foreach (var s in sessions.Values)
             {
                 if (active && fileLastMs - s.LastMs < _o.SmtpIdleMs) safe = Math.Min(safe, s.StartOffset);
                 else EmitSession(c, s, direction);
             }
+            if (c.Connections != null) c.Connections.Finish(safe);
             return safe;
         }
 
@@ -1471,6 +1532,7 @@ namespace ExchangeLogReport
             // a lone surrogate and U+FFFD have the same bytes, and the same length in characters).
             t.PackedResponse = Adaptive(c, t.Response);
             t.MessageHash = Store.MessageHash(t.MessageId);
+            if (t.Status == "Accepted" || t.Status == "Sent") s.MailTxns++;
             if (s.Pending != null) SpoolPending(c, s);
             s.Pending = t;
             s.PendingOrd = s.SpooledTxns++;
@@ -1561,10 +1623,11 @@ namespace ExchangeLogReport
             {
                 c.Spool.Finish(s.Spooled, new SmtpSpoolSession
                 {
-                    Id = s.Spooled, Parts = parts, Txns = s.SpooledTxns, SessionId = s.Id, Connector = s.Connector, Local = s.Local, Remote = s.Remote, Helo = s.Helo, Tls = s.Tls, Auth = s.Auth,
+                    Id = s.Spooled, Parts = parts, Txns = s.SpooledTxns, SessionId = s.Id, Connector = s.Connector, Local = s.Local, Remote = s.Remote, Helo = s.Helo, Tls = PackTls(s.Tls, s.TlsDetail), Auth = s.Auth,
                     ProxyIp = s.ProxyIp, ProxyPort = s.ProxyPort, ProxyHelo = s.ProxyHelo
                 });
             }
+            NotifySessionEnd(c, s, direction, s.Txns == 0 ? (s.Proxied ? SessionProxied : SessionWithoutMail) : s.KeptTxns == 0 ? SessionProbeOrSystem : s.MailTxns > 0 ? SessionWithMail : SessionWithoutMail);
             if (s.Txns == 0)
             {
                 if (s.Proxied) { Noise(c, "Client submission proxied to a mailbox server (recorded there)", s.Lines); return; }
@@ -1624,7 +1687,7 @@ namespace ExchangeLogReport
             else if (fragment.HasValue) { fragmentId = fragment.Value; sequence = x.Position; }
             else { source = SmtpAuth.Missing; result = SmtpAuth.Unknown; }
             return new object[] {
-                x.StartMs, x.EndMs > 0 ? (object)x.EndMs : null, server, direction, role, s.Connector, s.SessionId, s.Local, remote, helo, s.Tls, auth,
+                x.StartMs, x.EndMs > 0 ? (object)x.EndMs : null, server, direction, role, s.Connector, s.SessionId, s.Local, remote, helo, TlsVersionOf(s.Tls), auth,
                 x.MailFrom, x.Rcpts, Identity.Cap(x.RcptText, 4000), x.MessageId, x.InternalId, x.Status, x.PackedResponse, x.PackedTranscript,
                 fragmentId, sequence, source, result };
         }
@@ -1636,12 +1699,16 @@ namespace ExchangeLogReport
             "recipient-count", "related-recipient-address", "reference", "message-subject", "sender-address", "return-path", "message-info",
             "directionality", "log-id" };
 
-        /// <summary>One message_event row per tracking event of a real message (columns of Writer.InsertMessage, msg_hash included).</summary>
+        /// <summary>One message_event row per tracking event of a real message (columns of Writer.InsertMessage: msg_hash at index 25, custom_data at index 26, null unless OnTrackingRow sets it).</summary>
         long ParseTracking(ParseContext c)
         {
             long offset = c.StartOffset;
             var idx = new int[TrackingNames.Length];
-            Action bind = () => { for (int i = 0; i < TrackingNames.Length; i++) idx[i] = c.Map.Index(TrackingNames[i]); };
+            Action bind = () =>
+            {
+                for (int i = 0; i < TrackingNames.Length; i++) idx[i] = c.Map.Index(TrackingNames[i]);
+                c.CustomDataIndex = _o.TrackingCustomData ? c.Map.Index("custom-data") : -1;
+            };
             if (c.Map.Load(c.Fields)) bind();
             Func<int, string> get = i => c.Split.Get(idx[i]);
             Func<string, object> v = o => string.IsNullOrEmpty(o) ? null : o;
@@ -1673,11 +1740,13 @@ namespace ExchangeLogReport
                 // The last column is msg_hash, computed here (parse thread) from the Message-ID of the row.
                 object messageId = v(get(10));
                 long? hash = Store.MessageHash(messageId as string);
-                c.Messages.Add(new object[] {
+                var row = new object[] {
                     t, c.Server, evt, v(get(7)), messageId, v(get(9)), v(get(11)), v(sender), v(Identity.Cap(recipients, 8000)), v(Identity.Cap(get(13), 2000)),
                     (long)c.Split.GetInt(idx[15], 0), c.Split.GetLong(idx[14], 0), v(Identity.Cap(get(18), 300)), v(get(1)), v(get(2)), v(get(3)), v(get(4)), v(get(6)),
                     v(Identity.Cap(get(5), 400)), v(Identity.Cap(get(16), 1000)), v(Identity.Cap(get(17), 300)), v(get(22)), v(Identity.Cap(get(21), 400)), v(get(20)), v(get(23)),
-                    hash.HasValue ? (object)hash.Value : null });
+                    hash.HasValue ? (object)hash.Value : null, null };
+                NotifyTrackingRow(c, row);
+                c.Messages.Add(row);
             }
             return offset;
         }

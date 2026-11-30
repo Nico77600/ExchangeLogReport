@@ -14,7 +14,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport.Storage;
 
-internal enum StorageMode { None, Audit, Copy }
+internal enum StorageMode { None, Audit, Copy, Verify }
 
 /// <summary>A failure whose message is safe to show as is.</summary>
 internal sealed class ApiError(int status, string message) : Exception(message)
@@ -27,6 +27,8 @@ internal sealed record StorageOptions(string Database, StorageMode StorageMode)
     public string? Destination { get; init; }
     public string? Output { get; init; }
     public string SqliteTool { get; init; } = "";
+    /// <summary>--verify-integrity: the public key file of the configuration, whose fingerprint the last seal must carry.</summary>
+    public string? PublicKey { get; init; }
     public bool Migrate { get; init; }
     public bool Repack { get; init; }
     public bool Vacuum { get; init; }
@@ -35,7 +37,7 @@ internal sealed record StorageOptions(string Database, StorageMode StorageMode)
     {
         string database = "";
         StorageMode mode = StorageMode.None;
-        string? destination = null, output = null;
+        string? destination = null, output = null, publicKey = null;
         string sqliteTool = defaultSqliteTool;
         bool confirm = false, migrate = false, repack = false, vacuum = false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -55,28 +57,33 @@ internal sealed record StorageOptions(string Database, StorageMode StorageMode)
                 case "--sqlite-tool": sqliteTool = Absolute(Value()); break;
                 case "--output": output = Absolute(Value()); break;
                 case "--destination": destination = Absolute(Value()); break;
+                case "--public-key": publicKey = Absolute(Value()); break;
                 case "--confirm-copy": confirm = true; break;
                 case "--migrate": migrate = true; break;
                 case "--repack": repack = true; break;
                 case "--vacuum": vacuum = true; break;
                 case "--storage-audit":
                 case "--storage-copy":
+                case "--verify-integrity":
                     if (mode != StorageMode.None) throw new ArgumentException("Choose one storage operation.");
-                    mode = key == "--storage-audit" ? StorageMode.Audit : StorageMode.Copy;
+                    mode = key == "--storage-audit" ? StorageMode.Audit : key == "--storage-copy" ? StorageMode.Copy : StorageMode.Verify;
                     break;
                 default: throw new ArgumentException("Unknown command-line option.");
             }
         }
-        if (mode == StorageMode.None) throw new ArgumentException("Choose --storage-audit or --storage-copy.");
+        if (mode == StorageMode.None) throw new ArgumentException("Choose --storage-audit, --storage-copy or --verify-integrity.");
+        if (publicKey is not null && mode != StorageMode.Verify) throw new ArgumentException("--public-key requires --verify-integrity.");
+        if (mode == StorageMode.Verify && (destination is not null || confirm || migrate || repack || vacuum || output is not null))
+            throw new ArgumentException("--verify-integrity takes --database and --public-key only.");
         if (!seen.Contains("--database"))
             throw new ArgumentException("Storage operations require an explicit absolute --database.");
         if (mode == StorageMode.Copy && (destination is null || !confirm))
             throw new ArgumentException("--storage-copy requires --destination and --confirm-copy.");
         if (mode == StorageMode.Copy) output ??= destination + ".maintenance.json";
-        if (mode != StorageMode.Copy && (destination is not null || confirm || migrate || repack || vacuum))
+        if (mode == StorageMode.Audit && (destination is not null || confirm || migrate || repack || vacuum))
             throw new ArgumentException("Destination, confirmation and maintenance switches require --storage-copy.");
         return new(database, mode) {
-            Destination = destination, Output = output, SqliteTool = sqliteTool,
+            Destination = destination, Output = output, SqliteTool = sqliteTool, PublicKey = publicKey,
             Migrate = migrate, Repack = repack, Vacuum = vacuum
         };
     }
@@ -90,7 +97,7 @@ internal sealed record StorageOptions(string Database, StorageMode StorageMode)
 
 public static class StorageCli
 {
-    internal static string Version { get; private set; } = "3.1.0";
+    internal static string Version { get; private set; } = "3.2.0";
 
     private const string Usage =
         "Read-only audit:\n" +
@@ -99,6 +106,8 @@ public static class StorageCli
         "  Database-Storage.cmd --storage-copy --database \"D:\\Copy\\ExchangeLogReport.sqlite\" --destination \"D:\\Copy\\Compacted.sqlite\" --output \"D:\\Copy\\Compacted.audit.json\" --confirm-copy --vacuum\n" +
         "New optimized copy for this version:\n" +
         "  Database-Storage.cmd --storage-copy --database \"D:\\Copy\\ExchangeLogReport.sqlite\" --destination \"D:\\Copy\\Optimized.sqlite\" --output \"D:\\Copy\\Optimized.audit.json\" --confirm-copy --migrate --repack --vacuum\n" +
+        "Full verification of the integrity ledger (reads every seal and every sealed row again, read-only):\n" +
+        "  Database-Storage.cmd --verify-integrity --database \"D:\\Copy\\ExchangeLogReport.sqlite\" --public-key \"C:\\Program Files\\ExchangeLogReport\\config\\ExchangeLogReport.seal.pub\"\n" +
         "Read the \"Database maintenance\" chapter of the user guide (docs\\ExchangeLogReport-UserGuide.html) before running maintenance. Original files are never replaced.";
 
     /// <summary>Runs one storage operation. Exit codes: 0 done, 2 refused or failed; the JSON report goes to stdout.</summary>
@@ -127,7 +136,7 @@ public static class StorageCli
             FileNotFoundException file => "Required file or assembly is missing" + Dependency(file.FileName) + ". Re-extract the complete package.",
             FileLoadException file => "A required assembly could not be loaded" + Dependency(file.FileName) + ". Check package integrity and Windows file blocking.",
             DirectoryNotFoundException => "A required directory is missing. Check the database, destination and output paths.",
-            UnauthorizedAccessException => "Access denied. Check read permission for the source and write permission for the destination and output folders.",
+            UnauthorizedAccessException => "Access denied. Check read permission for the source and write permission for the destination and output folders. The folder of the database is restricted to administrators: start this command from an elevated console.",
             Win32Exception native => "Windows operation failed (" + native.NativeErrorCode + "): " + new Win32Exception(native.NativeErrorCode).Message + ".",
             SqliteException sqlite => SqliteReason(sqlite),
             IOException io => "Local file operation failed (Windows " + (io.HResult & 0xffff) + "): " + new Win32Exception(io.HResult & 0xffff).Message + ". Check paths, free disk space and files held by another process.",
@@ -149,12 +158,12 @@ public static class StorageCli
     {
         string reason = error.SqliteErrorCode switch {
             1 => "The SQLite schema or query is unavailable. Verify the delivered schema-" + ExchangeLogReport.Store.SchemaVersion + " source.",
-            3 or 23 => "SQLite access was denied. Check local file permissions.",
+            3 or 23 => "SQLite access was denied. Check local file permissions. The folder of the database is restricted to administrators: start this command from an elevated console.",
             5 or 6 => "SQLite is busy or locked. Close other writers and retry.",
             8 => "SQLite rejected a write on a read-only connection. Source migration is not allowed.",
             11 or 26 => "The selected file is corrupt or is not a SQLite database.",
             13 => "SQLite storage is full. Free space in the destination directory.",
-            14 => "SQLite could not open the configured file. Check its existence, path and read permissions.",
+            14 => "SQLite could not open the configured file. Check its existence, path and read permissions. If the folder of the database is restricted to administrators, start this command from an elevated console.",
             _ => "SQLite could not complete the operation. Check source integrity and local storage."
         };
         return reason + " SQLite codes " + error.SqliteErrorCode + "/" + error.SqliteExtendedErrorCode + ".";

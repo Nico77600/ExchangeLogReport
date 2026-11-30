@@ -58,7 +58,7 @@ Describe 'Serve exact derived-rollup verification' {
             $derived=[ServeFixtures]::DecodedRollup($s)
             $result=$s.VerifyServeRollups()
             $result.Verified | Should -BeTrue
-            $result.SchemaVersion | Should -Be 13
+            $result.SchemaVersion | Should -Be 14
             $result.SmtpClientsVerified | Should -BeTrue
             # The fixture's SMTP transactions have no observed endpoint: each one is a group of its own and none is aggregated.
             $result.SmtpClientRows | Should -Be 0
@@ -88,7 +88,7 @@ Describe 'Serve exact derived-rollup verification' {
         } finally { $s.Dispose() }
     }
 
-    It 'migrates a schema-8 database to schema 13 in place: derived rows (decoded) and the sequence stay identical, ids are kept, the SMTP client structures are derived' {
+    It 'migrates a schema-8 database to the current schema in place: derived rows (decoded) and the sequence stay identical, ids are kept, the SMTP client structures are derived' {
         $s=New-VerificationStore
         try {
             $rollups=[ServeFixtures]::DecodedRollup($s)
@@ -100,7 +100,7 @@ Describe 'Serve exact derived-rollup verification' {
             $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '8'
             $path=$s.FilePath; $s.Dispose()
             $s=[ExchangeLogReport.Store]::new($path,$false,'synthetic')
-            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '13'
+            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '14'
             Get-SchemaObjects $s | Should -BeExactly $fresh
             ([ServeFixtures]::DecodedRollup($s)) | Should -BeExactly $rollups
             $s.Scalar("SELECT seq FROM sqlite_sequence WHERE name='message_rollup';",$null) | Should -BeGreaterOrEqual $sequence
@@ -113,7 +113,7 @@ Describe 'Serve exact derived-rollup verification' {
         } finally {$s.Dispose()}
     }
 
-    It 'ends schema-6, 7, 8, 9, 10, 11 and 12 databases in the same schema-13 sqlite_master as a fresh one, without hash-only indexes and without ix_smtp_latest' {
+    It 'ends schema-6, 7, 8, 9, 10, 11 and 12 databases in the same schema-14 sqlite_master as a fresh one, without hash-only indexes and without ix_smtp_latest' {
         $s=New-VerificationStore
         try { $fresh=Get-SchemaObjects $s; $freshMaster=Get-SchemaMaster $s } finally {$s.Dispose()}
         foreach ($version in 6,7,8,9,10,11,12) {
@@ -124,7 +124,7 @@ Describe 'Serve exact derived-rollup verification' {
                 $s=[ExchangeLogReport.Store]::new($path,$false,'synthetic')
                 Get-SchemaObjects $s | Should -BeExactly $fresh
                 Get-SchemaMaster $s | Should -BeExactly $freshMaster
-                $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '13'
+                $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '14'
                 $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN('ix_msg_hash','ix_smtp_hash','ix_session_latest','ix_smtp_latest');",$null) | Should -Be 0
                 $s.VerifyServeRollups().Verified | Should -BeTrue
             } finally {$s.Dispose()}
@@ -199,7 +199,7 @@ Describe 'Serve exact derived-rollup verification' {
         } finally { $s.Dispose() }
     }
 
-    It 'migrates a schema-11 database to schema 13: the update trigger watches the two status columns and the columns of the external status, every tracking identity is reconciled, ids are kept' {
+    It 'migrates a schema-11 database to the current schema: the update trigger watches the two status columns and the columns of the external status, every tracking identity is reconciled, ids are kept' {
         $s=New-VerificationStore
         try {
             $s.Exec(@"
@@ -226,7 +226,7 @@ INSERT INTO message_event(time_ms,server,event_id,message_id,log_id,sender,recip
             $s.Exec("UPDATE message_rollup_value SET text='Relayed' WHERE text='Delivered and handed off'; UPDATE message_rollup_value SET text='Expanded' WHERE text='Suppressed (by design)';")
             $path=$s.FilePath; $s.Dispose()
             $s=[ExchangeLogReport.Store]::new($path,$false,'synthetic')
-            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '13'
+            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '14'
             Get-SchemaObjects $s | Should -BeExactly $fresh
             ([ServeFixtures]::DecodedRollup($s)) | Should -BeExactly $rollups
             $s.Scalar("SELECT seq FROM sqlite_sequence WHERE name='message_rollup';",$null) | Should -BeGreaterOrEqual $sequence
@@ -271,7 +271,7 @@ INSERT INTO message_event(time_ms,server,event_id,message_id,log_id,sender,recip
         } finally { if ($s) { try { $s.Dispose() } catch {} } }
     }
 
-    It 'migrates a schema-12 database to schema 13: only the identities with a SENDEXTERNAL event are reconciled, every id is kept, an interrupted migration leaves schema 12' {
+    It 'migrates a schema-12 database to the current schema through schema 13: only the identities with a SENDEXTERNAL event are reconciled, every id is kept, an interrupted migration leaves schema 12' {
         $s=New-VerificationStore
         try {
             $s.Exec(@"
@@ -304,7 +304,7 @@ INSERT INTO message_event(time_ms,server,event_id,message_id,log_id,sender,recip
                 $c.CommandText="DROP TRIGGER fail_schema13;"; [void]$c.ExecuteNonQuery()
             } finally { $db.Dispose() }
             $s=[ExchangeLogReport.Store]::new($path,$false,'synthetic')
-            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '13'
+            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '14'
             Get-SchemaObjects $s | Should -BeExactly $fresh
             $s.Query("SELECT value FROM metadata WHERE key='mailflow_accepted_domains';",$null).Rows[0][0] | Should -BeExactly 'invalid'
             @(($s.Query("SELECT value FROM metadata WHERE key='mailflow_rules';",$null).Rows[0][0] | ConvertFrom-Json).servers) | Should -Be @('ex1','ex2')
@@ -324,7 +324,7 @@ INSERT INTO message_event(time_ms,server,event_id,message_id,log_id,sender,recip
         } finally { if ($s) { try { $s.Dispose() } catch {} } }
     }
 
-    It 'migrates a schema-9 database to schema 13: narrowed identity indexes, exact fields dictionary, no source or (decoded) rollup row changes, idempotent' {
+    It 'migrates a schema-9 database to the current schema: narrowed identity indexes, exact fields dictionary, no source or (decoded) rollup row changes, idempotent' {
         $texts = @('#Fields: date-time,a', ('#Fields: ' + ('x,' * 2500)), '', ' padded ', "line`r`nbreak", 'Case', 'case', ([string][char]0xE9 + [char]::ConvertFromUtf32(0x1F600) + [char]0x754C))
         $s=New-VerificationStore
         try {
@@ -346,7 +346,7 @@ INSERT INTO message_event(time_ms,server,event_id,message_id,log_id,sender,recip
             $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN('source_fields');",$null) | Should -Be 0
             $path=$s.FilePath; $s.Dispose()
             $s=[ExchangeLogReport.Store]::new($path,$false,'synthetic')
-            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '13'
+            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '14'
             Get-SchemaObjects $s | Should -BeExactly $fresh
             Get-SchemaMaster $s | Should -BeExactly $freshMaster
             $s.Scalar('SELECT COUNT(*) FROM source_fields;',$null) | Should -Be $texts.Count
@@ -897,11 +897,11 @@ VALUES('SYNTHETIC',0,1792000000000,1792000000001,'EX1','Receive','opaque',@opaqu
             [ServeFixtures]::$Convert($s)
             $s.Query($status,$null).Rows[0][0] | Should -BeExactly $OldStatus
             $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN('mail_flow_hour','mail_flow_dirty','ix_msg_noid_flow','ix_event_resolution','ix_usage_day_success') OR name LIKE 'tr_%_flow_%';",$null) | Should -Be 0
-            { $s.VerifyServeRollups() } | Should -Throw '*Schema 13 is required*'
+            { $s.VerifyServeRollups() } | Should -Throw '*Schema 14 is required*'
             $path=$s.FilePath; $s.Dispose()
             # A file of an older schema is upgraded once by its first open, read-only too (the report of a database not collected since the update).
             $s=[ExchangeLogReport.Store]::new($path,$true,'synthetic')
-            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '13'
+            $s.Query("SELECT value FROM metadata WHERE key='schema_version';",$null).Rows[0][0] | Should -Be '14'
             $s.Dispose()
             $s=[ExchangeLogReport.Store]::new($path,$false,'synthetic')
             Get-SchemaObjects $s | Should -BeExactly $fresh
@@ -936,7 +936,7 @@ INSERT INTO client_session(skey,day,start_ms,end_ms,user,protocol,requests,succe
             $s.Scalar("SELECT COUNT(*) FROM pragma_table_info('client_session') WHERE name='auth_modes';",$null) | Should -Be 0
             $counts=$s.Query("SELECT COUNT(*),SUM(requests),SUM(failures) FROM access_client;",$null).Rows[0] -join ','
             $rows=($s.Query("SELECT day,user,protocol,client_ip,user_agent,device_id,device_type,requests,failures,first_ms,last_ms,servers FROM access_client ORDER BY day,user,protocol;",$null).Rows | ForEach-Object { $_ -join '|' }) -join "`n"
-            { $s.VerifyServeRollups() } | Should -Throw '*Schema 13 is required*'
+            { $s.VerifyServeRollups() } | Should -Throw '*Schema 14 is required*'
             $path=$s.FilePath; $s.Dispose()
             $s=[ExchangeLogReport.Store]::new($path,$ReadOnly,'synthetic')
             $s.ReadOnly | Should -Be $ReadOnly
@@ -965,7 +965,12 @@ INSERT INTO client_session(skey,day,start_ms,end_ms,user,protocol,requests,succe
             $current=$s.Query("SELECT sql FROM sqlite_master WHERE name='tr_message_event_rollup_update';",$null).Rows[0][0]
             [ServeFixtures]::ConvertToStep3Schema12($s)
             # The current schema and its trigger again: only the access_client key differs from the current shape.
-            $s.Exec("ALTER TABLE client_session ADD COLUMN auth_modes TEXT; DROP TRIGGER tr_message_event_rollup_update; $current; UPDATE metadata SET value='13' WHERE key='schema_version';")
+            $s.Exec("ALTER TABLE client_session ADD COLUMN auth_modes TEXT; DROP TRIGGER tr_message_event_rollup_update; $current;")
+            # The objects of schema 14 again (the fixture removed them with the schema-13 downgrade), and the version.
+            $tx=$s.Begin()
+            try { [ExchangeLogReport.Store].GetMethod('EnsureShape14',[Reflection.BindingFlags]'NonPublic,Instance').Invoke($s,@($tx)); $tx.Commit() } finally { $tx.Dispose() }
+            $s.Exec("UPDATE metadata SET value='14' WHERE key='schema_version';")
+            [ServeFixtures]::RefreshServeRollups($s)
             { $s.VerifyServeRollups() } | Should -Throw '*InvalidServeSchema: access_client.auth_type is missing or is not the seventh key column.*'
         } finally {$s.Dispose()}
     }
@@ -1034,7 +1039,7 @@ INSERT INTO client_session(skey,day,start_ms,end_ms,user,protocol,requests,succe
         try {
             { [ExchangeLogReport.Store]::VerifyServeRollups($db) } | Should -Throw '*open read-only*'
             $db.Open()
-            { [ExchangeLogReport.Store]::VerifyServeRollups($db) } | Should -Throw '*Schema 13 is required*'
+            { [ExchangeLogReport.Store]::VerifyServeRollups($db) } | Should -Throw '*Schema 14 is required*'
             (Get-FileHash -LiteralPath $path).Hash | Should -BeExactly $before
         } finally {$db.Dispose()}
     }

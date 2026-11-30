@@ -84,6 +84,8 @@ namespace ExchangeLogReport
         internal long? OrderFrom, OrderTo;
         internal int Page = 1, Size = 100;
         internal string User, Server, Status, View;
+        /// <summary>The direction asked of the mail statistics (/api/smtp/statistics); null: every direction. It is named and validated by the call that reads it.</summary>
+        internal string Direction;
         /// <summary>Keyset lists: continue after the row (CursorKey, CursorId) of the list order; Ascending: the order of the key (descending by default).</summary>
         internal long? CursorKey, CursorId;
         internal bool Ascending;
@@ -116,6 +118,7 @@ namespace ExchangeLogReport
             if ((long)(f.Page - 1) * f.Size > 10000)
                 throw new ServeError(400, "PageLimit", "Offset exceeds 10000; narrow the period or export CSV.");
             f.User = Text(query["user"]); f.Server = Text(query["server"]); f.Status = Text(query["status"]); f.View = query["view"];
+            f.Direction = Text(query["direction"]);
             if (query["orderFrom"] != null) f.OrderFrom = Time(query["orderFrom"]);
             if (query["orderTo"] != null) f.OrderTo = Time(query["orderTo"]);
             if (f.OrderFrom.HasValue && f.OrderTo.HasValue && f.OrderFrom.Value >= f.OrderTo.Value)
@@ -312,7 +315,7 @@ namespace ExchangeLogReport
         /// read. The verifications pass false: their exact schema check reports every difference itself.</param>
         internal void Ready(bool requireShape = true)
         {
-            if (Schema() != SupportedSchema) throw new ServeError(422, "MigrationRequired", "Schema " + SupportedSchema.ToString(CultureInfo.InvariantCulture) + " is required. Serve never migrates; use an explicit writable collection or a verified copy migration.");
+            if (Schema() != SupportedSchema) throw new ServeError(422, "MigrationRequired", "Schema " + SupportedSchema.ToString(CultureInfo.InvariantCulture) + " is required. The portal never migrates; use an explicit writable collection or a verified copy migration.");
             if (requireShape) ReadShape();
             using (var c = Command("SELECT value FROM metadata WHERE key='message_hash_algorithm';"))
                 if (!string.Equals(c.ExecuteScalar() as string, Store.MessageHashAlgorithm, StringComparison.Ordinal))
@@ -327,7 +330,7 @@ namespace ExchangeLogReport
                 using (var c = Command("SELECT EXISTS(SELECT 1 FROM mail_flow_dirty);"))
                     if (Long(c.ExecuteScalar()) != 0) throw new ServeError(503, "MailFlowPending", "A writable client committed mail flow rows that are not aggregated yet; finish collection reconciliation first.");
         }
-        const string ShapeMessage = "This database was written by an earlier 3.0 build and lacks the indexes or columns of this version. Run one collection on it (Run-Collector.cmd) or migrate a copy (Database-Storage.cmd --storage-copy --migrate); Serve never changes a database.";
+        const string ShapeMessage = "This database was written by an earlier 3.0 build and lacks the indexes or columns of this version. Run one collection on it (Run-Collector.cmd) or migrate a copy (Database-Storage.cmd --storage-copy --migrate); the portal never changes a database.";
         /// <summary>
         /// The objects of the current shape have their canonical definition: the covering message_rollup and client_session indexes and the mail flow
         /// tables; and the indexes of the mail flow and of the unresolved failures on their source tables (ix_msg_noid_flow, ix_event_resolution,
@@ -393,7 +396,7 @@ namespace ExchangeLogReport
             supportedSchemaVersion = SupportedSchema, requiresMigration = true, databaseBytes = 0L, coveredFrom = (string)null, coveredTo = (string)null,
             servers = new string[0], readOnly = true, mode = "Serve" }; }
         /// <summary>The version of the product, as the portal answers it.</summary>
-        internal const string ProductVersion = "3.1.0";
+        internal const string ProductVersion = "3.2.0";
         /// <summary>The IANA name of a time zone (the page does its day arithmetic with Intl), null when it has none.</summary>
         internal static string IanaZone(TimeZoneInfo zone)
         {
@@ -552,12 +555,45 @@ namespace ExchangeLogReport
             return "e.time_ms>=@f AND e.time_ms<@t" + OrderWindow(f, "e.time_ms") + SourceFilter(f, "e", true) +
                 (f.Status == null ? "" : " AND e.status=@status COLLATE NOCASE");
         }
-        internal static readonly string MessageSelect = "SELECT r.id,COALESCE(r.first_ms,r.member_first_ms),COALESCE(r.last_ms,r.member_last_ms),r.status,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,r.direction,r.servers,r.events,r.smtp_count,r.identity,r.kind,r.events_count FROM message_rollup r WHERE ";
+        internal static readonly string MessageSelect = "SELECT r.id,COALESCE(r.first_ms,r.member_first_ms),COALESCE(r.last_ms,r.member_last_ms),r.status,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,r.direction,r.servers,r.events,r.smtp_count,r.identity,r.kind,r.events_count,r.family,r.result,r.sendings,r.marks FROM message_rollup r WHERE ";
         // The session list reads client_session alone (ReportBuilder.SessionSummaryRow): one index range plus the rows of the page. Its Outcome is the
         // SQL outcome of the counters (the last column), the expression the status filter compares with.
         internal static readonly string SessionSelect = "SELECT " + ReportBuilder.SessionFields("c") + "," + ReportBuilder.SessionOutcomeSql("c") + " FROM client_session c WHERE ";
         internal static readonly string SmtpSelect = "SELECT e.id,e.time_ms,e.end_ms,e.server,e.direction,e.role,e.connector,e.remote_ep,e.mail_from,e.rcpt_count,e.rcpts,e.message_id,e.status," + SmtpAuthView.Columns + " FROM smtp_transaction e WHERE ";
-        internal static readonly ServeColumn[] MessageColumns = ServeColumn.Parse(ReportBuilder.ServeMessageColumns.Take(16).Concat(new[] { "Kind:text", "Events count:num" }));
+        // The stored result of the message follows the cells of the earlier rules: its family (the label), its code, its sendings and its marks (the names of
+        // the flags), under the names the report gives its columns, then its result: the word of the pill, a function of the code. Status stays the word of
+        // the earlier rules.
+        internal static readonly string[] ResultColumnNames = { "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Result:text" };
+        /// <summary>The result cell of a message: the word of the pill of its stored result (null when the family has none).</summary>
+        internal static string ResultCell(object family, object code)
+        {
+            if (family == null || family is DBNull || code == null || code is DBNull) return null;
+            long f = Long(family);
+            if (f < 1 || f > 7) return null;
+            string label = ResultModel.Label((ResultCode)(int)Long(code));
+            return label.Length == 0 ? null : label;
+        }
+        /// <summary>The columns of the messages dataset the portal does not draw in its grid: the same ones the report keeps out of its own.</summary>
+        static readonly string[] MessageDetailOnly = { "Family", "Result code", "Status (3.1)", "Recipient results", "Report of", "Reported by" };
+        /// <summary>The columns of the messages dataset, as the report describes them (the grid flags of the report's table).</summary>
+        internal static ServeColumn[] MessageDataset()
+        {
+            var columns = ServeColumn.Parse(ReportBuilder.ServeMessageColumns.Concat(ReportBuilder.ServeResultColumns));
+            foreach (var c in columns) if (MessageDetailOnly.Contains(c.name)) c.grid = false;
+            return columns;
+        }
+        internal static readonly ServeColumn[] MessageColumns = ServeColumn.Parse(ReportBuilder.ServeMessageColumns.Take(16).Concat(new[] { "Kind:text", "Events count:num" }).Concat(ResultColumnNames));
+        /// <summary>The family cell of a message: the label of its stored family (null when it has none).</summary>
+        internal static string FamilyCell(object family)
+        {
+            string label = family == null || family is DBNull ? "" : ResultModel.FamilyLabel((ResultFamily)(int)Long(family));
+            return label.Length == 0 ? null : label;
+        }
+        /// <summary>The marks cell of a message: the names of the flags of its stored marks ("SeveralSendings, NotSure"), empty when there is none.</summary>
+        internal static string MarksCell(object marks)
+        {
+            return marks == null || marks is DBNull ? "" : ResultModel.MarkNames((MessageMarks)(int)Long(marks));
+        }
         // The columns of the report's sessions dataset but the timeline (its last column), which only the detail carries.
         internal static readonly ServeColumn[] SessionColumns = ServeColumn.Parse(ReportBuilder.SessionColumns.Take(ReportBuilder.SessionColumns.Length - 1));
         internal static readonly ServeColumn[] SmtpColumns = ServeColumn.Parse(new[] { "Time:time","End:time","Server:text","Direction:text","Role:text","Connector:text","Remote:text","Mail from:text","Recipient count:num","Recipients:text","Message ID:text","Status:text","Authentication mechanism:text","Authentication result:text","Last AUTH attempt:text","Authenticated user:text","Identity evidence:text" });
@@ -585,7 +621,7 @@ namespace ExchangeLogReport
             {
                 string kind = KindName(row[16]);
                 return new ServeRow { id = Long(row[0]), cells = new object[] { Iso(Long(row[1])),Iso(Long(row[2])),
-                    TimeUtil.Duration((Long(row[2])-Long(row[1]))/1000.0),RollupText(row[3]),row[4],JsonSerializer.Deserialize<string[]>(Text(row[5])),row[6],row[7],row[8],row[9],row[10],RollupText(row[11]),RollupText(row[12]),RollupText(row[13]),row[14],kind=="message"?row[15]:null,kind,row[17] } };
+                    TimeUtil.Duration((Long(row[2])-Long(row[1]))/1000.0),RollupText(row[3]),row[4],JsonSerializer.Deserialize<string[]>(Text(row[5])),row[6],row[7],row[8],row[9],row[10],RollupText(row[11]),RollupText(row[12]),RollupText(row[13]),row[14],kind=="message"?row[15]:null,kind,row[17],FamilyCell(row[18]),row[19],row[20],MarksCell(row[21]),ResultCell(row[18],row[19]) } };
             }
             if (view == "sessions")
             {
@@ -654,18 +690,27 @@ namespace ExchangeLogReport
             using (var r = c.ExecuteReader()) if (r.Read()) { kind = KindName(r.GetValue(0)); identity = r.GetString(1); if (!r.IsDBNull(2)) hash = r.GetInt64(2); }
             if (kind == null) throw new ServeError(404, "NotFound", "No message in this selection.");
             long count;
+            var rules = MailFlowRules.Read(Command);
+            var chronology = kind == "message" ? ChronologyOf(rules) : null;
             var cells = ReportBuilder.ReadServeMessage(sql => {
                 var c = Command(sql); c.Parameters.AddWithValue("@m", identity);
                 c.Parameters.AddWithValue("@h", hash);
                 c.Parameters.AddWithValue("@sid", kind == "smtp" ? long.Parse(identity, CultureInfo.InvariantCulture) : 0L); return c;
-            }, kind, identity, true, out count, SourceServers().ToArray(), MailFlowRules.Read(Command));
+            }, kind, identity, true, out count, SourceServers().ToArray(), rules, chronology);
             cells[0] = Iso(Long(cells[0])); cells[1] = Iso(Long(cells[1]));
             foreach (int slot in new[] { 16,17 })
                 foreach (var step in (IEnumerable<object[]>)cells[slot]) step[0] = Iso(Long(step[0]));
             var tracking = kind == "message" ? Evidence(false, identity, hash, null) : new List<object[]>();
             var conversations = Evidence(true, kind == "message" ? identity : null, hash, kind == "smtp" ? (long?)long.Parse(identity,CultureInfo.InvariantCulture) : null);
-            cells = cells.Concat(new object[] { tracking, conversations }).ToArray();
-            return new { id, title = "Message", columns = ServeColumn.Parse(ReportBuilder.ServeMessageColumns.Concat(new[] {"Tracking evidence:steps","SMTP evidence:steps"})), cells };
+            cells = cells.Concat(new object[] { tracking, conversations }).Concat(chronology != null && chronology.Cells != null ? chronology.Cells : new object[ReportBuilder.ServeResultColumns.Length]).ToArray();
+            return new { id, title = "Message", columns = ServeColumn.Parse(ReportBuilder.ServeMessageColumns.Concat(new[] {"Tracking evidence:steps","SMTP evidence:steps"}).Concat(ReportBuilder.ServeResultColumns)), cells };
+        }
+
+        /// <summary>The context of the chronology data of a message: null when the portal has no template folder, so no page to compose it.</summary>
+        ReportBuilder.ServeChronology ChronologyOf(MailFlowRules rules)
+        {
+            if (string.IsNullOrEmpty(_options.WebRoot)) return null;
+            return ReportBuilder.ServeChronologyOf(Command, rules, _options.Zone);
         }
         internal object Session(long id, ServeFilter f)
         {
@@ -744,6 +789,77 @@ namespace ExchangeLogReport
 
     public static partial class ReportBuilder
     {
+        /// <param name="rules">The stored rules of the external status of the database (MailFlowRules.Read).</param>
+        /// <param name="chronology">With it the detail of a message also builds the chronology of the message (its result is classified here); the chronology is left in its Json.</param>
+        internal static object[] ReadServeMessage(Func<string, SqliteCommand> command, string kind, string identity, bool details, out long eventCount, string[] configuredServers, MailFlowRules rules,
+            ServeChronology chronology = null)
+        {
+            if (!details) return ReadServeRollup(command, kind, identity, out eventCount, rules);
+            eventCount = 0;
+            Journey journey = null;
+            if (kind == "message")
+            foreach (var r in ServeRows(command, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY ORDER BY time_ms,id;"))
+            {
+                if (journey == null) journey = new Journey { MessageId = identity, First = L(r[1]) };
+                journey.Last = L(r[1]); eventCount++;
+                if (journey.Sender == null) journey.Sender = S(r[6]);
+                if (journey.Subject == null) journey.Subject = S(r[11]);
+                if (journey.Direction == null) journey.Direction = S(r[17]);
+                journey.Size = Math.Max(journey.Size, L(r[10]));
+                journey.MaxCount = Math.Max(journey.MaxCount, L(r[9]));
+                journey.Events.Add(r);
+            }
+            var smtp = ServeRows(command, "SELECT message_id,time_ms,end_ms,server,direction,role,connector,remote_ep,local_ep,helo,tls,auth,mail_from,rcpt_count,status," + (details ? "response" : "NULL") + "," +
+                (details ? "transcript" : "NULL") + ",session_id," + SmtpAuthView.Columns + ",internal_id,rcpts FROM smtp_transaction WHERE " +
+                (kind == "message" ? "msg_hash=@h AND message_id=@m COLLATE BINARY" : "id=@sid AND message_id IS NULL AND direction='Receive' AND (status IS NULL OR status<>'Accepted')") +
+                " ORDER BY time_ms,id;").ToList();
+            if (journey == null && smtp.Count == 0) return null;
+            object[] output;
+            Func<long, object> time = t => t;
+            if (journey != null)
+            {
+                var classified = chronology == null ? null : ResultModel.ClassifyJourney(journey, chronology.Results);
+                output = JourneyRow(journey, smtp.Select(s => { var row = (object[])s.Clone(); row[16] = null; return row; }).ToList(),
+                    new ReportRequest { IncludeRoutingDetails = details, ConfiguredServers = configuredServers ?? new string[0] }, time, rules, ClockOfUtcMs,
+                    chronology: chronology == null ? null : chronology.Settings, classified: classified);
+                if (chronology != null)
+                {
+                    // The cells of the result are those of the report's row (the recipients' times in the wall clock of the portal's zone), after the 3.1 cells.
+                    chronology.Json = journey.Chronology;
+                    chronology.Cells = WithResult(output, classified, MessageMarks.None, details, chronology.Settings.Local, chronology.Json).Skip(output.Length).ToArray();
+                }
+            }
+            else
+            {
+                var first = smtp[0]; var last = smtp[smtp.Count - 1];
+                string status = SmtpOnlyStatus(S(last[14]), kind == "message");
+                var recipients = (S(first[first.Length - 1]) ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
+                long start = L(first[1]), end = last[2] == null ? L(last[1]) : L(last[2]);
+                output = new object[] { start, end, TimeUtil.Duration((end-start)/1000.0), status, S(first[12]),
+                    kind == "smtp" ? recipients.Select(r => r + " (" + S(last[14]) + ")").ToArray() : recipients,
+                    (long)recipients.Length, 0L, status == "Rejected (SMTP)" ? (long)recipients.Length : 0L, null, null,
+                    S(first[4]) == "Send" ? "Outgoing (SMTP)" : "Incoming (SMTP)",
+                    string.Join(" > ", smtp.Select(s => S(s[3])).Distinct(StringComparer.OrdinalIgnoreCase)), "SMTP " + S(last[14]),
+                    (long)smtp.Count, kind == "message" ? identity : null, new List<object[]>(), new List<object[]>() };
+                if (details)
+                    output[16] = smtp.Select(s => {
+                        var parts = new List<string>();
+                        if (S(s[7]) != null) parts.Add("remote " + S(s[7]));
+                        if (S(s[6]) != null) parts.Add(S(s[6]));
+                        if (S(s[9]) != null) parts.Add("HELO " + S(s[9]));
+                        if (S(s[10]) != null) parts.Add(S(s[10]));
+                        if (S(s[11]) != null) parts.Add("auth " + S(s[11]));
+                        if (S(s[4]) == "Receive") AddAuthentication(parts, SmtpAuthView.Fields(s,18), S(s[12]));
+                        if (S(s[15]) != null) parts.Add(S(s[15]));
+                        return new object[] { L(s[1]), S(s[3]), "SMTP " + S(s[4]) + (S(s[5]) == null ? "" : " ("+S(s[5])+")"), S(s[14]), string.Join(" | ",parts), 1L, L(s[1]) };
+                    }).ToList();
+            }
+            if (details)
+                output[17] = smtp.Where(s => s[16] != null).Select(s => new object[] { L(s[1]), S(s[3]), S(s[4]) + " " + S(s[17]), SmtpAuth.RedactTranscript(S(s[16])) }).ToList();
+            return output;
+        }
+
+
         internal static object ReadServeSession(Func<string, SqliteCommand> command, long id)
         {
             var input = new SessionInput();

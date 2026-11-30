@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "id": "r-list-expanded",
+  "kind": "result",
+  "source": "documented",
+  "description": "A distribution list replaced by its members: shown, never counted as a recipient.",
+  "covers": [
+    "ListExpanded",
+    "ListExpanded"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-list-expanded.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "all-staff@contoso.com",
+          "code": "ListExpanded",
+          "codeValue": 800,
+          "family": "NotARecipient",
+          "memberOf": null,
+          "counted": false
+        },
+        {
+          "address": "alice@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": "all-staff@contoso.com",
+          "counted": true
+        },
+        {
+          "address": "bob@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": "all-staff@contoso.com",
+          "counted": true
+        },
+        {
+          "address": "carol@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": "all-staff@contoso.com",
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:ListExpanded",
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

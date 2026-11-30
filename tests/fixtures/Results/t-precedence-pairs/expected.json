@@ -1,0 +1,627 @@
+{
+  "schema": 1,
+  "id": "t-precedence-pairs",
+  "kind": "precedence",
+  "source": "documented",
+  "description": "Twenty messages: every ordered pair of different terminal events on one recipient. The later one is the result; the message is marked contradictory.",
+  "covers": [
+    "ContradictoryEvents"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<t-precedence-pairs.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "RecipientNotFound",
+      "codeValue": 502,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair1@contoso.com",
+          "code": "RecipientNotFound",
+          "codeValue": 502,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Delivered",
+        "EXCH01:Failed"
+      ],
+      "links": [],
+      "note": "Delivered then Failed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.2@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotSentByDesign",
+      "familyValue": 6,
+      "code": "SuppressedByDesign",
+      "codeValue": 600,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair2@contoso.com",
+          "code": "SuppressedByDesign",
+          "codeValue": 600,
+          "family": "NotSentByDesign",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Delivered",
+        "EXCH01:NotSentByDesign"
+      ],
+      "links": [],
+      "note": "Delivered then Suppressed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.3@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "DeletedByRuleOrAgent",
+      "codeValue": 508,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair3@contoso.com",
+          "code": "DeletedByRuleOrAgent",
+          "codeValue": 508,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Delivered",
+        "EXCH01:DeletedByRuleOrAgent"
+      ],
+      "links": [],
+      "note": "Delivered then Deleted: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.4@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "Poison",
+      "codeValue": 509,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair4@contoso.com",
+          "code": "Poison",
+          "codeValue": 509,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Delivered",
+        "EXCH01:PoisonSetAside"
+      ],
+      "links": [],
+      "note": "Delivered then Poison: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.5@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair5@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "note": "Failed then Delivered: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.6@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotSentByDesign",
+      "familyValue": 6,
+      "code": "SuppressedByDesign",
+      "codeValue": 600,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair6@contoso.com",
+          "code": "SuppressedByDesign",
+          "codeValue": 600,
+          "family": "NotSentByDesign",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed",
+        "EXCH01:NotSentByDesign"
+      ],
+      "links": [],
+      "note": "Failed then Suppressed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.7@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "DeletedByRuleOrAgent",
+      "codeValue": 508,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair7@contoso.com",
+          "code": "DeletedByRuleOrAgent",
+          "codeValue": 508,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed",
+        "EXCH01:DeletedByRuleOrAgent"
+      ],
+      "links": [],
+      "note": "Failed then Deleted: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.8@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "Poison",
+      "codeValue": 509,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair8@contoso.com",
+          "code": "Poison",
+          "codeValue": 509,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed",
+        "EXCH01:PoisonSetAside"
+      ],
+      "links": [],
+      "note": "Failed then Poison: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.9@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair9@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:NotSentByDesign",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "note": "Suppressed then Delivered: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.10@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "RecipientNotFound",
+      "codeValue": 502,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair10@contoso.com",
+          "code": "RecipientNotFound",
+          "codeValue": 502,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:NotSentByDesign",
+        "EXCH01:Failed"
+      ],
+      "links": [],
+      "note": "Suppressed then Failed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.11@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "DeletedByRuleOrAgent",
+      "codeValue": 508,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair11@contoso.com",
+          "code": "DeletedByRuleOrAgent",
+          "codeValue": 508,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:NotSentByDesign",
+        "EXCH01:DeletedByRuleOrAgent"
+      ],
+      "links": [],
+      "note": "Suppressed then Deleted: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.12@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "Poison",
+      "codeValue": 509,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair12@contoso.com",
+          "code": "Poison",
+          "codeValue": 509,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:NotSentByDesign",
+        "EXCH01:PoisonSetAside"
+      ],
+      "links": [],
+      "note": "Suppressed then Poison: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.13@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair13@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:DeletedByRuleOrAgent",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "note": "Deleted then Delivered: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.14@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "RecipientNotFound",
+      "codeValue": 502,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair14@contoso.com",
+          "code": "RecipientNotFound",
+          "codeValue": 502,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:DeletedByRuleOrAgent",
+        "EXCH01:Failed"
+      ],
+      "links": [],
+      "note": "Deleted then Failed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.15@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotSentByDesign",
+      "familyValue": 6,
+      "code": "SuppressedByDesign",
+      "codeValue": 600,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair15@contoso.com",
+          "code": "SuppressedByDesign",
+          "codeValue": 600,
+          "family": "NotSentByDesign",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:DeletedByRuleOrAgent",
+        "EXCH01:NotSentByDesign"
+      ],
+      "links": [],
+      "note": "Deleted then Suppressed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.16@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "Poison",
+      "codeValue": 509,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair16@contoso.com",
+          "code": "Poison",
+          "codeValue": 509,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:DeletedByRuleOrAgent",
+        "EXCH01:PoisonSetAside"
+      ],
+      "links": [],
+      "note": "Deleted then Poison: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.17@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair17@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:PoisonSetAside",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "note": "Poison then Delivered: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.18@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "RecipientNotFound",
+      "codeValue": 502,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair18@contoso.com",
+          "code": "RecipientNotFound",
+          "codeValue": 502,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:PoisonSetAside",
+        "EXCH01:Failed"
+      ],
+      "links": [],
+      "note": "Poison then Failed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.19@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotSentByDesign",
+      "familyValue": 6,
+      "code": "SuppressedByDesign",
+      "codeValue": 600,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair19@contoso.com",
+          "code": "SuppressedByDesign",
+          "codeValue": 600,
+          "family": "NotSentByDesign",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:PoisonSetAside",
+        "EXCH01:NotSentByDesign"
+      ],
+      "links": [],
+      "note": "Poison then Suppressed: the later terminal event is the result."
+    },
+    {
+      "messageId": "<t-precedence-pairs.20@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "DeletedByRuleOrAgent",
+      "codeValue": 508,
+      "sendings": 1,
+      "marks": [
+        "ContradictoryEvents"
+      ],
+      "marksValue": 8,
+      "recipients": [
+        {
+          "address": "pair20@contoso.com",
+          "code": "DeletedByRuleOrAgent",
+          "codeValue": 508,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:PoisonSetAside",
+        "EXCH01:DeletedByRuleOrAgent"
+      ],
+      "links": [],
+      "note": "Poison then Deleted: the later terminal event is the result."
+    }
+  ],
+  "smtpSessions": []
+}

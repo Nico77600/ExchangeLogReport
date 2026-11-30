@@ -1,0 +1,7 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Message Tracking Log
+#Date: 2026-11-19T10:00:00.100Z
+#Fields: date-time,client-ip,client-hostname,server-ip,server-hostname,source-context,connector-id,source,event-id,internal-message-id,message-id,network-message-id,recipient-address,recipient-status,total-bytes,recipient-count,related-recipient-address,reference,message-subject,sender-address,return-path,message-info,directionality,tenant-id,original-client-ip,original-server-ip,custom-data,transport-traffic-type,log-id,schema-version
+2026-11-19T10:00:00.100Z,198.51.100.10,mx1.fabrikam.example,10.20.0.11,exch01.contoso.com,08DEC2835315A0A3;2026-11-19T10:00:00.100Z;0,EXCH01\Default EXCH01,SMTP,RECEIVE,17781311,<r-duplicate-ignored.1@mail.fabrikam.example>,eca50559-a01e-7bbf-d3a3-798ba86ffc9e,bob@contoso.com,,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,70ee17d8-66a2-3132-731f-15af5567bd54,15.02.1544.004
+2026-11-19T10:00:00.400Z,,,10.20.0.11,exch01.contoso.com,"MDB:2b33e1da-a64b-8571-c360-a2fbce780a5b, Mailbox:2f6f6a5e-0955-dadb-4ffe-f26fe03ca6c6, Event:2001, MessageClass:IPM.Note, CreationTime:2026-11-19T10:00:00.400Z, ClientType:User",,STOREDRIVER,DUPLICATEDELIVER,17781311,<r-duplicate-ignored.1@mail.fabrikam.example>,eca50559-a01e-7bbf-d3a3-798ba86ffc9e,bob@contoso.com,250 2.0.0 Delivered,4096,1,,,Fixture message,partner@fabrikam.example,partner@fabrikam.example,,Incoming,,,,,Email,47a824d5-5895-df7a-c1dc-9ded31064921,15.02.1544.004

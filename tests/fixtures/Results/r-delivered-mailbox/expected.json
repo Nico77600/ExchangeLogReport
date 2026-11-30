@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "r-delivered-mailbox",
+  "kind": "result",
+  "source": "documented",
+  "description": "Mail from outside delivered to a mailbox of a collected server.",
+  "covers": [
+    "DeliveredToMailbox"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-delivered-mailbox.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "alice@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

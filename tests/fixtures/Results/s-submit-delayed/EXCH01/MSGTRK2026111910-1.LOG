@@ -1,0 +1,7 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Message Tracking Log
+#Date: 2026-11-19T10:00:00.100Z
+#Fields: date-time,client-ip,client-hostname,server-ip,server-hostname,source-context,connector-id,source,event-id,internal-message-id,message-id,network-message-id,recipient-address,recipient-status,total-bytes,recipient-count,related-recipient-address,reference,message-subject,sender-address,return-path,message-info,directionality,tenant-id,original-client-ip,original-server-ip,custom-data,transport-traffic-type,log-id,schema-version
+2026-11-19T10:00:00.100Z,,,10.20.0.11,exch01.contoso.com,,,STOREDRIVER,SUBMITDEFER,13002311,<s-submit-delayed.1@mail.fabrikam.example>,71458b4f-6e45-4669-3449-1e44dfad1290,bob@contoso.com,451 4.4.0 Transport is unavailable,4096,1,,,Fixture message,alice@contoso.com,alice@contoso.com,,Originating,,,,,Email,b60fb40b-b96b-e82c-d65b-53261356c68c,15.02.1544.004
+2026-11-19T10:10:00.100Z,,,10.20.0.11,exch01.contoso.com,,,STOREDRIVER,RESUBMITDEFER,13002311,<s-submit-delayed.1@mail.fabrikam.example>,71458b4f-6e45-4669-3449-1e44dfad1290,bob@contoso.com,451 4.4.0 Transport is unavailable,4096,1,,,Fixture message,alice@contoso.com,alice@contoso.com,,Originating,,,,,Email,fdb342b4-160c-340d-09a5-0bcafd14cf05,15.02.1544.004

@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "id": "r-expired",
+  "kind": "result",
+  "source": "documented",
+  "description": "Three deferrals over two days, then the message expires (4.4.7).",
+  "covers": [
+    "Expired",
+    "Deferred"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111709-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-expired.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "Expired",
+      "codeValue": 505,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "partner@fabrikam.example",
+          "code": "Expired",
+          "codeValue": 505,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:Deferred",
+        "EXCH01:Failed"
+      ],
+      "links": [],
+      "delay": {
+        "deferrals": 3,
+        "firstUtc": "2026-11-17T09:05:00Z",
+        "lastUtc": "2026-11-19T08:55:00Z",
+        "ended": true
+      }
+    }
+  ],
+  "smtpSessions": []
+}

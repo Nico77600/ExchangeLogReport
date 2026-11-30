@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "id": "i-case-only-differs",
+  "kind": "identity",
+  "source": "documented",
+  "description": "Message-IDs that differ only by letter case are two rows. An SMTP session is linked by exact text first; ignoring case only when exactly one journey can own it (and then it is marked).",
+  "covers": [
+    "CaseOnly",
+    "SmtpLinkedIgnoringCase"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG",
+    "EXCH01/FrontEnd/ProtocolLog/SmtpReceive/RECV2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<CaseTest.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "alice@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:SmtpSessionLinked",
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    },
+    {
+      "messageId": "<casetest.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "note": "Its session says the identifier in capitals: it matches both rows ignoring case, so it is linked to neither."
+    },
+    {
+      "messageId": "<Ownable.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "SmtpLinkedIgnoringCase"
+      ],
+      "marksValue": 32,
+      "recipients": [
+        {
+          "address": "carol@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:SmtpSessionLinked",
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": [
+    {
+      "sessionId": "08DE000000000C01",
+      "linkedMessageId": "<CaseTest.1@mail.fabrikam.example>",
+      "linkedBy": "exact"
+    },
+    {
+      "sessionId": "08DE000000000C02",
+      "linkedMessageId": null,
+      "linkedBy": "none"
+    },
+    {
+      "sessionId": "08DE000000000C03",
+      "linkedMessageId": "<Ownable.1@mail.fabrikam.example>",
+      "linkedBy": "ignoringCase"
+    }
+  ]
+}

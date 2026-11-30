@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+﻿#Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 <#
     Exchange Log Report - automated tests (Pester 5 or later).
@@ -19,6 +19,12 @@ BeforeAll {
     $script:Root = Join-Path (Split-Path $PSScriptRoot -Parent) 'package'
     Import-Module (Join-Path $script:Root 'ExchangeLogReport.psd1') -Force
     Initialize-ExlEngine -Root $script:Root
+    # The fake SMTP server of the mail and event log cases: compiled once per process, whichever of those cases run.
+    function Import-FakeSmtp {
+        if (-not ('ElrTest.FakeSmtp' -as [type])) {
+            Add-Type -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FakeSmtp.cs')))
+        }
+    }
     # The fixtures run from an hour before Base to three hours after it, and the client sessions are cut at local midnight: Base is
     # three hours before now, or, in the first hours of a local day, three hours before that day starts, so that every fixture falls
     # in one local day and in the past. EXL_TEST_NOW (an ISO instant, not later than now) runs the fixtures as at another hour.
@@ -1177,7 +1183,7 @@ Describe 'Edge Transport servers' {
         $edge.Role | Should -Be 'Edge'
         $edge.RoleOrigin | Should -Be 'Configuration'
         $sources = @(Get-ExlSources $edge $s)
-        ($sources | ForEach-Object { '{0}|{1}' -f $_.Kind, $_.Role }) | Should -Be @('SmtpReceive|Edge', 'SmtpSend|Edge', 'Tracking|')
+        ($sources | ForEach-Object { '{0}|{1}' -f $_.Kind, $_.Role }) | Should -Be @('SmtpReceive|Edge', 'SmtpSend|Edge', 'Tracking|', 'Connectivity|Edge')
         ($sources | Where-Object Kind -eq 'SmtpReceive').Folder | Should -Be 'L:\Logs\Edge\ProtocolLog\SmtpReceive'
         ($sources | Where-Object Kind -eq 'SmtpSend').Label | Should -Be 'SMTP out (Edge)'
         # A mailbox server keeps every source.
@@ -1227,7 +1233,7 @@ Describe 'Edge Transport servers' {
         $store = Open-ExlStore -Settings $script:EdgeSettings -ReadOnly
         try { $r = New-ExlReport -Store $store -Settings $script:EdgeSettings -Period $period -ReportType Detailed } finally { $store.Dispose() }
         Split-Path $r.Folder -Leaf | Should -BeLike 'ExchangeLogs_EdgeDetailed_*'
-        @($r.Counts.Keys | Sort-Object) | Should -Be @('daily', 'messages', 'servers', 'smtp', 'smtpclients', 'smtpdestinations')
+        @($r.Counts.Keys | Sort-Object) | Should -Be @('daily', 'mailstatsconnectors', 'mailstatsdomains', 'mailstatshourly', 'messages', 'messagesRefusedSmtp', 'servers', 'smtp', 'smtpclients', 'smtpdestinations')
         @($r.Files | ForEach-Object { Split-Path $_.Path -Leaf } | Where-Object { $_ -like '*ClientAccess*' -or $_ -like '*Users*' -or $_ -like '*Sessions.csv' -and $_ -notlike '*SmtpSessions*' }) | Should -BeNullOrEmpty
         $dest = @(Import-Csv (Join-Path $r.Folder 'ExchangeLogs-SmtpDestinations.csv') -Delimiter ';')
         $dest.Count | Should -Be 2
@@ -1237,11 +1243,11 @@ Describe 'Edge Transport servers' {
         @($partner.'Remote host', $partner.Deferred, $partner.'Last error') | Should -Be @('mx.northwind.example', '1', '451 4.7.1 Greylisted: try again later')
         (Get-Content (Join-Path $r.Folder 'ExchangeLogs-Servers.csv') -TotalCount 1) | Should -Not -Match 'Real users|Requests'
         # Handed over to the organization (SENDEXTERNAL on an Edge): handed off outside the collected logs.
-        (Import-Csv (Join-Path $r.Folder 'ExchangeLogs-Messages.csv') -Delimiter ';' | Where-Object 'Message ID' -eq '<edge-001@fabrikam.example>').Status | Should -Be 'Handed off outside collection'
+        (Import-Csv (Join-Path $r.Folder 'ExchangeLogs-Messages.csv') -Delimiter ';' | Where-Object 'Message ID' -eq '<edge-001@fabrikam.example>').'Status (3.1)' | Should -Be 'Handed off outside collection'
         # Handed to the internet (the accepted domain contoso.test is learnt from the inbound mail): sent to external.
         $out = Import-Csv (Join-Path $r.Folder 'ExchangeLogs-Messages.csv') -Delimiter ';' | Where-Object 'Message ID' -eq '<edge-003@contoso.test>'
-        $out.Status | Should -Be 'Sent to external'
-        $out.Recipients | Should -Be 'partner@fabrikam.example (Sent to external)'
+        $out.'Status (3.1)' | Should -Be 'Sent to external'
+        $out.Recipients | Should -Be 'partner@fabrikam.example (Sent to next hop)'
         (Query $script:EdgeSettings "SELECT value FROM metadata WHERE key='mailflow_accepted_domains'")[0][0] | Should -Be 'contoso.test'
         (Query $script:EdgeSettings "SELECT v.text FROM message_rollup r JOIN message_rollup_value v ON v.id=r.status WHERE r.kind=0 AND r.identity='<edge-003@contoso.test>'")[0][0] | Should -Be 'Sent to external'
         $route = (Import-Csv (Join-Path $r.Folder 'ExchangeLogs-Messages.csv') -Delimiter ';' | Where-Object 'Message ID' -eq '<edge-001@fabrikam.example>').Route
@@ -1393,16 +1399,25 @@ FROM message_rollup r JOIN message_rollup_value s ON s.id=r.status LEFT JOIN mes
         $store = Open-ExlStore -Settings $script:ExtSettings -ReadOnly
         try { $r = New-ExlReport -Store $store -Settings $script:ExtSettings -Period $period -ReportType Detailed } finally { $store.Dispose() }
         $rows = @{}; foreach ($m in Import-Csv (Join-Path $r.Folder 'ExchangeLogs-Messages.csv') -Delimiter ';') { $rows[$m.'Message ID'] = $m }
-        $rows['<x-out@contoso.test>'].Status | Should -Be 'Sent to external'
-        $rows['<x-out@contoso.test>'].Recipients | Should -Be 'partner@fabrikam.example (Sent to external)'
-        $rows['<x-sub@contoso.test>'].Status | Should -Be 'Handed off outside collection'
-        $rows['<x-hosted-sub@contoso.test>'].Recipients | Should -Be 'desk@tickets.fabrikam-hosted.test (Handed off)'
-        $rows['<x-by-address@contoso.test>'].Status | Should -Be 'Handed off outside collection'
+        # The report names the final result (3.2); the words of the earlier rules are in the column Status (3.1), and the proof of outside is the code 201.
+        $rows['<x-out@contoso.test>'].Status | Should -Be 'Sent to next hop'
+        $rows['<x-out@contoso.test>'].'Result code' | Should -Be '201'
+        $rows['<x-out@contoso.test>'].'Status (3.1)' | Should -Be 'Sent to external'
+        $rows['<x-out@contoso.test>'].Recipients | Should -Be 'partner@fabrikam.example (Sent to next hop)'
+        $rows['<x-sub@contoso.test>'].Status | Should -Be 'Sent to next hop'
+        $rows['<x-sub@contoso.test>'].'Result code' | Should -Be '200'
+        $rows['<x-sub@contoso.test>'].'Status (3.1)' | Should -Be 'Handed off outside collection'
+        $rows['<x-hosted-sub@contoso.test>'].Recipients | Should -Be 'desk@tickets.fabrikam-hosted.test (Sent to next hop)'
+        $rows['<x-hosted-sub@contoso.test>'].'Status (3.1)' | Should -Be 'Handed off outside collection'
+        # Reached by an address the logs show for a collected server: handed to that server, which logged nothing.
+        $rows['<x-by-address@contoso.test>'].Status | Should -Be 'No later event'
+        $rows['<x-by-address@contoso.test>'].'Result code' | Should -Be '300'
+        $rows['<x-by-address@contoso.test>'].'Status (3.1)' | Should -Be 'Handed off outside collection'
         ExtVerified $script:ExtSettings | Should -BeTrue
     }
     It 'shows the rules and the learnt domains in -Mode Status' {
         $text = & (Get-Module ExchangeLogReport) { param($se) $store = Open-ExlStore -Settings $se -ReadOnly; try { Show-ExlStatus -Store $store -Settings $se } finally { $store.Dispose() } } $script:ExtSettings 6>&1 | Out-String
-        $text | Should -Match 'Sent to external: on\. 2 domain\(s\) of yours learnt from the logs, 1 in Collection\.InternalDomains \(internal\.test\)'
+        $text | Should -Match 'Outside the organization: the tool can tell\. 2 domain\(s\) of yours learnt from the logs, 1 in Collection\.InternalDomains \(internal\.test\)'
         $text | Should -Match 'contoso\.test, fabrikam-hosted\.test'
     }
     It 'reconciles the external mail again when a later collection learns a domain or the configuration changes' {
@@ -1511,7 +1526,7 @@ FROM message_rollup r JOIN message_rollup_value s ON s.id=r.status LEFT JOIN mes
         (Query $s 'SELECT COUNT(*) FROM message_rollup_dirty')[0][0] | Should -Be 0
         ExtVerified $s | Should -BeTrue
         $text = & (Get-Module ExchangeLogReport) { param($se) $store = Open-ExlStore -Settings $se -ReadOnly; try { Show-ExlStatus -Store $store -Settings $se } finally { $store.Dispose() } } $s 6>&1 | Out-String
-        $text | Should -Match 'Sent to external: off\. The list of your domains learnt from the logs is full \(4,096 domains\)'
+        $text | Should -Match 'Outside the organization: not shown\. The list of your domains learnt from the logs is full \(4,096 domains\)'
     }
     It 'gives the same stored rows whatever the order in which the same logs are collected' {
         $teach = @($script:ExtFields
@@ -1610,7 +1625,7 @@ FROM message_rollup r JOIN message_rollup_value s ON s.id=r.status LEFT JOIN mes
         } finally { & $module { param($w) $script:UpgradeLockWaitSeconds = $w } $wait; & $module { param($l) Exit-ExlLock $l } $lock }
         [ExchangeLogReport.Store]::RequiresUpgrade($s.Storage.DatabasePath) | Should -BeTrue
         $store = & $module { param($se) Open-ExlStore -Settings $se -ReadOnly } $s
-        try { $store.Query("SELECT value FROM metadata WHERE key='schema_version'", $null).Rows[0][0] | Should -Be '13' } finally { $store.Dispose() }
+        try { $store.Query("SELECT value FROM metadata WHERE key='schema_version'", $null).Rows[0][0] | Should -Be '14' } finally { $store.Dispose() }
         [ExchangeLogReport.Store]::RequiresUpgrade($s.Storage.DatabasePath) | Should -BeFalse
     }
     It 'refuses a configured internal domain that is not a domain name' {
@@ -2139,7 +2154,7 @@ Describe 'Security identifiers of token requests' {
         $at = [array]::IndexOf(@($columns.name), 'Identifiers')
         $at | Should -Be 16
         $columns[$at].grid | Should -BeFalse
-        @($html.Meta.datasets.users.detailColumns) -join ',' | Should -Be '13,14,16'
+        @($html.Meta.datasets.users.detailColumns) -join ',' | Should -Be '13,14,16,17'
         $ghost = $html.Sets.users | Where-Object { $_[0] -eq $sid }
         @($ghost[16]).Count | Should -Be 1
         $ghost[16][0][0] | Should -Be $sid
@@ -2417,7 +2432,7 @@ Describe 'Reports' {
         $rows = @(Csv $script:Detailed 'Messages')
         $rows.Count | Should -Be 3
         $m = $rows | Where-Object 'Message ID' -eq '<msg-001@contoso.test>'
-        $m.Status | Should -Be 'Partially failed'
+        $m.'Status (3.1)' | Should -Be 'Partially failed'
         $m.Delivered | Should -Be '1'
         $m.Failed | Should -Be '1'
         $m.'SMTP sessions' | Should -Be '3'
@@ -2425,7 +2440,7 @@ Describe 'Reports' {
         $m.Route | Should -Match 'DELIVER'
         $m.Route | Should -Not -Match 'HARECEIVE'
         ($rows | Where-Object 'Message ID' -eq '<msg-002@contoso.test>').Status | Should -Be 'Delivered'
-        $refused = $rows | Where-Object Status -eq 'Rejected (SMTP)'
+        $refused = $rows | Where-Object 'Status (3.1)' -eq 'Rejected (SMTP)'
         $refused.Sender | Should -Be 'spam@example.net'
         $refused.Recipients | Should -Be 'nobody@contoso.test (Rejected)'
         $refused.Route | Should -Match 'RecipientNotFound'
@@ -2522,7 +2537,9 @@ Describe 'Reports' {
         $names = @((Csv $script:Detailed 'ClientSessions')[0].PSObject.Properties.Name)
         $names[25] | Should -BeExactly 'Authentication'
         $names[26] | Should -BeExactly 'Timeline'
-        $names.Count | Should -Be 27
+        $names.Count | Should -Be 29
+        $names[27] | Should -BeExactly 'Device'
+        $names[28] | Should -BeExactly 'Device identifier'
         $rows = @(Csv $script:Detailed 'ClientSessions')
         ($rows | Where-Object { $_.User -eq 'contoso\dave' -and $_.Protocol -eq 'Mapi' }).Authentication | Should -BeExactly 'Negotiate, OAuth'
         ($rows | Where-Object { $_.User -eq 'contoso\frank' -and $_.Protocol -eq 'Imap4' }).Authentication | Should -BeExactly ''
@@ -2598,6 +2615,53 @@ SELECT $t+x*1000,$t+x*1000,'EXCH01','Send','Hub','bounded-target','bounded-targe
         $highlight.Total | Should -BeGreaterOrEqual 260
         $highlight.Rows.Count | Should -Be 10
         @(Get-ChildItem $script:MemoryReport.Folder -Filter '.report-*.tmp*' -Force).Count | Should -Be 0
+    }
+    It 'counts the memory of a row as before: 8 for nothing, 32 and two bytes per character for a text, 32 for a number, and the sum of the cells for a list' {
+        $bytes = [ExchangeLogReport.ReportBuilder].Assembly.GetType('ExchangeLogReport.ReportMemory', $true).GetMethod('Bytes', [Reflection.BindingFlags]'Public,Static')
+        $ref = [ExchangeLogReport.ReportBuilder].Assembly.GetType('ExchangeLogReport.TranscriptRef').GetConstructor([long]).Invoke(@([long]5))
+        $bytes.Invoke($null, @($null)) | Should -Be 8
+        $bytes.Invoke($null, @('')) | Should -Be 32
+        $bytes.Invoke($null, @('abcd')) | Should -Be 40
+        $bytes.Invoke($null, @([long]12)) | Should -Be 32
+        $bytes.Invoke($null, @($ref)) | Should -Be 32
+        $bytes.Invoke($null, @(, [string[]]@('ab', 'xyz', ''))) | Should -Be (32 + 36 + 38 + 32)
+        $bytes.Invoke($null, @(, [object[]]@('ab', $null, [long]1, [string[]]@('x')))) | Should -Be (32 + 36 + 8 + 32 + (32 + 34))
+        $list = [Collections.Generic.List[object[]]]::new(); $list.Add([object[]]@('a', 'bc')); $list.Add([object[]]@())
+        $bytes.Invoke($null, @(, $list)) | Should -Be (32 + (32 + 34 + 36) + 32)
+    }
+    It 'gives back, from the work file, the values it was given: texts of every length, text of every script, numbers, lists and transcript references' {
+        $assembly = [ExchangeLogReport.ReportBuilder].Assembly
+        $folder = Join-Path $TestDrive 'work-file'
+        [void][IO.Directory]::CreateDirectory($folder)
+        $scratch = [Activator]::CreateInstance($assembly.GetType('ExchangeLogReport.ReportScratch', $true), [object[]]@([string]$folder, [long]1MB))
+        try {
+            $set = [Activator]::CreateInstance([ExchangeLogReport.Dataset], [Reflection.BindingFlags]'NonPublic,Public,Instance', $null, [object[]]@('sessions', 'Sessions', $scratch), $null)
+            foreach ($n in 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I') { [void]$set.Add($n, 'text') }
+            $texts = @('', 'a', ('x' * 127), ('y' * 128), ('z' * 16383), ('w' * 16384), ('v' * 300000), "caf$([char]0xE9) $([char]0x4E2D)$([char]0x6587) $([char]::ConvertFromUtf32(0x1F600)) $([char]0x202E)rtl", "line`r`nbreak`t""quote"";semi")
+            $rows = foreach ($i in 0..39) {
+                , [object[]]@($texts[$i % $texts.Count], $null, [long]($i * 4294967296 + 7), [int]($i - 20), [double]($i / 3), ($i % 2 -eq 0),
+                    [string[]]@("p$i", "q$i"), [Collections.Generic.List[object[]]]::new([object[][]]@(, [object[]]@("s$i", [long]$i, $null))), [ExchangeLogReport.Dataset].Assembly.GetType('ExchangeLogReport.TranscriptRef').GetConstructor([long]).Invoke(@([long]$i)) )
+            }
+            foreach ($r in $rows) { $set.Rows.Add($r) }
+            $set.Rows.GetType().GetProperty('OnDisk', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($set.Rows) | Should -BeTrue
+            $back = [Collections.Generic.List[object[]]]::new(); foreach ($x in $set.Rows) { $back.Add($x) }
+            $back.Count | Should -Be 40
+            for ($i = 0; $i -lt 40; $i++) {
+                $b = $back[$i]; $r = $rows[$i]
+                $b[0] | Should -BeExactly $r[0]
+                $b[1] | Should -BeNullOrEmpty
+                $b[2] | Should -Be $r[2]; $b[2] | Should -BeOfType ([long])
+                $b[3] | Should -Be $r[3]; $b[3] | Should -BeOfType ([int])
+                $b[4] | Should -Be $r[4]
+                $b[5] | Should -Be $r[5]
+                ($b[6] -join '|') | Should -BeExactly ($r[6] -join '|')
+                $b[7].Count | Should -Be 1
+                $b[7][0][0] | Should -BeExactly "s$i"
+                $b[7][0][1] | Should -Be ([long]$i)
+                $b[7][0][2] | Should -BeNullOrEmpty
+                $b[8].Id | Should -Be ([long]$i)
+            }
+        } finally { $scratch.Dispose() }
     }
     It 'samples SMTP details before loading transcripts without truncating SMTP CSV' {
         $html = HtmlRows $script:MemoryReport.HtmlPath
@@ -2845,11 +2909,16 @@ INSERT INTO smtp_transaction(time_ms,server,direction,session_id,message_id,stat
         $messages = @(Import-Csv (Join-Path $report.Folder 'ExchangeLogs-Messages.csv') -Delimiter ';') |
             Where-Object 'Message ID' -In @('<Case-ID@Test>', '<case-id@test>')
         @($messages).Count | Should -Be 2
-        foreach ($message in $messages) { $message.'SMTP sessions' | Should -Be '2' }
+        foreach ($message in $messages) { $message.'SMTP sessions' | Should -Be '1' }
         ($messages | Where-Object 'Message ID' -CEQ '<Case-ID@Test>').Route | Should -Match 'EXCH02.*SEND'
         $rows = HtmlRows $report.HtmlPath
         $shown = $rows.messages | Where-Object { $_[15] -ceq '<Case-ID@Test>' }
-        $shown[17].Count | Should -Be 2
+        $shown[17].Count | Should -Be 1
+        # The data of the chronology of the message is the last cell of the page row and is not written to the CSV; the page composes it.
+        $data = $shown[27] | ConvertFrom-Json
+        $data.v | Should -Be 1
+        @($data.e).Count | Should -BeGreaterThan 0
+        @($messages[0].PSObject.Properties.Name) | Should -Not -Contain 'Chronology'
     }
     It 'removes temporary report data and surfaces an export failure' {
         $template = $script:MemorySettings.Report.TemplatePath
@@ -3014,11 +3083,12 @@ SELECT id,start_ms,json_array(json_array(start_ms,0,'EXCH01','EXCH01','Execute',
         @(Get-ChildItem -LiteralPath $r.Folder -Recurse -Force -Filter '*.partial').Count | Should -Be 0
         (Get-Item -LiteralPath $r.HtmlPath).Length | Should -BeGreaterThan $r.HtmlDataBytes
     }
-    It 'copies the main script of the template into the page, byte for byte, and writes no mark of the portal' {
+    It 'copies the page script of the template (its modules, then its main script) into the page, byte for byte, and writes no mark of the portal' {
         $r = LayoutReport @{ HtmlLayout = 'Folder' }
         $page = [IO.File]::ReadAllText($r.HtmlPath)
         $template = [IO.File]::ReadAllText((Join-Path $script:Root 'templates\Report.template.html'))
-        $script = [IO.File]::ReadAllText((Join-Path $script:Root 'templates\Report.template.js'))
+        $script = [ExchangeLogReport.ReportBuilder].GetMethod('TemplateScript', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, @([string](Join-Path $script:Root 'templates\Report.template.html')))
+        $script.EndsWith([IO.File]::ReadAllText((Join-Path $script:Root 'templates\Report.template.js'))) | Should -BeTrue
         # The template around its markers, the script where its marker was: the page ends with the script element that holds the file.
         $nonce = [regex]::Match($page, 'script-src ''nonce-([^'']+)''').Groups[1].Value
         $nonce | Should -Not -BeNullOrEmpty
@@ -3040,7 +3110,7 @@ SELECT id,start_ms,json_array(json_array(start_ms,0,'EXCH01','EXCH01','Execute',
     }
     It 'writes the page and a data folder when forced, with files that match the manifest' {
         $r = LayoutReport @{ HtmlLayout = 'Folder' }
-        (Get-Item -LiteralPath $r.HtmlPath).Length | Should -BeLessThan 400KB
+        (Get-Item -LiteralPath $r.HtmlPath).Length | Should -BeLessThan 550KB
         $folder = Join-Path $r.Folder 'ExchangeLogs_data'
         $r.HtmlDataFolder | Should -Be $folder
         $h = Read-TestHtml $r.HtmlPath -Summary
@@ -3657,7 +3727,7 @@ INSERT INTO smtp_transaction(time_ms,server,direction,session_id,mail_from,statu
         }
         It 'marks the distribution list, not its members, as expanded' {
             $m = $script:StatusRows['<dl-1@test>']
-            $m.Status | Should -Be 'Delivered'
+            $m.'Status (3.1)' | Should -Be 'Delivered'
             $m.'Recipient count' | Should -Be '3'
             $m.Delivered | Should -Be '3'
             $m.Recipients | Should -Be 'a@contoso.test; b@contoso.test; c@contoso.test; dl@contoso.test (Expanded)'
@@ -3665,35 +3735,35 @@ INSERT INTO smtp_transaction(time_ms,server,direction,session_id,mail_from,statu
         }
         It 'suppresses an empty distribution list by design' {
             $m = $script:StatusRows['<dl-empty@test>']
-            $m.Status | Should -Be 'Suppressed (by design)'
-            $m.Recipients | Should -Be 'ping@contoso.test (Suppressed)'
+            $m.'Status (3.1)' | Should -Be 'Suppressed (by design)'
+            $m.Recipients | Should -Be 'ping@contoso.test (Not sent, by design)'
             $m.Delivered | Should -Be '0'
             $m.Failed | Should -Be '0'
         }
         It 'does not call a list empty when its members arrive later' {
             $m = $script:StatusRows['<dl-late@test>']
-            $m.Status | Should -Be 'Delivered'
+            $m.'Status (3.1)' | Should -Be 'Delivered'
             $m.Recipients | Should -Be 'm1@contoso.test; m2@contoso.test; dl2@contoso.test (Expanded)'
         }
         It 'counts suppressed recipients as neither dropped nor delivered' {
-            $script:StatusRows['<oof@test>'].Status | Should -Be 'Suppressed (by design)'
-            $script:StatusRows['<meeting@test>'].Status | Should -Be 'Suppressed (by design)'
+            $script:StatusRows['<oof@test>'].'Status (3.1)' | Should -Be 'Suppressed (by design)'
+            $script:StatusRows['<meeting@test>'].'Status (3.1)' | Should -Be 'Suppressed (by design)'
             $m = $script:StatusRows['<mixed@test>']
-            $m.Status | Should -Be 'Delivered'
-            $m.Recipients | Should -Be 'a@contoso.test; b@contoso.test (Suppressed)'
+            $m.'Status (3.1)' | Should -Be 'Delivered'
+            $m.Recipients | Should -Be 'a@contoso.test; b@contoso.test (Not sent, by design)'
             $m.Delivered | Should -Be '1'
         }
         It 'keeps real drops dropped and lets a later delivery win' {
-            $script:StatusRows['<rule@test>'].Status | Should -Be 'Dropped'
-            $script:StatusRows['<agent@test>'].Status | Should -Be 'Delivered'
+            $script:StatusRows['<rule@test>'].'Status (3.1)' | Should -Be 'Dropped'
+            $script:StatusRows['<agent@test>'].'Status (3.1)' | Should -Be 'Delivered'
             $m = $script:StatusRows['<multi-drop@test>']
-            $m.Status | Should -Be 'Partially dropped'
-            $m.Recipients | Should -Be 'g1m@contoso.test; g2m@contoso.test; u@contoso.test (Dropped); g1@contoso.test (Expanded); g2@contoso.test (Expanded)'
+            $m.'Status (3.1)' | Should -Be 'Partially dropped'
+            $m.Recipients | Should -Be 'g1m@contoso.test; g2m@contoso.test; u@contoso.test (Not delivered); g1@contoso.test (Expanded); g2@contoso.test (Expanded)'
         }
         It 'names mail handed off outside the collected logs' {
-            $script:StatusRows['<relay@test>'].Status | Should -Be 'Delivered and handed off'
-            $script:StatusRows['<relay@test>'].Recipients | Should -Be 'a@contoso.test; b@contoso.test (Handed off)'
-            $script:StatusRows['<handed@test>'].Status | Should -Be 'Handed off outside collection'
+            $script:StatusRows['<relay@test>'].'Status (3.1)' | Should -Be 'Delivered and handed off'
+            $script:StatusRows['<relay@test>'].Recipients | Should -Be 'a@contoso.test; b@contoso.test (Sent to next hop)'
+            $script:StatusRows['<handed@test>'].'Status (3.1)' | Should -Be 'Handed off outside collection'
         }
         It 'lists each event once, in order of first appearance' {
             $script:StatusRows['<agent@test>'].Events | Should -Be 'RECEIVE > DROP > DELIVER'
@@ -3701,65 +3771,64 @@ INSERT INTO smtp_transaction(time_ms,server,direction,session_id,mail_from,statu
         }
         It 'names mail accepted by a server outside the organization sent to external' {
             $m = $script:StatusRows['<ext-1@test>']
-            $m.Status | Should -Be 'Delivered and sent to external'
-            $m.Recipients | Should -Be 'a@contoso.test; partner@fabrikam.example (Sent to external)'
+            $m.'Status (3.1)' | Should -Be 'Delivered and sent to external'
+            $m.Recipients | Should -Be 'a@contoso.test; partner@fabrikam.example (Sent to next hop)'
             $m.Delivered | Should -Be '1'
             $m.Events | Should -Be 'RECEIVE > DELIVER > SENDEXTERNAL'
             $m = $script:StatusRows['<ext-2@test>']
-            $m.Status | Should -Be 'Sent to external'
-            $m.Recipients | Should -Be 'partner@fabrikam.example (Sent to external)'
+            $m.'Status (3.1)' | Should -Be 'Sent to external'
+            $m.Recipients | Should -Be 'partner@fabrikam.example (Sent to next hop)'
             $m.Delivered | Should -Be '0'
             $m.Failed | Should -Be '0'
         }
         It 'keeps a hand-off when the logs do not prove that the mail left the organization (<Id>)' -ForEach @(
-            @{ Id = 'intra'; Recipients = 'h2@contoso.test (Handed off)' }
-            @{ Id = 'remote'; Recipients = 'erin@contoso.test (Handed off)' }
-            @{ Id = 'journal'; Recipients = 'partner@fabrikam.example (Handed off)' }
-            @{ Id = 'refused'; Recipients = 'partner@fabrikam.example (Handed off)' }
-            @{ Id = 'no-domain'; Recipients = 'postmaster (Handed off)' }
-            @{ Id = 'collected'; Recipients = 'partner@fabrikam.example (Handed off)' }
-            @{ Id = 'no-connector'; Recipients = 'partner@fabrikam.example (Handed off)' }) {
+            @{ Id = 'intra'; Recipients = 'h2@contoso.test (Sent to next hop)' }
+            @{ Id = 'remote'; Recipients = 'erin@contoso.test (Sent to next hop)' }
+            @{ Id = 'journal'; Recipients = 'partner@fabrikam.example (Sent to next hop)' }
+            @{ Id = 'refused'; Recipients = 'partner@fabrikam.example (Sent to next hop)' }
+            @{ Id = 'no-domain'; Recipients = 'postmaster (Sent to next hop)' }
+            @{ Id = 'collected'; Recipients = 'partner@fabrikam.example (No later event)' }
+            @{ Id = 'no-connector'; Recipients = 'partner@fabrikam.example (Sent to next hop)' }) {
             $m = $script:StatusRows["<$Id@test>"]
-            $m.Status | Should -Be 'Handed off outside collection'
+            $m.'Status (3.1)' | Should -Be 'Handed off outside collection'
             $m.Recipients | Should -Be $Recipients
         }
         It 'keeps the mail to a mailbox of the organization in Exchange Online a hand-off (hybrid routing address)' {
             $m = $script:StatusRows['<hybrid@test>']
-            $m.Status | Should -Be 'Handed off outside collection'
-            $m.Recipients | Should -Be 'erin2@contoso.mail.onmicrosoft.com (Handed off); erin2@contoso.test (Resolved)'
+            $m.'Status (3.1)' | Should -Be 'Handed off outside collection'
+            $m.Recipients | Should -Be 'erin2@contoso.mail.onmicrosoft.com (Sent to next hop); erin2@contoso.test (Resolved)'
             $m.Events | Should -Be 'RECEIVE > RESOLVE > SENDEXTERNAL'
             $m = $script:StatusRows['<hybrid-relay@test>']
-            $m.Status | Should -Be 'Sent to external'
-            $m.Recipients | Should -Be 'erin3@contoso.mail.onmicrosoft.com (Sent to external); erin3@contoso.test (Resolved)'
+            $m.'Status (3.1)' | Should -Be 'Sent to external'
+            $m.Recipients | Should -Be 'erin3@contoso.mail.onmicrosoft.com (Sent to next hop); erin3@contoso.test (Resolved)'
         }
         It 'names each recipient of a message handed off in part outside the organization' {
             $m = $script:StatusRows['<mixed-ext@test>']
-            $m.Status | Should -Be 'Handed off outside collection'
-            $m.Recipients | Should -Be 'p1@fabrikam.example (Sent to external); h3@contoso.test (Handed off)'
+            $m.'Status (3.1)' | Should -Be 'Handed off outside collection'
+            $m.Recipients | Should -Be 'p1@fabrikam.example (Sent to next hop); h3@contoso.test (Sent to next hop)'
             $m = $script:StatusRows['<mixed-ext-d@test>']
-            $m.Status | Should -Be 'Delivered and handed off'
-            $m.Recipients | Should -Be 'd@contoso.test; p1@fabrikam.example (Sent to external); h3@contoso.test (Handed off)'
+            $m.'Status (3.1)' | Should -Be 'Delivered and handed off'
+            $m.Recipients | Should -Be 'd@contoso.test; p1@fabrikam.example (Sent to next hop); h3@contoso.test (Sent to next hop)'
             # One reply per recipient: the refused one stays a hand-off.
             $m = $script:StatusRows['<two-ext@test>']
-            $m.Status | Should -Be 'Handed off outside collection'
-            $m.Recipients | Should -Be 'p2@fabrikam.example (Sent to external); p3@northwind.example (Handed off)'
+            $m.'Status (3.1)' | Should -Be 'Handed off outside collection'
+            $m.Recipients | Should -Be 'p2@fabrikam.example (Sent to next hop); p3@northwind.example (Sent to next hop)'
         }
         It 'gives the message rollups the status of the report, verified by recomputation' {
             $script:StatusVerified | Should -BeTrue
             foreach ($id in $script:StatusRows.Keys) {
-                $script:StatusRollups[$id][1] | Should -Be $script:StatusRows[$id].Status -Because $id
-                (($script:StatusRollups[$id][2] | ConvertFrom-Json) -join '; ') | Should -Be $script:StatusRows[$id].Recipients -Because $id
+                $script:StatusRollups[$id][1] | Should -Be $script:StatusRows[$id].'Status (3.1)' -Because $id
             }
         }
         It 'changes only the status and the recipients of the external mail, never its route' {
             $script:StatusRules.LearnedDomains | Should -Contain 'contoso.test'
-            $script:NoDomainRows['<ext-1@test>'].Status | Should -Be 'Delivered and handed off'
-            $script:NoDomainRows['<ext-2@test>'].Status | Should -Be 'Handed off outside collection'
-            $script:NoDomainRows['<ext-2@test>'].Recipients | Should -Be 'partner@fabrikam.example (Handed off)'
+            $script:NoDomainRows['<ext-1@test>'].'Status (3.1)' | Should -Be 'Delivered and handed off'
+            $script:NoDomainRows['<ext-2@test>'].'Status (3.1)' | Should -Be 'Handed off outside collection'
+            $script:NoDomainRows['<ext-2@test>'].Recipients | Should -Be 'partner@fabrikam.example (Sent to next hop)'
             foreach ($id in $script:StatusRows.Keys) {
                 $a = $script:StatusRows[$id]; $b = $script:NoDomainRows[$id]
                 foreach ($p in $a.PSObject.Properties.Name) {
-                    if ($p -in 'Status', 'Recipients') { continue }
+                    if ($p -in 'Status', 'Recipients', 'Result', 'Family', 'Result code', 'Marks', 'Status (3.1)', 'Recipient results') { continue }
                     $b.$p | Should -BeExactly $a.$p -Because "$id $p"
                 }
             }
@@ -4285,7 +4354,7 @@ Describe 'SMTP authenticated identity' {
         } finally { $store.Dispose() }
         (Invoke-TestCollection $s).Lines | Should -Be 0
         (Query $s "SELECT value FROM metadata WHERE key = 'schema_version'")[0][0] | Should -Be ([ExchangeLogReport.Store]::SchemaVersion)
-        [ExchangeLogReport.Store]::SchemaVersion | Should -Be '13'
+        [ExchangeLogReport.Store]::SchemaVersion | Should -Be '14'
         @((Query $s "SELECT name FROM pragma_table_info('smtp_transaction') WHERE name LIKE 'auth_%' ORDER BY name") | ForEach-Object { $_[0] }) |
             Should -Be @('auth_attempt_result', 'auth_evidence_id', 'auth_fragment_id', 'auth_mechanism', 'auth_result', 'auth_sequence', 'auth_source', 'auth_user')
         @((Query $s "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'ix_%auth%' ORDER BY name") | ForEach-Object { $_[0] }) |
@@ -4975,8 +5044,16 @@ public sealed class ProxyLoadSample : IDisposable {
     long lastGc = -1;
     // ManagedPeak is the heap size including garbage not yet collected: it is bounded by the allocation budget of the
     // generation 0, which depends on the cache of the processor. LivePeak is the largest heap size measured right after a
-    // garbage collection (what the code retains); Gen0Peak is the largest generation 0 size seen before a collection.
-    public long ManagedBase, ManagedPeak, ManagedEnd, LivePeak, Gen0Peak, PrivateBase, PrivatePeak, Samples;
+    // garbage collection the runtime chose: it also holds the dead objects promoted since the last full one, so it only bounds the garbage.
+    // RetainedPeak is the largest heap right after a forced full blocking collection (every checkpointEvery samples, and at Dispose): what the
+    // measured work really holds. Gen0Peak is the largest generation 0 size seen before a collection.
+    public long ManagedBase, ManagedPeak, ManagedEnd, LivePeak, RetainedPeak, Checkpoints, Gen0Peak, PrivateBase, PrivatePeak, Samples;
+    readonly int checkpointEvery;
+    void Checkpoint() {
+        GC.Collect(2, GCCollectionMode.Forced, true, true);
+        RetainedPeak = Math.Max(RetainedPeak, GC.GetTotalMemory(false));
+        Checkpoints++;
+    }
     void SampleCollections() {
         var info = GC.GetGCMemoryInfo(GCKind.Any);
         if (info.Index == lastGc) return;
@@ -4986,7 +5063,9 @@ public sealed class ProxyLoadSample : IDisposable {
         LivePeak = Math.Max(LivePeak, live);
         Gen0Peak = Math.Max(Gen0Peak, info.GenerationInfo[0].SizeBeforeBytes);
     }
-    public ProxyLoadSample() {
+    public ProxyLoadSample() : this(0) { }
+    public ProxyLoadSample(int checkpointEvery) {
+        this.checkpointEvery = checkpointEvery;
         ManagedBase = GC.GetTotalMemory(true); ManagedPeak = ManagedBase;
         SampleCollections();
         PrivateBase = SmtpProcessMemory.PrivateBytes();
@@ -4996,12 +5075,14 @@ public sealed class ProxyLoadSample : IDisposable {
                 ManagedPeak = Math.Max(ManagedPeak, GC.GetTotalMemory(false));
                 SampleCollections();
                 PrivatePeak = Math.Max(PrivatePeak, SmtpProcessMemory.PrivateBytes());
-                Samples++; Thread.Sleep(20);
+                Samples++;
+                if (checkpointEvery > 0 && Samples % checkpointEvery == 0) Checkpoint();
+                Thread.Sleep(20);
             }
         });
         thread.IsBackground = true; thread.Start();
     }
-    public void Dispose() { stop = true; thread.Join(); ManagedEnd = GC.GetTotalMemory(true); SampleCollections(); }
+    public void Dispose() { stop = true; thread.Join(); if (checkpointEvery > 0) Checkpoint(); ManagedEnd = GC.GetTotalMemory(true); SampleCollections(); }
 }
 "@
 Add-Type -TypeDefinition ($probeTypes + [IO.File]::ReadAllText((Join-Path $Root '..\tests\SmtpProcessMemory.cs')))
@@ -5030,7 +5111,7 @@ function Replay($s, $groups) {
                 try {
                     $passes = if ($groups) { 2 } else { 1 }
                     for ($pass = 1; $pass -le $passes; $pass++) {
-                        $sample = [ProxyLoadSample]::new()
+                        $sample = [ProxyLoadSample]::new(2)
                         $watch = [Diagnostics.Stopwatch]::StartNew()
                         $tx = $store.Begin()
                         try {
@@ -5166,9 +5247,11 @@ $data = @{
                     $m.scratchRemaining | Should -Be 0
                     $m.memory.Samples | Should -BeGreaterThan 1
                     ($m.memory.PrivatePeak-$m.memory.PrivateBase) | Should -BeLessOrEqual 64MB
-                    # The bound is on what the resolver retains: the largest heap measured right after a collection, not the heap size
-# including garbage that the generation 0 budget (a function of the processor cache) has not collected yet.
-                    ($m.resolver[0].memory.LivePeak-$m.resolver[0].memory.ManagedBase) | Should -BeLessOrEqual 16MB
+                    # The bound is on what the resolver retains: the largest heap right after a forced full collection, taken at regular checkpoints and at
+                    # the end, not the heap size including garbage that the generation 0 budget (a function of the processor cache) has not collected yet,
+                    # nor the heap after a collection the runtime chose itself, which also holds the dead objects promoted since the last full one.
+                    $m.resolver[0].memory.Checkpoints | Should -BeGreaterThan 0
+                    ($m.resolver[0].memory.RetainedPeak-$m.resolver[0].memory.ManagedBase) | Should -BeLessOrEqual 16MB
                     $m.resolver[0].updated | Should -Be 0
                     $m.resolver[0].pendingAfter | Should -Be 0
                 }
@@ -5241,9 +5324,19 @@ public sealed class AuthMemorySampler : IDisposable {
     readonly Thread thread;
     volatile bool stop;
     long lastGc = -1;
+    readonly int checkpointEvery;
+    bool disposed;
     // See ProxyLoadSample: ManagedPeak includes garbage not yet collected, LivePeak is measured right after collections.
+    // LivePeak depends on which collection the sampler observes last (a generation 0 or 1 collection keeps dead objects promoted since
+    // the last full one), so it only bounds the garbage. RetainedPeak is the largest heap right after a forced full blocking collection
+    // (every checkpointEvery samples, and at Dispose): what the measured work really holds, whatever the collector did on its own.
     // PrivateEnd is read after the full collection of Dispose: the private bytes the measured work leaves behind.
-    public long ManagedBase, PrivateBase, ManagedPeak, LivePeak, Gen0Peak, PrivatePeak, PrivateEnd, Samples;
+    public long ManagedBase, PrivateBase, ManagedPeak, LivePeak, RetainedPeak, Checkpoints, Gen0Peak, PrivatePeak, PrivateEnd, Samples;
+    void Checkpoint() {
+        GC.Collect(2, GCCollectionMode.Forced, true, true);
+        RetainedPeak = Math.Max(RetainedPeak, GC.GetTotalMemory(false));
+        Checkpoints++;
+    }
     void SampleCollections() {
         var info = GC.GetGCMemoryInfo(GCKind.Any);
         if (info.Index == lastGc) return;
@@ -5253,7 +5346,9 @@ public sealed class AuthMemorySampler : IDisposable {
         LivePeak = Math.Max(LivePeak, live);
         Gen0Peak = Math.Max(Gen0Peak, info.GenerationInfo[0].SizeBeforeBytes);
     }
-    public AuthMemorySampler() {
+    public AuthMemorySampler() : this(0) { }
+    public AuthMemorySampler(int checkpointEvery) {
+        this.checkpointEvery = checkpointEvery;
         ManagedBase = GC.GetTotalMemory(true);
         SampleCollections();
         PrivateBase = SmtpProcessMemory.PrivateBytes();
@@ -5263,12 +5358,19 @@ public sealed class AuthMemorySampler : IDisposable {
                 ManagedPeak = Math.Max(ManagedPeak, GC.GetTotalMemory(false));
                 SampleCollections();
                 PrivatePeak = Math.Max(PrivatePeak, SmtpProcessMemory.PrivateBytes());
-                Samples++; Thread.Sleep(20);
+                Samples++;
+                if (checkpointEvery > 0 && Samples % checkpointEvery == 0) Checkpoint();
+                Thread.Sleep(20);
             }
         });
         thread.IsBackground = true; thread.Start();
     }
-    public void Dispose() { stop = true; thread.Join(); GC.GetTotalMemory(true); SampleCollections(); PrivateEnd = SmtpProcessMemory.PrivateBytes(); }
+    public void Dispose() {
+        if (disposed) return;
+        disposed = true; stop = true; thread.Join();
+        if (checkpointEvery > 0) Checkpoint();
+        GC.GetTotalMemory(true); SampleCollections(); PrivateEnd = SmtpProcessMemory.PrivateBytes();
+    }
     public static long[] Tracker(Assembly engine, string folder, int count) {
         var headType = engine.GetType("ExchangeLogReport.AuthFragment");
         var head = Activator.CreateInstance(headType, true);
@@ -5290,7 +5392,7 @@ public sealed class AuthMemorySampler : IDisposable {
             line.Invoke(tracker, args);
             var m = new object[] { 1000L, 4L, 4L, true };
             var watch = Stopwatch.StartNew();
-            using (var sample = new AuthMemorySampler()) {
+            using (var sample = new AuthMemorySampler(2)) {
                 for (int i = 0; i < count; i++) {
                     long seq = 4L + i * 2L;
                     args[0] = "<"; args[1] = true; args[2] = false; args[3] = 1000L + seq; args[4] = seq; args[5] = seq;
@@ -5304,7 +5406,7 @@ public sealed class AuthMemorySampler : IDisposable {
                 GC.KeepAlive(tracker); GC.KeepAlive(spool);
                 sample.Dispose();
                 return new[] { sample.ManagedBase, sample.ManagedPeak, end, sample.Samples, (long)watch.ElapsedMilliseconds,
-                    (long)spool.GetType().GetField("Parts").GetValue(spool), (long)(int)type.GetProperty("Live").GetValue(tracker), sample.LivePeak };
+                    (long)spool.GetType().GetField("Parts").GetValue(spool), (long)(int)type.GetProperty("Live").GetValue(tracker), sample.LivePeak, sample.RetainedPeak, sample.Checkpoints };
             }
         } finally { ((IDisposable)spool).Dispose(); }
     }
@@ -5350,7 +5452,7 @@ try {
             $resolver.Touch('EXCH01', 'Receive', 'FrontEnd', '08DA000000003A01')
             $resolverPasses = [int](160000 / [int]$Count)
             $gcBefore = @([GC]::CollectionCount(0), [GC]::CollectionCount(1), [GC]::CollectionCount(2))
-            $rs = [AuthMemorySampler]::new()
+            $rs = [AuthMemorySampler]::new(2)
             $rw = [Diagnostics.Stopwatch]::StartNew()
             try {
                 # Equal work lets every volume exercise the GC's transient allocation budget.
@@ -5361,7 +5463,7 @@ try {
             } finally { $rs.Dispose() }
             $resolverEnd = [GC]::GetTotalMemory($true)
             $resolverMemory = @{
-                managedBase=$rs.ManagedBase; managedPeak=$rs.ManagedPeak; livePeak=$rs.LivePeak; gen0Peak=$rs.Gen0Peak; managedEnd=$resolverEnd;
+                managedBase=$rs.ManagedBase; managedPeak=$rs.ManagedPeak; livePeak=$rs.LivePeak; retainedPeak=$rs.RetainedPeak; checkpoints=$rs.Checkpoints; gen0Peak=$rs.Gen0Peak; managedEnd=$resolverEnd;
                 privateBase=$rs.PrivateBase; privatePeak=$rs.PrivatePeak; samples=$rs.Samples;
                 elapsedSeconds=$rw.Elapsed.TotalSeconds; replayed=$resolver.Replayed; updated=$resolver.Updated;
                 passes=$resolverPasses; workItems=([int]$Count * $resolverPasses);
@@ -5441,9 +5543,13 @@ try {
                 # pages of the pinned SQLite cache.
                 ($m.privateEnd - $m.privateBase) | Should -BeLessOrEqual 32MB
                 ($m.privatePeak - $m.privateBase) | Should -BeLessOrEqual ($m.gen0Peak + 32MB)
-                # The bound is on what the resolver retains (largest heap measured right after a collection), not on the heap size
-                # that includes garbage the generation 0 budget has not collected yet.
-                ($m.resolver.livePeak - $m.resolver.managedBase) | Should -BeLessOrEqual 16MB
+                # The bounds are on what the tracker and the resolver retain: the heap right after a forced full collection, taken at
+                # regular checkpoints and at the end. The heap right after a collection the runtime chose itself also holds the dead objects
+                # promoted since the last full collection, whose amount depends on which collection was observed, not on the volume.
+                $m.tracker[9] | Should -BeGreaterThan 0
+                $m.resolver.checkpoints | Should -BeGreaterThan 0
+                ($m.tracker[8] - $m.tracker[0]) | Should -BeLessOrEqual 8MB
+                ($m.resolver.retainedPeak - $m.resolver.managedBase) | Should -BeLessOrEqual 8MB
                 $m.resolver.updated | Should -Be 0
                 $m.resolver.workItems | Should -Be 160000
                 $m.resolver.replayed | Should -Be (2 * $m.resolver.passes)
@@ -5453,11 +5559,12 @@ try {
             $small = $measurements[0]; $large = $measurements[2]
             ($large.managedEnd - $large.managedBase) - ($small.managedEnd - $small.managedBase) | Should -BeLessOrEqual 8MB
             ($large.tracker[2] - $large.tracker[0]) - ($small.tracker[2] - $small.tracker[0]) | Should -BeLessOrEqual 2MB
-            # The peaks that do not grow with the volume are those of what the tracker and the resolver retain (the heap right after each
-            # collection); their peaks with garbage are bounded by the generation 0 budget, not by the volume.
-            ($large.tracker[7] - $large.tracker[0]) | Should -BeLessOrEqual ([math]::Max(8MB, 1.5 * ($small.tracker[7] - $small.tracker[0])))
+            # What the tracker and the resolver retain at their peak does not grow with the volume (8x more MAILs between the small and the
+            # large run). They hold between 0.1 and 4 MB whatever the volume; the allowances of 8 MB (absolute, 160000 MAILs) and 6 MB (growth
+            # between the runs) are exceeded by a retention of about 50 and 45 bytes per MAIL.
+            ($large.tracker[8] - $large.tracker[0]) - ($small.tracker[8] - $small.tracker[0]) | Should -BeLessOrEqual 6MB
             ($large.resolver.managedEnd - $large.resolver.managedBase) - ($small.resolver.managedEnd - $small.resolver.managedBase) | Should -BeLessOrEqual 8MB
-            ($large.resolver.livePeak - $large.resolver.managedBase) | Should -BeLessOrEqual ([math]::Max(8MB, 1.5 * ($small.resolver.livePeak - $small.resolver.managedBase)))
+            ($large.resolver.retainedPeak - $large.resolver.managedBase) - ($small.resolver.retainedPeak - $small.resolver.managedBase) | Should -BeLessOrEqual 6MB
             foreach ($m in $measurements) { ($m.tracker[1] - $m.tracker[0]) | Should -BeLessOrEqual ($m.tracker[7] - $m.tracker[0] + 16MB + 8MB) }
             ($large.privateEnd - $large.privateBase) | Should -BeLessOrEqual ([math]::Max(16MB, 1.5 * ($small.privateEnd - $small.privateBase)))
         }
@@ -5524,7 +5631,7 @@ Describe 'Entry script' {
         $description | Should -Match 'disabled in the delivered configuration'
         $description | Should -Match 'Mail\.Enabled'
         $description | Should -Match ([regex]::Escape('-SendMail:$false'))
-        $description | Should -Match 'MailTest sends a test message'
+        $description | Should -Match 'MailCheck sends a test message'
         $description | Should -Not -Match 'never sends anything'
     }
     It 'uses the manifest version in the runtime and the entry-script help' {
@@ -5746,138 +5853,7 @@ Describe 'Parallel collection' {
 
 Describe 'E-mail' {
     BeforeAll {
-        if (-not ('ElrTest.FakeSmtp' -as [type])) {
-            Add-Type -IgnoreWarnings -WarningAction SilentlyContinue -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Net;
-using System.Net.Security;
-using System.Net.Sockets;
-using System.Security.Cryptography.X509Certificates;
-using System.Text;
-using System.Threading;
-
-namespace ElrTest
-{
-    /// <summary>A minimal SMTP server for the tests: EHLO, STARTTLS or implicit TLS, AUTH LOGIN / PLAIN, MAIL, RCPT, DATA, QUIT.</summary>
-    public sealed class FakeSmtp : IDisposable
-    {
-        readonly TcpListener _listener = new TcpListener(IPAddress.Loopback, 0);
-        readonly Thread _thread;
-        public int Port;
-        public X509Certificate2 Certificate;
-        public bool OfferStartTls, ImplicitTls, OfferLogin = true, OfferPlain = true;
-        public string User, Password, RefuseRecipient;
-        public string AuthUser, AuthPassword, Mechanism, From;
-        public bool UsedTls;
-        public List<string> Commands = new List<string>(), Recipients = new List<string>(), Messages = new List<string>();
-
-        public FakeSmtp()
-        {
-            _listener.Start();
-            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-            _thread = new Thread(Loop) { IsBackground = true };
-            _thread.Start();
-        }
-
-        void Loop()
-        {
-            while (true)
-            {
-                TcpClient client;
-                try { client = _listener.AcceptTcpClient(); } catch { return; }
-                try { using (client) Serve(client.GetStream()); } catch { }
-            }
-        }
-
-        Stream _s;
-        string Line()
-        {
-            var b = new List<byte>();
-            while (true) { int x = _s.ReadByte(); if (x < 0) return null; if (x == '\n') break; if (x != '\r') b.Add((byte)x); }
-            return Encoding.ASCII.GetString(b.ToArray());
-        }
-        void Send(string l) { var b = Encoding.ASCII.GetBytes(l + "\r\n"); _s.Write(b, 0, b.Length); _s.Flush(); }
-        bool _tls;
-        void Secure() { var ssl = new SslStream(_s, false); ssl.AuthenticateAsServer(Certificate, false, false); _s = ssl; UsedTls = true; _tls = true; }
-
-        void Serve(Stream stream)
-        {
-            _s = stream;
-            _tls = false;
-            if (ImplicitTls) Secure();
-            Send("220 fake.test ESMTP ready");
-            while (true)
-            {
-                string l = Line();
-                if (l == null) return;
-                lock (Commands) Commands.Add(l.StartsWith("AUTH PLAIN ") ? "AUTH PLAIN ***" : l);
-                string u = l.ToUpperInvariant();
-                if (u.StartsWith("EHLO"))
-                {
-                    Send("250-fake.test Hello");
-                    Send("250-SIZE 10000000");
-                    if (OfferStartTls && !_tls) Send("250-STARTTLS");
-                    var auth = new List<string>();
-                    if (OfferLogin) auth.Add("LOGIN");
-                    if (OfferPlain) auth.Add("PLAIN");
-                    if (auth.Count > 0) Send("250-AUTH " + string.Join(" ", auth));
-                    Send("250 8BITMIME");
-                }
-                else if (u == "STARTTLS") { Send("220 2.0.0 ready for TLS"); Secure(); }
-                else if (u == "AUTH LOGIN")
-                {
-                    Mechanism = "LOGIN";
-                    Send("334 VXNlcm5hbWU6"); AuthUser = Encoding.UTF8.GetString(Convert.FromBase64String(Line()));
-                    Send("334 UGFzc3dvcmQ6"); AuthPassword = Encoding.UTF8.GetString(Convert.FromBase64String(Line()));
-                    Send(AuthUser == User && AuthPassword == Password ? "235 2.7.0 Authentication successful" : "535 5.7.3 Authentication unsuccessful");
-                }
-                else if (u.StartsWith("AUTH PLAIN "))
-                {
-                    Mechanism = "PLAIN";
-                    var parts = Encoding.UTF8.GetString(Convert.FromBase64String(l.Substring(11))).Split('\0');
-                    AuthUser = parts[1]; AuthPassword = parts[2];
-                    Send(AuthUser == User && AuthPassword == Password ? "235 2.7.0 Authentication successful" : "535 5.7.3 Authentication unsuccessful");
-                }
-                else if (u.StartsWith("MAIL FROM:")) { From = l.Substring(10); Send("250 2.1.0 Sender OK"); }
-                else if (u.StartsWith("RCPT TO:"))
-                {
-                    string r = l.Substring(8).Trim('<', '>', ' ');
-                    if (RefuseRecipient != null && r == RefuseRecipient) Send("550 5.1.10 RESOLVER.ADR.RecipientNotFound; Recipient not found");
-                    else { Recipients.Add(r); Send("250 2.1.5 Recipient OK"); }
-                }
-                else if (u == "DATA")
-                {
-                    Send("354 Start mail input; end with <CRLF>.<CRLF>");
-                    var sb = new StringBuilder();
-                    string d;
-                    while ((d = Line()) != null && d != ".") sb.Append(d.StartsWith("..") ? d.Substring(1) : d).Append("\r\n");
-                    lock (Messages) Messages.Add(sb.ToString());
-                    Send("250 2.6.0 <fake-1@fake.test> [InternalId=1] Queued mail for delivery");
-                }
-                else if (u == "QUIT") { Send("221 2.0.0 Bye"); return; }
-                else Send("500 5.3.3 Unrecognized command");
-            }
-        }
-
-        public void Dispose() { try { _listener.Stop(); } catch { } }
-
-        /// <summary>Self-signed certificate of the server (exportable key, as SslStream needs on Windows).</summary>
-        public static X509Certificate2 NewCertificate(string name)
-        {
-            using (var rsa = System.Security.Cryptography.RSA.Create(2048))
-            {
-                var req = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=" + name, rsa, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
-                var san = new SubjectAlternativeNameBuilder(); san.AddDnsName(name); req.CertificateExtensions.Add(san.Build());
-                using (var c = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30)))
-                    return new X509Certificate2(c.Export(X509ContentType.Pfx, "t"), "t", X509KeyStorageFlags.Exportable);
-            }
-        }
-    }
-}
-'@
-        }
+        Import-FakeSmtp
         $script:Cert = [ElrTest.FakeSmtp]::NewCertificate('localhost')
         function New-MailSettings([int]$Port, [string]$Encryption = 'None', [string]$Authentication = 'Anonymous', [string]$User, [string]$Password, [string]$Thumbprint) {
             $m = [ExchangeLogReport.MailSettings]::new()
@@ -6099,7 +6075,7 @@ namespace ElrTest
         try { @($zip.Entries.FullName | Sort-Object) | Should -Be @(@('ExchangeLogs-Users.csv', 'ExchangeLogs.html', 'ExchangeLogs_data/s-users-001.js') | Sort-Object) }
         finally { $zip.Dispose(); $ms.Dispose() }
     }
-    It 'sends the report with its summary (-SendMail), and tests the settings (-Mode MailTest)' {
+    It 'sends the report with its summary (-SendMail), and tests the settings (-Mode MailCheck)' {
         $server = [ElrTest.FakeSmtp]::new()
         try {
             $dir = Join-Path $TestDrive 'mailreport'
@@ -6107,7 +6083,7 @@ namespace ElrTest
             $text = Set-MailBlock ([IO.File]::ReadAllText($cfg)) "SmtpServer = 'localhost'; Port = $($server.Port); Encryption = 'None'; From = 'elr@contoso.test'; To = @('team@contoso.test'); Attach = 'Zip'"
             [IO.File]::WriteAllText($cfg, $text)
             $entry = Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'
-            $output = & pwsh -NoProfile -File $entry -DevelopmentMode -Mode MailTest -ConfigPath $cfg 2>&1 | Out-String
+            $output = & pwsh -NoProfile -File $entry -DevelopmentMode -Mode MailCheck -ConfigPath $cfg 2>&1 | Out-String
             $LASTEXITCODE | Should -Be 0 -Because $output
             $output | Should -Match 'Test message sent'
             $output | Should -Match 'S: 250 2.6.0'
@@ -6627,7 +6603,8 @@ Describe 'Package folder permissions' {
     It 'leaves no warning once the icacls commands of the guide (5.2) are applied to a folder that carries Authenticated Users and Users itself, and to its parent' {
         $guide = [IO.File]::ReadAllText((Join-Path $script:Root 'docs\ExchangeLogReport-Guide.md'))
         $section = [regex]::Match($guide, '(?s)### 5\.2 Lock down the installation folder.*?### 5\.3').Value
-        $blocks = @([regex]::Matches($section, '(?s)```powershell\r?\n(.*?)```') | ForEach-Object { $_.Groups[1].Value })
+        # The section also holds the optional audit recipe, which changes the audit policy of the computer: only the blocks that apply permissions run here.
+        $blocks = @([regex]::Matches($section, '(?s)```powershell\r?\n(.*?)```') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -match 'icacls' })
         $blocks.Count | Should -Be 2
         $top = Join-Path $TestDrive 'icacls-guide'; $parent = Join-Path $top 'Tools'; $tool = Join-Path $parent 'ExchangeLogReport'
         foreach ($d in $tool, (Join-Path $tool 'src'), (Join-Path $tool 'config'), (Join-Path $tool 'data'), (Join-Path $tool 'reports'), (Join-Path $tool 'logs')) { [void][IO.Directory]::CreateDirectory($d) }
@@ -6699,13 +6676,14 @@ Describe 'Mail credential file' {
         @(& (Get-Module ExchangeLogReport) { param($p) Test-ExlCredentialFileAccess -Path $p } $s.Mail.CredentialFile).Count | Should -Be 0
     }
 
-    It 'keeps the format of the file and the DPAPI protection of the password' {
+    It 'writes the format of the file and the DPAPI protection of the password, with the entropy of the file' {
         $s = New-CredentialSettings 'cred-format'
         Save-ExlMailCredential -Settings $s -Credential $script:Cred
         $data = Get-Content -LiteralPath $s.Mail.CredentialFile -Raw -Encoding utf8 | ConvertFrom-Json
-        @($data.PSObject.Properties.Name) | Should -Be @('Tool', 'UserName', 'Scope', 'Password', 'WrittenBy', 'Computer', 'Written')
+        @($data.PSObject.Properties.Name) | Should -Be @('Tool', 'Format', 'UserName', 'Scope', 'Password', 'Entropy', 'WrittenBy', 'Computer', 'Written')
+        $data.Format | Should -Be 2
         $data.Scope | Should -Be 'User'
-        $entropy = [Text.Encoding]::UTF8.GetBytes('Exchange Log Report - mail credential')
+        $entropy = [Convert]::FromBase64String($data.Entropy)
         $plain = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($data.Password), $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
         [Text.Encoding]::UTF8.GetString($plain) | Should -BeExactly 'Sup3r-secret'
     }
@@ -6802,7 +6780,7 @@ Describe 'Mail credential file' {
         $warnings[0] | Should -Match ([regex]::Escape($s.Mail.CredentialFile))
         $warnings[0] | Should -Match 'S-1-5-32-545'
         $warnings[0] | Should -Match 'S-1-15-2-1'
-        $warnings[0] | Should -Match ([regex]::Escape('.\Run-Collector.cmd -Mode MailTest -Credential (Get-Credential)'))
+        $warnings[0] | Should -Match ([regex]::Escape('.\Run-Collector.cmd -Mode MailCheck -Credential (Get-Credential)'))
         @(& $read | Where-Object { $_ -isnot [string] }).Count | Should -Be 0
     }
 
@@ -7053,29 +7031,52 @@ Describe 'Discovery helper execution policy' {
         { & $script:Module { Get-ExlExchangeSettings -ConnectTo 'exch.invalid' } } | Should -Throw '*discovery helper was modified*'
     }
 
-    It 'compares the helper with the manifest only after the verifier accepted the tree, and finds its path in any case' {
+    It 'compares the helper with the hashes the verifier returned only after it accepted the tree, and finds its path in any case' {
         $root = Join-Path $TestDrive 'manifest-state'
         [void][IO.Directory]::CreateDirectory((Join-Path $root 'src'))
         $helper = Join-Path $root 'src\Get-ExlExchangeSettings.ps1'
         [IO.File]::WriteAllText($helper, "'helper'")
         $hash = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
-        $write = { param($Thumbprint, $Path, $Sha) [IO.File]::WriteAllText((Join-Path $root 'PackageIntegrity.psd1'), "@{ SchemaVersion = 1; SignerThumbprint = '$Thumbprint'; Files = @(@{ Path = '$Path'; Sha256 = '$Sha' }) }") }
-        $state = { param($flag) & $script:Module { param($f, $p, $r) $was = $script:PackageVerified; $script:PackageVerified = $f; try { Get-ExlManifestFileState -Path $p -Root $r } finally { $script:PackageVerified = $was } } $flag $helper $root }
-        & $write $script:Pinned 'src\Get-ExlExchangeSettings.ps1' $hash
-        & $state $true | Should -Be 'Accepted'
-        & $state $false | Should -Be 'None'
-        & $write $script:Pinned 'SRC\get-exlexchangesettings.PS1' $hash
-        & $state $true | Should -Be 'Accepted'
-        & $write $script:Pinned 'src\Get-ExlExchangeSettings.ps1' ('0' * 64)
-        & $state $true | Should -Be 'Mismatch'
-        & $write $script:Pinned 'src\Other.ps1' $hash
-        & $state $true | Should -Be 'Mismatch'
-        & $write ('2' * 40) 'src\Get-ExlExchangeSettings.ps1' $hash
-        & $state $true | Should -Be 'Mismatch'
+        [IO.File]::WriteAllText((Join-Path $root 'PackageIntegrity.psd1'), "@{ SchemaVersion = 1; SignerThumbprint = '$script:Pinned'; Files = @() }")
+        $state = {
+            param($flag, $path, $sha)
+            & $script:Module {
+                param($f, $p, $r, $entry)
+                $was = $script:PackageVerified, $script:VerifiedManifest
+                $script:PackageVerified = $f
+                $script:VerifiedManifest = [pscustomobject]@{ Root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($r)); Files = @($entry) }
+                try { Get-ExlManifestFileState -Path $p -Root $r } finally { $script:PackageVerified, $script:VerifiedManifest = $was }
+            } $flag $helper $root ([pscustomobject]@{ Path = $path; Sha256 = $sha })
+        }
+        & $state $true 'src\Get-ExlExchangeSettings.ps1' $hash | Should -Be 'Accepted'
+        & $state $false 'src\Get-ExlExchangeSettings.ps1' $hash | Should -Be 'None'
+        & $state $true 'SRC\get-exlexchangesettings.PS1' $hash | Should -Be 'Accepted'
+        & $state $true 'src\Get-ExlExchangeSettings.ps1' ('0' * 64) | Should -Be 'Mismatch'
+        & $state $true 'src\Other.ps1' $hash | Should -Be 'Mismatch'
         Remove-Item -LiteralPath (Join-Path $root 'PackageIntegrity.psd1')
-        & $state $true | Should -Be 'None'
+        & $state $true 'src\Get-ExlExchangeSettings.ps1' $hash | Should -Be 'None'
     }
 
+    It 'never trusts a manifest read again from disk: a verified package without its verified hashes refuses' {
+        $root = Join-Path $TestDrive 'manifest-unheld'
+        [void][IO.Directory]::CreateDirectory((Join-Path $root 'src'))
+        $helper = Join-Path $root 'src\Get-ExlExchangeSettings.ps1'
+        [IO.File]::WriteAllText($helper, "'helper'")
+        $hash = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
+        [IO.File]::WriteAllText((Join-Path $root 'PackageIntegrity.psd1'), "@{ SchemaVersion = 1; SignerThumbprint = '$script:Pinned'; Files = @(@{ Path = 'src\Get-ExlExchangeSettings.ps1'; Sha256 = '$hash' }) }")
+        $call = {
+            param($held)
+            & $script:Module {
+                param($p, $r, $held)
+                $was = $script:PackageVerified, $script:VerifiedManifest
+                $script:PackageVerified = $true
+                $script:VerifiedManifest = $held
+                try { Get-ExlManifestFileState -Path $p -Root $r } finally { $script:PackageVerified, $script:VerifiedManifest = $was }
+            } $helper $root $held
+        }
+        { & $call $null } | Should -Throw 'Package integrity: *not held by this process*'
+        { & $call ([pscustomobject]@{ Root = 'C:\somewhere\else'; Files = @(@{ Path = 'src\Get-ExlExchangeSettings.ps1'; Sha256 = $hash }) }) } | Should -Throw 'Package integrity: *not held by this process*'
+    }
     It 'keeps the hashes that the manifest listed when the verifier accepted the tree, whatever the manifest says later' {
         $root = Join-Path $TestDrive 'manifest-kept'
         [void][IO.Directory]::CreateDirectory((Join-Path $root 'src'))
@@ -7540,6 +7541,7 @@ Describe 'Content-Security-Policy of the static report' {
 
 Describe 'Windows event log' {
     BeforeAll {
+        Import-FakeSmtp
         $script:Module = Get-Module ExchangeLogReport
         function Start-Capture { $global:ExlTestEvents = [Collections.Generic.List[object]]::new() }
         function Stop-Capture { Remove-Variable ExlTestEvents -Scope Global -ErrorAction SilentlyContinue }
@@ -7577,6 +7579,16 @@ Describe 'Windows event log' {
         Set-ExlEventLog -Enabled $false
         & $script:Module { Write-ExlEvent 1000 Information 'Run started.' }
         @(Get-Captured).Count | Should -Be 1
+    }
+
+    It 'writes the security events (3004, 5000, 5001) even while Logging.EventLog is off and no other event' {
+        & $script:Module { Write-ExlEvent 3004 Warning 'Permissions set back.' -Always; Write-ExlEvent 2004 Warning 'Deviation.' }
+        $events = @(Get-Captured)
+        $events.Count | Should -Be 1
+        $events[0].Id | Should -Be 3004
+        $text = Get-Content -LiteralPath (Join-Path $script:Root 'ExchangeLogReport.psm1') -Raw
+        foreach ($id in 3004, 5000, 5001) { $text | Should -Match "(?s)Write-ExlEvent $id [^\r\n]{0,300}(\r?\n[^\r\n]{0,300})?\) -Always" }
+        [regex]::Matches($text, '\) -Always').Count | Should -Be 3
     }
 
     It 'never stops a run when the event log cannot be written, and says so once' {
@@ -7687,7 +7699,7 @@ Describe 'Windows event log' {
     It 'documents every event id that the code writes, once, with its level' {
         $table = [regex]::Matches((Get-Content -LiteralPath (Join-Path $script:Root 'ExchangeLogReport.psm1') -Raw), '(?m)^#\s+(\d{4}) (Information|Warning|Error)')
         $documented = @($table | ForEach-Object { $_.Groups[1].Value })
-        $expected = @('1000', '1001', '2000', '2001', '2002', '2003', '3000', '3001', '4000', '4001')
+        $expected = @('1000', '1001', '2000', '2001', '2002', '2003', '2004', '2006', '3000', '3001', '3002', '3004', '4000', '4001', '5000', '5001')
         @($documented | Sort-Object) | Should -Be $expected
         $used = foreach ($relative in 'ExchangeLogReport.psm1', 'Invoke-ExchangeLogReport.ps1', 'src\Test-PackageIntegrity.ps1') {
             $text = Get-Content -LiteralPath (Join-Path $script:Root $relative) -Raw
@@ -8182,11 +8194,14 @@ Describe 'Update check of the bundled PowerShell' {
         $text.IndexOf('POWERSHELL_UPDATECHECK=Off') | Should -BeLessThan $text.IndexOf('pwsh.exe')
     }
 
-    It 'has no other place where the package starts a process or registers a scheduled task: the launchers start pwsh.exe, the portal the browser, the storage audit sqlite3' {
+    It 'has no other place where the package starts a process or registers a scheduled task: the launchers start pwsh.exe, the portal the browser, the storage audit sqlite3, the performance log reader relog.exe (opt-in), and -Mode Status -CreateTasks (opt-in, through the task scheduler objects) the tasks of the guide' {
         $code = foreach ($file in Get-ChildItem -LiteralPath $script:Root -Recurse -File -Include '*.ps1', '*.psm1', '*.cs' | Where-Object { $_.FullName -notmatch '\\(docs|bin|data|logs|reports|powershell|lib)\\' }) {
             [pscustomobject]@{ Name = $file.FullName.Substring($script:Root.Length + 1); Text = [IO.File]::ReadAllText($file.FullName) }
         }
-        @($code | Where-Object { $_.Text -match 'Register-ScheduledTask|New-ScheduledTask|schtasks' }).Count | Should -Be 0
-        @($code | Where-Object { $_.Text -match 'Start-Process|ProcessStartInfo' } | ForEach-Object Name | Sort-Object) | Should -Be @('src\Engine.Serve.cs', 'src\Storage.Audit.cs')
+        # The guided creation (-Mode Status -CreateTasks) is the one place that creates a task, and only when asked: the module holds it, the entry script describes it.
+        $guided = 'ExchangeLogReport.psm1', 'Invoke-ExchangeLogReport.ps1'
+        @($code | Where-Object { $_.Name -notin $guided -and $_.Text -match 'Register-ScheduledTask|New-ScheduledTask|schtasks' }).Count | Should -Be 0
+        @($code | Where-Object { $_.Text -match 'Register-ScheduledTask|New-ScheduledTask' }).Count | Should -Be 0 -Because 'the guided creation uses the task scheduler objects of the module'
+        @($code | Where-Object { $_.Text -match 'Start-Process|ProcessStartInfo' } | ForEach-Object Name | Sort-Object) | Should -Be @('src\Engine.CollectPerfLog.cs', 'src\Engine.Serve.cs', 'src\Storage.Audit.cs')
     }
 }

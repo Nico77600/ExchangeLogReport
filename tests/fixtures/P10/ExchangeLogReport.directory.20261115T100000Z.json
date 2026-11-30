@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "takenUtc": "2026-11-15T10:00:00Z",
+  "by": "CONTOSO\\svc-elr",
+  "via": "Exchange Management Shell on EXCH01",
+  "transportRules": [
+    { "guid": "0e5f4a10-3b6c-4d7e-8a9b-1c2d3e4f5a01", "name": "Block executable attachments", "state": "Enabled", "mode": "Enforce", "priority": 0 },
+    { "guid": "1f6a5b21-4c7d-4e8f-9b0c-2d3e4f5a6b02", "name": "Footer for all external mail", "state": "Enabled", "mode": "Enforce", "priority": 1 },
+    { "guid": "3b8c7d43-6e9f-40a1-9d2e-4f5a6b7c8d04", "name": "Quarantine large attachments", "state": "Enabled", "mode": "Enforce", "priority": 2 }
+  ],
+  "sendConnectors": [
+    { "guid": "5b0b1c64-6d63-4a5e-9a64-0a1f6a2d1e01", "name": "To the Internet", "enabled": true, "dnsRouting": true, "smartHosts": [], "addressSpaces": [ "SMTP:*;1" ], "sourceServers": [ "EXCH01", "EXCH02" ] }
+  ],
+  "edgeServers": [
+    { "name": "EDGE01", "fqdn": "edge01.dmz.contoso.example", "addresses": [ "192.0.2.10" ], "site": "PARIS" },
+    { "name": "EDGE02", "fqdn": "edge02.dmz.contoso.example", "addresses": [ "192.0.2.20" ], "site": "LYON" }
+  ]
+}

@@ -39,6 +39,10 @@
 .PARAMETER Destination
     HTML file to write. Default: the Markdown file name with the .html extension.
 
+.PARAMETER HelpFile
+    Report.help.json read for the "Words of the report" chapter (the marker <!-- words-of-the-report --> of the user guide).
+    Default: package\templates\Report.help.json.
+
 .NOTES
     Author  : Nicolas Fabert
     Version : 2.1.0
@@ -48,7 +52,8 @@
 [CmdletBinding()]
 param(
     [string]$Source,
-    [string]$Destination
+    [string]$Destination,
+    [string]$HelpFile
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Source) {
@@ -119,6 +124,16 @@ $front = [regex]::Match($markdown, '(?s)\A---\n(.*?)\n---\n')
 if ($front.Success) {
     foreach ($line in $front.Groups[1].Value -split "`n") { if ($line -match '^\s*(\w+)\s*:\s*(.*)$') { $meta[$Matches[1]] = $Matches[2].Trim() } }
     $markdown = $markdown.Substring($front.Length)
+}
+# "Words of the report": the glossary of the report (package\templates\Report.help.json, the one source of the page and of this guide) is written
+# where the Markdown has the marker below, as a chapter of its own.
+if ($markdown.Contains('<!-- words-of-the-report -->')) {
+    if (-not $HelpFile) { $HelpFile = Join-Path $PSScriptRoot '..\package\templates\Report.help.json' }
+    $terms = (Get-Content -LiteralPath $HelpFile -Raw -Encoding utf8 | ConvertFrom-Json).terms
+    $cell = { param($t) ([string]$t).Replace('|', '\|') }
+    $rows = foreach ($t in $terms) { "| **$(& $cell $t.term)** | $(& $cell $t.definition) |" }
+    $section = "<!-- icon: book -->`n## Words of the report`n`nThe Glossary of the report says the same words, behind the **Glossary** button and behind every word with a dotted line.`n`n| Word | In plain words |`n|---|---|`n" + ($rows -join "`n") + "`n"
+    $markdown = $markdown.Replace('<!-- words-of-the-report -->', $section)
 }
 $html = (ConvertFrom-Markdown -InputObject $markdown).Html
 

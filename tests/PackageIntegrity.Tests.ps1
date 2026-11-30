@@ -80,6 +80,11 @@ BeforeAll {
             [IO.File]::WriteAllText($Path, "# Evidence-only tamper`r`n" + [IO.File]::ReadAllText($Path), [Text.UTF8Encoding]::new($true))
         } else { [IO.File]::AppendAllBytes($Path, [Text.Encoding]::ASCII.GetBytes("`r`n# Evidence-only tamper")) }
     }
+    # The RealSignature cases judge the committed owner signatures: a tree without the committed manifest, or whose manifest was never signed, has none to judge.
+    $script:UnsignedReason = $null
+    $committedManifest = Join-Path $script:Source 'PackageIntegrity.psd1'
+    if (-not (Test-Path -LiteralPath $committedManifest -PathType Leaf)) { $script:UnsignedReason = 'the package has no committed PackageIntegrity.psd1, so it carries no owner signatures to judge' }
+    elseif ([string](Get-AuthenticodeSignature -LiteralPath $committedManifest).Status -ceq 'NotSigned') { $script:UnsignedReason = 'the package manifest is not signed' }
     $script:Template = New-FixtureTemplate
     $manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Template 'PackageIntegrity.psd1')
     $script:Entries = @($manifest.Files)
@@ -101,19 +106,21 @@ Describe 'Signed manifest and verifier' {
         { Invoke-Guard @('Distribution', 'DevelopmentMode') } | Should -Throw -ExpectedMessage '*cannot be combined*'
     }
     It 'inventories exactly the protected files in two lists' {
-        $script:Entries.Count | Should -Be 57
-        @($script:Entries.Path | Select-Object -Unique).Count | Should -Be 57
+        $script:Entries.Count | Should -Be 90
+        @($script:Entries.Path | Select-Object -Unique).Count | Should -Be 90
         foreach ($path in 'Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1',
             'src\Get-ExlExchangeSettings.ps1', 'Run-Collector.cmd', 'Start-Portal.cmd', 'Database-Storage.cmd', 'README.md', 'THIRD-PARTY-NOTICES.md', 'CHANGELOG.md',
-            'LICENSE', 'SECURITY.md', 'product.json', 'templates\Report.template.html', 'templates\Report.template.js', 'docs\ExchangeLogReport-Guide.html', 'docs\ExchangeLogReport-UserGuide.html',
+            'LICENSE', 'SECURITY.md', 'product.json', 'templates\Report.template.html', 'templates\Report.template.js', 'templates\Report.module.devices.js',
+            'templates\Report.module.onboarding.js', 'templates\Report.module.mailstats.js', 'templates\Report.module.chronology.js', 'templates\Report.module.messages.js', 'templates\Report.module.queues.js',
+            'templates\Report.help.json', 'templates\Report.reasons.json', 'docs\ExchangeLogReport-Guide.html', 'docs\ExchangeLogReport-UserGuide.html',
             'sqlite-tools\NOTICE.txt') {
             $script:Entries.Path | Should -Contain $path
         }
         $script:Entries.Path | Should -Not -Contain 'Angular-THIRD-PARTY-LICENSES.txt'
         $sources = @(Get-ChildItem (Join-Path $script:Source 'src') -Filter '*.cs' -File -Recurse)
         $libraries = @(Get-ChildItem (Join-Path $script:Source 'lib\sqlite') -Filter '*.dll' -File -Recurse)
-        @($sources | Where-Object Name -Like 'Engine.*').Count | Should -Be 24
-        @($sources | Where-Object Name -Like 'Storage.*').Count | Should -Be 7
+        @($sources | Where-Object Name -Like 'Engine.*').Count | Should -Be 47
+        @($sources | Where-Object Name -Like 'Storage.*').Count | Should -Be 9
         $libraries.Count | Should -Be 6
         foreach ($file in @($sources) + @($libraries)) {
             $script:Entries.Path | Should -Contain ([IO.Path]::GetRelativePath($script:Source, $file.FullName))
@@ -144,9 +151,15 @@ Describe 'Signed manifest and verifier' {
         Add-Content (Join-Path $script:Fixture 'config\ExchangeLogReport.config.psd1') '# Fictitious customization'
         Set-Content (Join-Path $script:Fixture 'config\ExchangeLogReport.paths.psd1') '@{}'
         Set-Content (Join-Path $script:Fixture 'config\ExchangeLogReport.mail.credential') '{}'
+        Set-Content (Join-Path $script:Fixture 'config\ExchangeLogReport.seal.key') '{}'
+        Set-Content (Join-Path $script:Fixture 'config\ExchangeLogReport.seal.pub') '{}'
+        Set-Content (Join-Path $script:Fixture 'config\ExchangeLogReport.anonymise.key') 'ELR-ANON-KEY-1:AAAA'
+        Set-Content (Join-Path $script:Fixture 'config\.ExchangeLogReport.seal.key.0123456789abcdef0123456789abcdef.tmp') '{}'
         foreach ($folder in 'bin', 'data', 'logs', 'reports') {
             [void][IO.Directory]::CreateDirectory((Join-Path $script:Fixture $folder))
             Set-Content (Join-Path $script:Fixture "$folder\generated.txt") 'generated'
+            [void][IO.Directory]::CreateDirectory((Join-Path $script:Fixture "$folder\tmp"))
+            Set-Content (Join-Path $script:Fixture "$folder\tmp\.report-0123456789abcdef0123456789abcdef.tmp") 'work'
         }
         (Invoke-Guard @('Distribution')).Status | Should -Be 'Valid'
     }
@@ -482,6 +495,24 @@ function Get-TestSignature($Path) {
         [IO.File]::WriteAllText((Join-Path $script:Fixture "src\$name"), 'work')
         { Invoke-Guard } | Should -Throw '*unexpected stable file*'
     }
+
+    It 'lets the verifier ignore directory snapshots written by Discover, and nothing else under config\discovery' {
+        Reset-Fixture
+        $disc = Join-Path $script:Fixture 'config\discovery'
+        [void][IO.Directory]::CreateDirectory($disc)
+        foreach ($good in 'ExchangeLogReport.directory.20261129T211201Z.json', 'ExchangeLogReport.directory.20261129T211201Z.json.tmp') {
+            [IO.File]::WriteAllText((Join-Path $disc $good), '{}')
+            (Invoke-Guard).Status | Should -Be 'Valid (files only)'
+            [IO.File]::Delete((Join-Path $disc $good))
+        }
+        foreach ($bad in 'ExchangeLogReport.directory.20261129T211201Z.json.ps1', 'ExchangeLogReport.directory.bad.json', 'other.json', 'run.ps1') {
+            [IO.File]::WriteAllText((Join-Path $disc $bad), 'work')
+            { Invoke-Guard } | Should -Throw '*unexpected stable file*'
+            [IO.File]::Delete((Join-Path $disc $bad))
+        }
+        [IO.File]::WriteAllText((Join-Path $script:Fixture 'src\ExchangeLogReport.directory.20261129T211201Z.json'), '{}')
+        { Invoke-Guard } | Should -Throw '*unexpected stable file*'
+    }
 }
 
 Describe 'Refusal of the package in the Windows event log' {
@@ -537,6 +568,7 @@ Describe 'Refusal of the package in the Windows event log' {
 }
 Describe 'Owner signatures' -Tag 'RealSignature' {
     It 'requires valid timestamped owner signatures on the six PowerShell files and the manifest' {
+        if ($script:UnsignedReason) { Set-ItResult -Skipped -Because $script:UnsignedReason; return }
         foreach ($name in 'Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1',
             'src\Get-ExlExchangeSettings.ps1', 'PackageIntegrity.psd1') {
             $path = Join-Path $script:Source $name
@@ -548,10 +580,12 @@ Describe 'Owner signatures' -Tag 'RealSignature' {
         }
     }
     It 'accepts the committed package with the real verifier' {
+        if ($script:UnsignedReason) { Set-ItResult -Skipped -Because $script:UnsignedReason; return }
         $result = & (Join-Path $script:Source 'src\Test-PackageIntegrity.ps1') -Root $script:Source
         $result.Status | Should -Be 'Valid (files only)'
     }
     It 'rejects an altered manifest before parsing it' {
+        if ($script:UnsignedReason) { Set-ItResult -Skipped -Because $script:UnsignedReason; return }
         $fixture = Join-Path $TestDrive 'real-signature'
         Copy-Item -LiteralPath $script:Source -Destination $fixture -Recurse
         Remove-Item -LiteralPath (Join-Path $fixture 'bin'), (Join-Path $fixture 'data') -Recurse -Force -ErrorAction SilentlyContinue
@@ -560,6 +594,7 @@ Describe 'Owner signatures' -Tag 'RealSignature' {
         { & (Join-Path $fixture 'src\Test-PackageIntegrity.ps1') -Root $fixture } | Should -Throw -ExpectedMessage '*expected trusted, timestamped owner signature*'
     }
     It 'rejects a cryptographically valid manifest with its timestamp removed' {
+        if ($script:UnsignedReason) { Set-ItResult -Skipped -Because $script:UnsignedReason; return }
         Add-Type -AssemblyName System.Security.Cryptography.Pkcs
         $fixture = Join-Path $TestDrive 'real-timestamp'
         Copy-Item -LiteralPath $script:Source -Destination $fixture -Recurse
@@ -603,7 +638,13 @@ Describe 'Owner signatures' -Tag 'RealSignature' {
         }
         function Stop-Launcher($Process) { if (-not $Process.HasExited) { & "$env:SystemRoot\System32\taskkill.exe" /PID $Process.Id /T /F | Out-Null } }
         $ready = Join-Path $TestDrive 'launcher-ready.json'
-        $database = Join-Path $TestDrive 'launcher-none.sqlite'
+        $database = Join-Path $TestDrive 'launcher-empty.sqlite'
+        if (-not ('ExchangeLogReport.Store' -as [type])) {
+            Import-Module (Join-Path $script:Source 'ExchangeLogReport.psd1') -Force
+            Initialize-ExlEngine -Root $script:Source
+        }
+        $store = [ExchangeLogReport.Store]::new($database, $false, 'synthetic')
+        $store.Dispose()
         $signed = Start-Launcher $package @('-NoBrowser', '-Port', '0', '-DatabasePath', "`"$database`"", '-ReadyFile', "`"$ready`"", '-ReadyFileWithToken') 'signed'
         try {
             $deadline = [datetime]::UtcNow.AddSeconds(120)
@@ -630,7 +671,7 @@ Describe 'Owner signatures' -Tag 'RealSignature' {
             $text = (Get-Content -LiteralPath (Join-Path $TestDrive 'changed.out') -Raw) + (Get-Content -LiteralPath (Join-Path $TestDrive 'changed.err') -Raw)
             $text | Should -Match 'SHA256 mismatch: templates\\Report\.template\.html'
             $text | Should -Match 'The package could not be verified\. Read the message above\.'
-            $text | Should -Not -Match 'Serve \(read-only\)'
+            $text | Should -Not -Match '(Serve|Portal) \(read-only\)'
         } finally { Stop-Launcher $changed }
     }
 }
@@ -645,7 +686,7 @@ Describe 'Launchers and builder' {
             $text.IndexOf('Test-PackageIntegrity.ps1') | Should -BeLessThan $text.LastIndexOf('pwsh.exe')
         }
         [IO.File]::ReadAllText((Join-Path $script:Source 'Run-Collector.cmd')) | Should -Match '"%~dp0Invoke-ExchangeLogReport\.ps1"'
-        [IO.File]::ReadAllText((Join-Path $script:Source 'Start-Portal.cmd')) | Should -Match '"%~dp0Invoke-ExchangeLogReport\.ps1" -Mode Serve %\*'
+        [IO.File]::ReadAllText((Join-Path $script:Source 'Start-Portal.cmd')) | Should -Match '"%~dp0Invoke-ExchangeLogReport\.ps1" -Mode Portal %\*'
         [IO.File]::ReadAllText((Join-Path $script:Source 'Database-Storage.cmd')) | Should -Match '"%~dp0Database-Storage\.ps1" %\*'
         # A refused package says so and, when the window was opened by a double-click, waits for a key so the message can be read.
         $refusal = '-Distribution -SuppressTrustWarning\r\n(?:rem [^\r\n]*\r\n)?if not "%errorlevel%"=="0" \(\r\n  echo The package could not be verified\. Read the message above\.\r\n  more < "%~dp0[A-Za-z-]+\.ps1:Zone\.Identifier" >nul 2>&1 && echo [^\r\n]*Unblock-File\r\n'
@@ -700,7 +741,7 @@ Describe 'Launchers and builder' {
     }
     It 'writes a manifest that the verifier parses, with both lists in a stable order' {
         $text = [IO.File]::ReadAllText((Join-Path $script:Template 'PackageIntegrity.psd1'))
-        $text | Should -Match "(?s)^@\{\r\n    SchemaVersion = 1\r\n    Algorithm = 'SHA256'\r\n    SignerThumbprint = '$($script:Signer)'\r\n    Version = '3\.1\.0'\r\n    Files = @\(.*\r\n    \)\r\n    DistributionFiles = @\(.*\r\n    \)\r\n\}\r\n$"
+        $text | Should -Match "(?s)^@\{\r\n    SchemaVersion = 1\r\n    Algorithm = 'SHA256'\r\n    SignerThumbprint = '$($script:Signer)'\r\n    Version = '3\.2\.0'\r\n    Files = @\(.*\r\n    \)\r\n    DistributionFiles = @\(.*\r\n    \)\r\n\}\r\n$"
         $paths = @($script:Entries.Path)
         $paths | Should -Be @($paths | Sort-Object { $_ } -CaseSensitive)
     }
@@ -715,7 +756,7 @@ Describe 'Documentation standard' {
         $steps = @([regex]::Matches($text, '(?m)^### ([^\n]+)$') | ForEach-Object { $_.Groups[1].Value })
         $steps | Should -Be @('Set up once · 1 to 4', 'A · Recurring reporting · 5 to 7', 'B · Troubleshooting · 5 to 7', 'C · Investigate in the browser · 5 to 7')
         $text | Should -Match 'Nicolas Fabert'
-        $text | Should -Match '\*\*Version:\*\* 3\.1\.0'
+        $text | Should -Match '\*\*Version:\*\* 3\.2\.0'
         $text | Should -Not -Match 'unreleased|experimental|pilot'
         $text.TrimEnd().EndsWith($script:Disclaimer, [StringComparison]::Ordinal) | Should -BeTrue
         $text | Should -Match '(?s)^<p align="center">\s*<picture>.*?prefers-color-scheme: dark.*?</picture>'
@@ -750,7 +791,7 @@ Describe 'Documentation standard' {
         $headings = @([regex]::Matches($text, '(?m)^## ([^\n]+)$') | ForEach-Object { $_.Groups[1].Value })
         $headings | Should -Be @('Requirements', 'Quick start', 'Content', 'Documentation', 'Data handling', 'Disclaimer')
         $text | Should -Match 'Nicolas Fabert'
-        $text | Should -Match '\*\*Version:\*\* 3\.1\.0'
+        $text | Should -Match '\*\*Version:\*\* 3\.2\.0'
         $text.TrimEnd().EndsWith($script:Disclaimer, [StringComparison]::Ordinal) | Should -BeTrue
         $text | Should -Not -Match 'unsigned|experimental|pilot|collector\\|host\\|README\.txt'
         foreach ($match in [regex]::Matches($text, '\[[^\]\n]+\]\(([^)#]+)')) {

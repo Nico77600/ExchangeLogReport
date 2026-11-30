@@ -77,6 +77,7 @@ namespace ExchangeLogReport
         public bool Failed;
         public string User, Ip, MailboxGuid, Instance, Type, Cafe, Software, Version, Mode, Text, RequestId;
         public string Upn;   // MAPI back end: the UPN of the authenticated user (SID evidence)
+        public string Mailbox;   // ActiveSync back end: the address of the mailbox the line opened (SmtpAdrs), read only when its user is a SID
         public string Agent, Device, Error, Access, Needle, Needle2, HasCmd;
     }
 
@@ -93,6 +94,8 @@ namespace ExchangeLogReport
         public bool System;     // User matches Noise.SystemUserPatterns
         public bool Unmerged;   // merged with User, then no longer resolved in this collection (the merge stays)
         public string Ignored;  // the mapping file entry the logs contradict (null: none)
+        public bool Literal;    // resolved to an address kept as logged: no account form is made of it
+        public string RenameFrom;   // the address the rows were merged with, while only a back-end log named the SID, and stronger evidence now names an account
 
         /// <summary>The account the rows of the SID were merged with while it was resolved, for a SID no longer resolved (null otherwise).</summary>
         public string MergedWith { get { return Status != IdentityMap.Resolved && AppliedMs != null ? User : null; } }
@@ -104,24 +107,37 @@ namespace ExchangeLogReport
     /// same account (same bare name, same domain when both have one), and the kinds must agree with each other; any disagreement makes the SID
     /// ambiguous: it stays as logged. The anchor kind (the account's own ActiveSync, OWA or ECP lines) resolves at once; the mapi-backend kind
     /// (a join of the back end with the front end) resolves alone only when its lines span two days at least, or with a mapping file entry that
-    /// names the same account. The manual mapping file ranks last and never overrides the logs. Resolution takes effect in two steps: the
+    /// names the same account. The eas-mailbox kind (the address the ActiveSync back end logs next to the SID) and the ews-backend kind (the
+    /// address the EWS back end logs for the same request) rank after both: they are used only when no other log evidence names the SID, only
+    /// when every line of both gives the same address, and they never make a SID ambiguous against the stronger kinds.
+    /// The manual mapping file ranks last and never overrides the anchor and mapi-backend evidence; a file entry wins over the address kinds without
+    /// being reported as contradicted. Resolution takes effect in two steps: the
     /// collection writes the requests of the SIDs resolved when it started under their account (Freeze), and its evidence is applied to the
     /// stored rows by the pass at its end, once every file's evidence is in.
     /// </summary>
     sealed class IdentityMap
     {
         public const string Resolved = "resolved", Ambiguous = "ambiguous", Unresolved = "unresolved";
-        public const string Anchor = "anchor", MapiBackEnd = "mapi-backend", File = "file";
+        public const string Anchor = "anchor", MapiBackEnd = "mapi-backend", EasMailbox = "eas-mailbox", EwsBackEnd = "ews-backend", File = "file";
+        /// <summary>
+        /// What a SID named only by eas-mailbox or ews-backend evidence resolves to. true: the address as logged; its rows merge only with the rows stored under
+        /// exactly that address, and stronger evidence later moves them to the account. false: the account the bare-name rule gives ("sam@suffix"
+        /// to the known "domain\sam"), which is wrong when another account has that name.
+        /// </summary>
+        static readonly bool EasMailboxKeepsAddress = true;
         /// <summary>Prefix of a hint: the account the ActiveSync back end logged for a device the front end saw under the SID (never used to merge).</summary>
         public const string EasBackEnd = "eas-backend";
         const string DaysKind = "days";
         static readonly string[] LogKinds = { Anchor, MapiBackEnd };
-        internal static readonly string[] Kinds = { Anchor, MapiBackEnd, File };
+        internal static readonly string[] Kinds = { Anchor, MapiBackEnd, EasMailbox, EwsBackEnd, File };
+        /// <summary>The kinds that name an address as logged, ranked after the others: eas-mailbox, then ews-backend. Together they must name one address.</summary>
+        static readonly string[] AddressKinds = { EasMailbox, EwsBackEnd };
         public const int MaxNames = 8, MaxHints = 4;
         const long DayMs = 86400000L;
 
         readonly Dictionary<string, IdentityEntry> _entries = new Dictionary<string, IdentityEntry>(StringComparer.Ordinal);
         Dictionary<string, string> _frozen = new Dictionary<string, string>(StringComparer.Ordinal);   // SID -> account when the collection started (null: system account)
+        HashSet<string> _frozenLiteral = new HashSet<string>(StringComparer.Ordinal);   // the SIDs of _frozen that resolved to an address kept as logged
         readonly Func<string, string> _canonical;
         readonly Func<string, bool> _system;
 
@@ -154,10 +170,19 @@ namespace ExchangeLogReport
         public void Freeze()
         {
             var frozen = new Dictionary<string, string>(StringComparer.Ordinal);
+            var literal = new HashSet<string>(StringComparer.Ordinal);
             foreach (var e in _entries.Values)
-                if (e.Status == Resolved && e.User != null) frozen[e.Sid] = e.System ? null : e.User;
+                if (e.Status == Resolved && e.User != null)
+                {
+                    frozen[e.Sid] = e.System ? null : e.User;
+                    if (e.Literal) literal.Add(e.Sid);
+                }
             _frozen = frozen;
+            _frozenLiteral = literal;
         }
+
+        /// <summary>The SID resolved to an address kept as logged (Freeze): the account of its rows is that address, not an account form of it.</summary>
+        public bool IsLiteral(string sid) { return _frozenLiteral.Contains(sid); }
 
         /// <summary>Lines of one kind of evidence (first and last time) that pair the SID with a name (lower case, as logged); re-evaluates the SID.</summary>
         public void Add(string sid, string kind, string name, long lines, long first, long last, long now)
@@ -168,10 +193,13 @@ namespace ExchangeLogReport
             Dictionary<string, long> names;
             if (!e.Names.TryGetValue(kind, out names)) { names = new Dictionary<string, long>(StringComparer.Ordinal); e.Names[kind] = names; }
             long n;
-            if (!names.TryGetValue(name, out n) && names.Count >= MaxNames) return;
+            bool known = names.TryGetValue(name, out n);
+            if (!known && names.Count >= MaxNames) return;
             names[name] = n + lines;
             Span(e, first, last);
-            if (kind != Anchor && kind != File)
+            // A further line with an address already recorded only counts: it changes no verdict, and the back end logs one such line per token request.
+            if (known && (kind == EasMailbox || kind == EwsBackEnd)) { e.Dirty = true; return; }
+            if (kind == MapiBackEnd)
             {
                 long d0 = first / DayMs, d1 = last / DayMs;
                 long[] days;
@@ -252,6 +280,48 @@ namespace ExchangeLogReport
         }
 
         /// <summary>
+        /// The one address the back-end logs name for the SID (the ActiveSync back end, then the EWS back end, together); null when none, or when
+        /// the lines give more than one: two addresses, from one kind or from two, are no evidence at all.
+        /// </summary>
+        public static string BackEndAddress(IdentityEntry e)
+        {
+            string address = null;
+            foreach (var kind in AddressKinds)
+            {
+                Dictionary<string, long> names;
+                if (!e.Names.TryGetValue(kind, out names)) continue;
+                foreach (var name in names.Keys)
+                {
+                    if (address == null) address = name;
+                    else if (!string.Equals(address, name, StringComparison.Ordinal)) return null;
+                }
+            }
+            return address;
+        }
+
+        /// <summary>The rows of the SID were merged with an address a back-end log named, as logged.</summary>
+        static bool MergedWithAddress(IdentityEntry e)
+        {
+            if (e.AppliedMs == null || e.User == null || e.User.IndexOf('@') <= 0 || e.User.IndexOf('\\') >= 0) return false;
+            foreach (var kind in AddressKinds)
+            {
+                Dictionary<string, long> names;
+                if (e.Names.TryGetValue(kind, out names) && names.ContainsKey(e.User)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The SID still needs evidence: no stronger evidence, no mapping file entry and no address resolved it, and it is not ambiguous. The EWS
+        /// back end is read for the requests of such a SID only.
+        /// </summary>
+        public bool NeedsEvidence(string sid)
+        {
+            IdentityEntry e;
+            return _entries.TryGetValue(sid, out e) && e.Status == Unresolved;
+        }
+
+        /// <summary>
         /// The status and account of a SID from its evidence. A SID whose rows were merged with an account keeps that account (MergedWith) when
         /// later evidence makes it ambiguous or unresolved: the merge is not undone, and Unmerged marks the change for the collection log.
         /// </summary>
@@ -273,6 +343,7 @@ namespace ExchangeLogReport
             Dictionary<string, long> file;
             string manual = e.Names.TryGetValue(File, out file) && file.Count > 0 ? Pick(file) : null;
             string status, user = null;
+            bool literal = false;
             e.Ignored = null;
             if (ambiguous) { status = Ambiguous; if (manual != null) e.Ignored = manual; }
             else if (best != null)
@@ -283,8 +354,15 @@ namespace ExchangeLogReport
                 else status = Unresolved;
             }
             else if (manual != null) { status = Resolved; user = manual; }
-            else status = Unresolved;
-            if (user != null) user = _canonical(user);
+            else
+            {
+                // The weakest log evidence: considered only when no other kind names the SID. Several addresses are no evidence at all.
+                string address = BackEndAddress(e);
+                if (address != null) { status = Resolved; user = address; literal = EasMailboxKeepsAddress; }
+                else status = Unresolved;
+            }
+            if (user != null && !literal) user = _canonical(user);
+            if (status == Resolved && user != null && !string.Equals(user, e.User, StringComparison.Ordinal) && MergedWithAddress(e)) e.RenameFrom = e.User;
             if (status != Resolved && e.AppliedMs != null && e.User != null)
             {
                 // Rows already merged with e.User stay with it.
@@ -294,10 +372,11 @@ namespace ExchangeLogReport
                 e.Dirty = true;
                 return;
             }
-            if (status == e.Status && string.Equals(user, e.User, StringComparison.Ordinal)) return;
+            if (status == e.Status && string.Equals(user, e.User, StringComparison.Ordinal)) { e.Literal = literal; return; }
             if (status == Resolved) { e.ResolvedMs = now; e.AppliedMs = null; }
             e.Status = status;
             e.User = user;
+            e.Literal = literal;
             e.System = user != null && _system(user);
             e.Dirty = true;
         }
@@ -373,10 +452,13 @@ namespace ExchangeLogReport
         }
     }
 
-    /// <summary>The evidence one HttpProxy file gives for one SID (parse thread): names paired with it by the anchor, accounts its device reported.</summary>
+    /// <summary>
+    /// The evidence one file gives for one SID (parse thread): names paired with it by the anchor, accounts its device reported, addresses the
+    /// ActiveSync back end logged next to it (Addresses), addresses the EWS back end logged for its requests (EwsAddresses).
+    /// </summary>
     sealed class FileEvidence
     {
-        public Dictionary<string, long> Names, Hints;
+        public Dictionary<string, long> Names, Hints, Addresses, EwsAddresses;
         public long FirstMs = long.MaxValue, LastMs;
     }
 
@@ -440,7 +522,12 @@ namespace ExchangeLogReport
         {
             if (user == null) return null;
             string resolved;
-            if (maybeSid && _identities.TryResolve(user, out resolved)) user = resolved;
+            if (maybeSid && _identities.TryResolve(user, out resolved))
+            {
+                // An address a back-end log named is the account of the SID's rows as logged, whatever account the bare name matches.
+                if (_identities.IsLiteral(user)) return resolved;
+                user = resolved;
+            }
             if (user.IndexOf('\\') >= 0) { LearnAccount(user); return user; }
             string canon;
             return _accounts.TryGetValue(Identity.Bare(user), out canon) && canon != null ? canon : user;
@@ -579,12 +666,16 @@ namespace ExchangeLogReport
         {
             if (_store.ReadOnly) return;
             if (_identities == null) { ClearEvidenceScan(); return; }
-            ContinueEvidenceScan();
+            long used = ContinueEvidenceScan();
+            ContinueEasEvidenceScan(used);
             ApplyResolvedIdentities();
             _identities.Freeze();
         }
 
         const string EvidenceScanKey = "identity_evidence_scan", EvidenceCursorKey = "identity_evidence_scan_cursor";
+        // The second scan, over the ActiveSync back-end files: its metadata value is the version of the scan that was completed.
+        const string EasScanKey = "identity_evidence_scan_eas", EasCursorKey = "identity_evidence_scan_eas_cursor";
+        const int EasScanVersion = 1;
 
         string StoredMetadata(string key)
         {
@@ -597,15 +688,17 @@ namespace ExchangeLogReport
 
         void ClearEvidenceScan()
         {
-            using (var c = _store.Command("SELECT COUNT(*) FROM metadata WHERE key IN (@a,@b);"))
+            using (var c = _store.Command("SELECT COUNT(*) FROM metadata WHERE key IN (@a,@b,@c,@d);"))
             {
                 c.Parameters.AddWithValue("@a", EvidenceScanKey); c.Parameters.AddWithValue("@b", EvidenceCursorKey);
+                c.Parameters.AddWithValue("@c", EasScanKey); c.Parameters.AddWithValue("@d", EasCursorKey);
                 if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) == 0) return;
             }
             using (var tx = _store.Begin())
-            using (var c = _store.Command("DELETE FROM metadata WHERE key IN (@a,@b);", tx))
+            using (var c = _store.Command("DELETE FROM metadata WHERE key IN (@a,@b,@c,@d);", tx))
             {
                 c.Parameters.AddWithValue("@a", EvidenceScanKey); c.Parameters.AddWithValue("@b", EvidenceCursorKey);
+                c.Parameters.AddWithValue("@c", EasScanKey); c.Parameters.AddWithValue("@d", EasCursorKey);
                 c.ExecuteNonQuery();
                 tx.Commit();
             }
@@ -653,25 +746,25 @@ namespace ExchangeLogReport
         /// retention, are skipped. The scan is not started when no SID stored is unresolved, and ends when every file is done or every SID stored is
         /// resolved (metadata identity_evidence_scan); the position and the evidence gathered are written in one transaction.
         /// </summary>
-        void ContinueEvidenceScan()
+        long ContinueEvidenceScan()
         {
-            if (StoredMetadata(EvidenceScanKey) != null) return;
+            if (StoredMetadata(EvidenceScanKey) != null) return 0;
             var scan = EvidenceScan.Parse(StoredMetadata(EvidenceCursorKey));
             Func<bool> needed = () => _identities.Entries.Any(e => e.Status == IdentityMap.Unresolved && e.Lines > 0);
             if (scan == null)
             {
                 long bound;
                 using (var c = _store.Command("SELECT COALESCE(MAX(id),0) FROM source_file;")) bound = Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture);
-                if (bound == 0 || !needed()) { SaveEvidenceScan(null); return; }
+                if (bound == 0 || !needed()) { SaveEvidenceScan(null); return 0; }
                 scan = new EvidenceScan { Bound = bound, BeforeMs = _o.NowMs };
             }
             else if (!needed())
             {
                 SaveEvidenceScan(null);
                 _messages.Add("INFO|Identities: evidence scan of the lines already collected ended: every SID stored is resolved or ambiguous.");
-                return;
+                return 0;
             }
-            if (_planned == null) return;
+            if (_planned == null) return 0;
             var folders = _planned.Where(j => string.Equals(j.Kind, "HttpProxy", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(j.Folder)).ToList();
             var files = new List<Tuple<long, string, string, long, long>>();
             using (var c = _store.Command("SELECT id, server, path, offset, COALESCE(last_write_ms,0) FROM source_file WHERE kind='HttpProxy' AND offset > 0 AND id <= @b ORDER BY id;"))
@@ -720,6 +813,87 @@ namespace ExchangeLogReport
                 read, lines, bytes / 1048576.0, clock.Elapsed.TotalSeconds, missing, failed,
                 complete ? "the evidence scan is complete" : left.ToString(CultureInfo.InvariantCulture) + " file(s) left for the next collections" + (held.Count > 0 ? " (log folder not found on " + string.Join(", ", held) + ")" : ""),
                 _identities.Entries.Count(e => e.Status == IdentityMap.Resolved && e.Lines > 0), _identities.Entries.Count(e => e.Status == IdentityMap.Unresolved), _identities.Entries.Count(e => e.Status == IdentityMap.Ambiguous)));
+            return bytes;
+        }
+
+        /// <summary>
+        /// The ActiveSync back-end files collected before the evidence of the address they log next to a SID was read (the files known when the scan
+        /// started, up to their stored read position, lines logged before that start) are read again for that evidence only. The same bounds as the
+        /// first scan, with what it left of Collection.EvidenceRescanMBPerRun: in source_file order, one position per server, the file that crosses the
+        /// budget read whole, the files of a folder the plan did not find kept for a collection that finds it, the files older than the detail
+        /// retention skipped. It is not started when no SID stored is unresolved, and it ends when every file is done or every SID stored is resolved
+        /// or ambiguous. Metadata identity_evidence_scan_eas holds the version of the scan completed; a database with no file read has nothing to read.
+        /// </summary>
+        void ContinueEasEvidenceScan(long usedBytes)
+        {
+            long done;
+            string stored = StoredMetadata(EasScanKey);
+            if (stored != null && long.TryParse(stored, NumberStyles.Integer, CultureInfo.InvariantCulture, out done) && done >= EasScanVersion) return;
+            long budget = Math.Max(0, _o.EvidenceRescanBytesPerRun);
+            Func<bool> needed = () => _identities.Entries.Any(e => e.Status == IdentityMap.Unresolved && e.Lines > 0);
+            var scan = EvidenceScan.Parse(StoredMetadata(EasCursorKey));
+            if (scan == null)
+            {
+                long bound;
+                using (var c = _store.Command("SELECT COALESCE(MAX(id),0) FROM source_file;")) bound = Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture);
+                if (bound == 0 || !needed()) { SaveEvidenceScan(null, EasScanKey, EasCursorKey, EasScanVersion.ToString(CultureInfo.InvariantCulture)); return; }
+                scan = new EvidenceScan { Bound = bound, BeforeMs = _o.NowMs };
+            }
+            else if (!needed())
+            {
+                SaveEvidenceScan(null, EasScanKey, EasCursorKey, EasScanVersion.ToString(CultureInfo.InvariantCulture));
+                _messages.Add("INFO|Identities: evidence scan of the ActiveSync back-end lines already collected ended: every SID stored is resolved or ambiguous.");
+                return;
+            }
+            if (_planned == null || (usedBytes > 0 && usedBytes >= budget)) return;
+            budget -= usedBytes;
+            var folders = _planned.Where(j => string.Equals(j.Kind, "EasBackEnd", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(j.Folder)).ToList();
+            if (folders.Count == 0) return;   // the source is off: the files wait for a collection that reads it
+            var files = new List<Tuple<long, string, string, long, long>>();
+            using (var c = _store.Command("SELECT id, server, path, offset, COALESCE(last_write_ms,0) FROM source_file WHERE kind='EasBackEnd' AND offset > 0 AND id <= @b ORDER BY id;"))
+            {
+                c.Parameters.AddWithValue("@b", scan.Bound);
+                using (var r = c.ExecuteReader())
+                    while (r.Read()) files.Add(Tuple.Create(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetInt64(4)));
+            }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var memo = new Memo { Days = new DayCache(_o.Zone) };
+            var held = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            long lines = 0, bytes = 0;
+            int read = 0, missing = 0, failed = 0, left = 0;
+            bool full = false;
+            foreach (var f in files)
+            {
+                long id = f.Item1; string server = f.Item2, path = f.Item3;
+                if (id <= scan.DoneOf(server)) continue;
+                var job = folders.FirstOrDefault(j => string.Equals(j.Server, server, StringComparison.OrdinalIgnoreCase) && Under(path, j.Folder));
+                bool eligible = job != null && f.Item5 >= _o.DetailCutoffMs;
+                if (full || held.Contains(server)) { if (eligible) left++; continue; }
+                if (!eligible) { scan.Done[server] = id; continue; }
+                if (!job.FolderFound) { held.Add(server); left++; continue; }
+                if (read > 0 && bytes >= budget) { full = true; left++; continue; }
+                if (!File.Exists(path)) { missing++; scan.Done[server] = id; continue; }
+                var c = new ParseContext("EasBackEnd", 0)
+                {
+                    Result = new FileResult { Server = server, Kind = "EasBackEnd", Path = path }, Server = server, Path = path, StartOffset = 0,
+                    EvidenceOnly = true, EvidenceLimit = f.Item4, EvidenceBeforeMs = scan.BeforeMs, Split = memo.Split, Memo = memo, Days = memo.Days
+                };
+                try { ParseEasBackEnd(c); }
+                catch (IOException) { failed++; scan.Done[server] = id; continue; }
+                catch (UnauthorizedAccessException) { failed++; scan.Done[server] = id; continue; }
+                memo.Trim();
+                read++; lines += c.Result.Lines; bytes += f.Item4;
+                MergeEvidence(c);
+                scan.Done[server] = id;
+            }
+            bool complete = left == 0 || !needed();
+            SaveEvidenceScan(complete ? null : scan, EasScanKey, EasCursorKey, EasScanVersion.ToString(CultureInfo.InvariantCulture));
+            if (read + missing + failed == 0 && complete) return;
+            _messages.Add("INFO|" + string.Format(CultureInfo.InvariantCulture,
+                "Identities: evidence read again from {0} ActiveSync back-end file(s) already collected ({1:N0} lines, {2:N1} MB, {3:0.0} s; {4} no longer on disk, {5} unreadable); {6}; {7} SID(s) resolved, {8} unresolved, {9} ambiguous",
+                read, lines, bytes / 1048576.0, clock.Elapsed.TotalSeconds, missing, failed,
+                complete ? "the evidence scan is complete" : left.ToString(CultureInfo.InvariantCulture) + " file(s) left for the next collections" + (held.Count > 0 ? " (log folder not found on " + string.Join(", ", held) + ")" : ""),
+                _identities.Entries.Count(e => e.Status == IdentityMap.Resolved && e.Lines > 0), _identities.Entries.Count(e => e.Status == IdentityMap.Unresolved), _identities.Entries.Count(e => e.Status == IdentityMap.Ambiguous)));
         }
 
         static bool Under(string path, string folder)
@@ -733,6 +907,12 @@ namespace ExchangeLogReport
         /// logged and leaves the identities to the next write; the next collection reads the same files again.
         /// </summary>
         void SaveEvidenceScan(EvidenceScan scan)
+        {
+            SaveEvidenceScan(scan, EvidenceScanKey, EvidenceCursorKey, _o.NowMs.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>The same for the scan whose keys are given: doneValue is written under doneKey when the scan is complete.</summary>
+        void SaveEvidenceScan(EvidenceScan scan, string doneKey, string cursorKey, string doneValue)
         {
             List<IdentityEntry> flushed = null;
             using (var writer = new Writer(_store))
@@ -748,12 +928,12 @@ namespace ExchangeLogReport
                             flushed = FlushIdentities();
                             using (var c = _store.Command("INSERT INTO metadata(key,value) VALUES(@k,@v) ON CONFLICT(key) DO UPDATE SET value=excluded.value;", tx))
                             {
-                                c.Parameters.AddWithValue("@k", scan == null ? EvidenceScanKey : EvidenceCursorKey);
-                                c.Parameters.AddWithValue("@v", scan == null ? _o.NowMs.ToString(CultureInfo.InvariantCulture) : scan.ToString());
+                                c.Parameters.AddWithValue("@k", scan == null ? doneKey : cursorKey);
+                                c.Parameters.AddWithValue("@v", scan == null ? doneValue : scan.ToString());
                                 c.ExecuteNonQuery();
                             }
                             if (scan == null)
-                                using (var c = _store.Command("DELETE FROM metadata WHERE key=@k;", tx)) { c.Parameters.AddWithValue("@k", EvidenceCursorKey); c.ExecuteNonQuery(); }
+                                using (var c = _store.Command("DELETE FROM metadata WHERE key=@k;", tx)) { c.Parameters.AddWithValue("@k", cursorKey); c.ExecuteNonQuery(); }
                             tx.Commit();
                         }
                         catch (Exception ex)
@@ -817,6 +997,26 @@ namespace ExchangeLogReport
             d[key] = n + 1;
         }
 
+        /// <summary>An address a back-end log names for the SID: ews false, the ActiveSync back end (eas-mailbox); true, the EWS back end (ews-backend).</summary>
+        static void AddFileAddress(ParseContext c, string sid, string address, long t, bool ews = false)
+        {
+            if (c.Evidence == null) c.Evidence = new Dictionary<string, FileEvidence>(StringComparer.Ordinal);
+            FileEvidence e;
+            if (!c.Evidence.TryGetValue(sid, out e))
+            {
+                if (c.Evidence.Count >= FileEvidenceSids) return;
+                e = new FileEvidence();
+                c.Evidence[sid] = e;
+            }
+            if (t < e.FirstMs) e.FirstMs = t;
+            if (t > e.LastMs) e.LastMs = t;
+            var d = ews ? (e.EwsAddresses ?? (e.EwsAddresses = new Dictionary<string, long>(StringComparer.Ordinal)))
+                        : (e.Addresses ?? (e.Addresses = new Dictionary<string, long>(StringComparer.Ordinal)));
+            long n;
+            if (!d.TryGetValue(address, out n) && d.Count >= IdentityMap.MaxNames) return;
+            d[address] = n + 1;
+        }
+
         /// <summary>Apply thread: the evidence of a file into the identity map (it takes effect at the end of the collection).</summary>
         void MergeEvidence(ParseContext c)
         {
@@ -825,6 +1025,8 @@ namespace ExchangeLogReport
             foreach (var kv in c.Evidence)
             {
                 if (kv.Value.Names != null) foreach (var n in kv.Value.Names) _identities.Add(kv.Key, IdentityMap.Anchor, n.Key, n.Value, kv.Value.FirstMs, kv.Value.LastMs, now);
+                if (kv.Value.Addresses != null) foreach (var a in kv.Value.Addresses) _identities.Add(kv.Key, IdentityMap.EasMailbox, a.Key, a.Value, kv.Value.FirstMs, kv.Value.LastMs, now);
+                if (kv.Value.EwsAddresses != null) foreach (var a in kv.Value.EwsAddresses) _identities.Add(kv.Key, IdentityMap.EwsBackEnd, a.Key, a.Value, kv.Value.FirstMs, kv.Value.LastMs, now);
                 if (kv.Value.Hints != null) foreach (var h in kv.Value.Hints) _identities.Hint(kv.Key, h.Key, h.Value, kv.Value.FirstMs, kv.Value.LastMs);
             }
             c.Evidence = null;
@@ -834,6 +1036,7 @@ namespace ExchangeLogReport
         void ObserveSid(AccessRecord r)
         {
             _identities.Observe(r.User, r.TimeMs);
+            IndexEwsRequest(r);
             if (r.DeviceId == null || !string.Equals(r.Protocol, "Eas", StringComparison.OrdinalIgnoreCase)) return;
             string known;
             if (!_sidDevices.TryGetValue(r.DeviceId, out known)) { if (_sidDevices.Count < SidIndexMax) _sidDevices[r.DeviceId] = r.User; }
@@ -918,7 +1121,7 @@ namespace ExchangeLogReport
                 {
                     foreach (var e in work)
                     {
-                        string target = CanonicalName(e.User);
+                        string target = e.Literal ? e.User : CanonicalName(e.User);
                         bool system = IsSystemIdentity(target), stored = false;
                         var counts = new RenameCounts();
                         using (var tx = _store.Begin())
@@ -941,11 +1144,18 @@ namespace ExchangeLogReport
                                             foreach (var form in OtherForms(tx, target)) RenameUser(tx, form, target, false, counts);
                                     }
                                 }
+                                // The rows merged with the address a back-end log named follow the account that stronger evidence now names.
+                                if (e.RenameFrom != null && !system && !string.Equals(e.RenameFrom, target, StringComparison.Ordinal))
+                                {
+                                    RenameUser(tx, e.RenameFrom, target, false, counts);
+                                    stored = true;
+                                }
                                 e.User = target;
                                 e.System = system;
                                 e.AppliedMs = now;
                                 FlushIdentity(e);
                                 tx.Commit();
+                                e.RenameFrom = null;
                             }
                             catch (Exception ex)
                             {
@@ -1837,8 +2047,10 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 iUser = m.Index("cs-username"); iAgent = m.Index("cs(User-Agent)"); iStatus = m.Index("sc-status"); iTaken = m.Index("time-taken");
             };
             if (c.Map.Load(c.Fields)) bind();
+            string lastRaw = null, lastMailbox = null;
             foreach (var line in LogReader.Lines(c.Path, offset, c.Memo != null ? c.Memo.Read : null))
             {
+                if (c.EvidenceOnly && offset >= c.EvidenceLimit) break;
                 offset = line.NextOffset;
                 c.Result.Lines++;
                 if (line.Length == 0) { Noise(c, line.Oversized ? LogLine.TooLong : "Empty line", 1); continue; }
@@ -1862,10 +2074,17 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 if (why != null) { Noise(c, why, 1); continue; }
                 c.Result.Kept++;
                 string query = c.Split.Get(iQuery) ?? "";
+                int logAt = query.IndexOf("Log=", StringComparison.OrdinalIgnoreCase);
+                // The mailbox the server opened for a token request: it logs the SID as the user and the address in SmtpAdrs.
+                string mailbox = logAt >= 0 && _o.ResolveSids && SidForm(user) ? EasMailboxOf(query, logAt + 4, ref lastRaw, ref lastMailbox) : null;
+                if (c.EvidenceOnly)
+                {
+                    if (mailbox != null && t < c.EvidenceBeforeMs) AddFileAddress(c, user, mailbox, t);
+                    continue;
+                }
                 string queryCmd = Identity.QueryValue(query, "Cmd");
                 string cmd = queryCmd ?? c.Split.Get(iMethod) ?? "?";
                 string error = null, access = null, version = null;
-                int logAt = query.IndexOf("Log=", StringComparison.OrdinalIgnoreCase);
                 if (logAt >= 0)
                     foreach (Match m in EasLogToken.Matches(query.Substring(logAt + 4)))
                     {
@@ -1880,15 +2099,92 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 c.BackEnd.Add(new BackEndLine
                 {
                     T = t, User = user, Agent = agent, Device = Identity.QueryValue(query, "DeviceId"), Type = cmd, Error = error, Access = access, Version = version,
-                    Status = status, Ms = c.Split.GetLong(iTaken, 0), Needle = c.Split.Get(iDate) + " " + c.Split.Get(iTime) + " ",
+                    Mailbox = mailbox, Status = status, Ms = c.Split.GetLong(iTaken, 0), Needle = c.Split.Get(iDate) + " " + c.Split.Get(iTime) + " ",
                     Needle2 = queryCmd != null ? "Cmd=" + cmd : c.Split.Get(iStem)
                 });
             }
             return offset;
         }
 
+        /// <summary>
+        /// The address of the SmtpAdrs token of a "Log=" parameter (the text of the query from `from`), lower case, or null when there is none or it is
+        /// not a well-formed address. The value is URL-encoded and runs up to the next "_Key:" token: it may hold underscores, and a colon inside
+        /// a value is encoded, so the next key cannot be mistaken for part of the address. The last value read is reused for the same text.
+        /// </summary>
+        static string EasMailboxOf(string query, int from, ref string lastRaw, ref string lastAddress)
+        {
+            int end = query.IndexOf('&', from);
+            if (end < 0) end = query.Length;
+            int at = from;
+            while (true)
+            {
+                at = at < end ? query.IndexOf("SmtpAdrs:", at, end - at, StringComparison.OrdinalIgnoreCase) : -1;
+                if (at < 0) return null;
+                if (at == from || query[at - 1] == '_') break;
+                at += 9;
+            }
+            int start = at + 9, p = start;
+            while (p < end)
+            {
+                if (query[p] == '_')
+                {
+                    int q = p + 1;
+                    while (q < end && char.IsAsciiLetterOrDigit(query[q])) q++;
+                    if (q > p + 1 && q < end && query[q] == ':') break;
+                }
+                p++;
+            }
+            int length = p - start;
+            if (length == 0 || length > 3 * MaxAddressLength) return null;
+            if (lastRaw != null && lastRaw.Length == length && string.CompareOrdinal(query, start, lastRaw, 0, length) == 0) return lastAddress;
+            lastRaw = query.Substring(start, length);
+            // Lower-casing a character outside ASCII can give an ASCII letter: such a value is refused before it is lower-cased.
+            string address = Uri.UnescapeDataString(lastRaw);
+            lastAddress = address.All(ch => ch < 128) && WellFormedAddress(address = address.ToLowerInvariant()) ? address : null;
+            return lastAddress;
+        }
+
+        const int MaxAddressLength = 254;
+
+        /// <summary>
+        /// A mail address in lower case that is safe to keep as the name of an account: ASCII letters, digits and ". _ + ' -" in the local part (at most
+        /// 64 characters, no leading, trailing or doubled dot), dot-separated labels of letters, digits and hyphens in the domain, at least two of them.
+        /// Anything else (quoted or internationalised forms, a stray character a hostile line could carry) is not accepted.
+        /// </summary>
+        static bool WellFormedAddress(string a)
+        {
+            if (a.Length < 5 || a.Length > MaxAddressLength) return false;
+            int at = a.IndexOf('@');
+            if (at < 1 || at > 64 || a.IndexOf('@', at + 1) >= 0) return false;
+            for (int i = 0; i < at; i++)
+            {
+                char ch = a[i];
+                if (char.IsAsciiLetterLower(ch) || char.IsAsciiDigit(ch) || ch == '_' || ch == '+' || ch == '\'' || ch == '-') continue;
+                if (ch != '.' || i == 0 || i == at - 1 || a[i - 1] == '.') return false;
+            }
+            int labels = 0, labelStart = at + 1;
+            for (int i = at + 1; i <= a.Length; i++)
+            {
+                if (i < a.Length && a[i] != '.')
+                {
+                    char ch = a[i];
+                    if (!(char.IsAsciiLetterLower(ch) || char.IsAsciiDigit(ch) || ch == '-')) return false;
+                    continue;
+                }
+                int len = i - labelStart;
+                if (len == 0 || len > 63 || a[labelStart] == '-' || a[i - 1] == '-') return false;
+                labels++;
+                labelStart = i + 1;
+            }
+            if (labels < 2) return false;
+            string top = a.Substring(a.LastIndexOf('.') + 1);
+            return top.Length >= 2 && top.Any(char.IsAsciiLetter);
+        }
+
         void ApplyEasBackEnd(ApplyFile f, BackEndLine b)
         {
+            if (_identities != null && b.Mailbox != null && SidForm(b.User))
+                _identities.Add(b.User, IdentityMap.EasMailbox, b.Mailbox, 1, b.T, b.T, IdentityNow());
             if (_identities != null && b.Device != null && b.User != null && _sidDevices.Count > 0 && !SidForm(b.User))
             {
                 // A device the front end saw under one SID only: the account the back end logged for that device (its Basic requests) is a hint. The

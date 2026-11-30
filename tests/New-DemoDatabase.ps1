@@ -1,6 +1,9 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Destination)
+param(
+    [Parameter(Mandatory)][string]$Destination,
+    [datetime]$End
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -8,7 +11,12 @@ $Destination = [IO.Path]::GetFullPath($Destination)
 if (Test-Path -LiteralPath $Destination) { throw 'Use a new empty destination for synthetic demonstration data.' }
 [void][IO.Directory]::CreateDirectory($Destination)
 $logs = Join-Path $Destination 'synthetic-logs'
-& (Join-Path $PSScriptRoot 'support\New-ExlSyntheticLogs.ps1') -Path $logs -Server DEMO01, DEMO02, DEMO03 -Days 2 -Scale 0.001 -Users 40 -Profile Decommission
+$genParams = @{
+    Path = $logs; Server = @('DEMO01', 'DEMO02', 'DEMO03'); Days = 2; Scale = 0.001; Users = 40
+    Profile = 'Decommission'; MultiDevice = $true; TransportLogs = $true
+}
+if ($PSBoundParameters.ContainsKey('End')) { $genParams.End = $End }
+& (Join-Path $PSScriptRoot 'support\New-ExlSyntheticLogs.ps1') @genParams
 $quoted = { param([string]$Value) "'" + $Value.Replace("'", "''") + "'" }
 $servers = foreach ($server in @('DEMO01', 'DEMO02', 'DEMO03')) {
     "@{ Name = '$server'; Role = 'Mailbox'; ExchangePath = $(& $quoted (Join-Path $logs "$server\Exchange")); IisLogPath = $(& $quoted (Join-Path $logs "$server\inetpub\logs\LogFiles")) }"

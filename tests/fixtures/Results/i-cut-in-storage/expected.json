@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "id": "i-cut-in-storage",
+  "kind": "identity",
+  "source": "documented",
+  "description": "A list of 5,000 members (the recipient list is longer than the 8,000 characters that are stored) and a status text longer than the 2,000 that are stored.",
+  "covers": [
+    "CutInStorage"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<i-cut-in-storage.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "CutInStorage"
+      ],
+      "marksValue": 16,
+      "recipients": [
+        {
+          "address": "big-list@contoso.com",
+          "code": "ListExpanded",
+          "codeValue": 800,
+          "family": "NotARecipient",
+          "memberOf": null,
+          "counted": false
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:ListExpanded",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "note": "Counts come from the recipient count of the server (5,000), not from the stored list."
+    },
+    {
+      "messageId": "<i-cut-in-storage.2@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "RejectedByTransportRule",
+      "codeValue": 500,
+      "sendings": 1,
+      "marks": [
+        "CutInStorage"
+      ],
+      "marksValue": 16,
+      "recipients": [
+        {
+          "address": "alice@contoso.com",
+          "code": "RejectedByTransportRule",
+          "codeValue": 500,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Failed"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": [],
+  "listMembers": 5000,
+  "recipientsStoredLimit": 8000,
+  "statusStoredLimit": 2000
+}

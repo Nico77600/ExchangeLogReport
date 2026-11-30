@@ -20,6 +20,8 @@
 //    smtp_transaction one row per SMTP mail transaction (MAIL FROM ... end of data), with its authenticated user
 //    smtp_auth_fragment typed evidence of SMTP sessions (AUTH, identity, proxy), kept with the transactions that use it
 //    message_event    message tracking events of real messages
+//  The derived and history tables of schema 14 (hourly SMTP connection, TLS and mail statistics, queue and connectivity history, Discover
+//  snapshots) are described in Engine.Schema14.cs.
 //  Raw log lines are never stored: only the normalised fields above.
 // =============================================================================
 using System;
@@ -37,6 +39,8 @@ namespace ExchangeLogReport
         public long Id;
         public string Server, Kind, Path, Fields;
         public long Offset, Size, LastWriteMs, FirstMs, LastMs, Lines, Kept, Noise;
+        /// <summary>SMTP files: the sessions that start before this offset of the file and no later than this time were counted by an earlier read (the file shrank or was replaced and is read again); 0: none.</summary>
+        public long CountedTo, CountedToMs;
 
         /// <summary>Copy of a known state for the path used now (its stored path is kept in the database).</summary>
         public FileState CopyFor(string path)
@@ -57,8 +61,10 @@ namespace ExchangeLogReport
     public sealed class PurgeResult
     {
         public long Usage, Events, IisStatus, Smtp, Transcripts, AuthFragments, Messages, Runs, Files, Sessions, Actions, Clients, Identities;
+        /// <summary>Rows removed from the hourly statistics, the queue history and the transport episodes (PurgeSchema14).</summary>
+        public long Statistics;
         public double DeleteSeconds, VacuumSeconds, OptimizeSeconds;
-        public long Total { get { return Usage + Events + IisStatus + Smtp + Messages + Sessions + Actions + Clients; } }
+        public long Total { get { return Usage + Events + IisStatus + Smtp + Messages + Sessions + Actions + Clients + Statistics; } }
     }
 
     /// <summary>Row of PRAGMA wal_checkpoint: busy, frames in the log, frames copied into the database (-1: unknown).</summary>
@@ -71,7 +77,7 @@ namespace ExchangeLogReport
 
     public sealed partial class Store : IDisposable
     {
-        public const string SchemaVersion = "13";
+        public const string SchemaVersion = "14";
         public const string MessageHashAlgorithm = "fnv1a64-utf8-v1";
         /// <summary>SQLite page cache of a collection, in KB (set before opening the store; 256 MB by default).</summary>
         public static int CacheKilobytes = 262144;
@@ -93,6 +99,42 @@ namespace ExchangeLogReport
         }
 
         public Store(string path, bool readOnly, string toolVersion) : this(path, readOnly, toolVersion, true) { }
+
+        /// <summary>
+        /// The folder of the temporary files of SQLite (the sort and index files a large query spills to disk), inside the protected folder of the database
+        /// instead of the temporary folder of the account (Storage.TempFolder; the host sets it before the first open). SQLite keeps it for the whole process.
+        /// Empty: SQLite decides. A folder that cannot be created or used leaves the default.
+        /// </summary>
+        public static string TempDirectory;
+        static string _tempDirectoryApplied;
+
+        void ApplyTempDirectory()
+        {
+            string folder = TempDirectory;
+            if (string.IsNullOrEmpty(folder))
+            {
+                // A process that stops asking for a folder (the tests) gives SQLite its default back.
+                if (_tempDirectoryApplied == null) return;
+                try { Exec("PRAGMA temp_store_directory='';"); _tempDirectoryApplied = null; } catch (SqliteException) { }
+                return;
+            }
+            if (string.Equals(folder, _tempDirectoryApplied, StringComparison.Ordinal) && Directory.Exists(folder)) return;
+            try
+            {
+                folder = Path.GetFullPath(folder);
+                Directory.CreateDirectory(folder);
+                Exec("PRAGMA temp_store_directory='" + folder.Replace("'", "''") + "';");
+                _tempDirectoryApplied = folder;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is SqliteException || e is ArgumentException || e is NotSupportedException)
+            {
+                // A folder that cannot be used must not leave the folder of an earlier open in force: SQLite then fails to create its temporary files.
+                if (_tempDirectoryApplied != null)
+                {
+                    try { Exec("PRAGMA temp_store_directory='';"); _tempDirectoryApplied = null; } catch (SqliteException) { }
+                }
+            }
+        }
 
         /// <summary>
         /// A read-only open of an older database would upgrade it first (see the constructor): true when it would. A report takes the collector
@@ -124,6 +166,7 @@ namespace ExchangeLogReport
             _db.Open();
             RegisterFunctions();
             Exec("PRAGMA busy_timeout=30000;");
+            ApplyTempDirectory();
             if (StoredSchemaVersion() > int.Parse(SchemaVersion, System.Globalization.CultureInfo.InvariantCulture))
                 throw new InvalidOperationException("This database uses a newer schema; no changes were made.");
             if (readOnly)
@@ -364,6 +407,7 @@ CREATE INDEX IF NOT EXISTS ix_identity_user ON identity_map(user);
             MigrateSchema12();
             EnsureServeShape12();
             MigrateSchema13();
+            MigrateSchema14();
         }
 
         static readonly string[][] SmtpAuthColumns = {
@@ -626,8 +670,12 @@ CREATE INDEX IF NOT EXISTS ix_identity_user ON identity_map(user);
             int before, after;
             if (SQLitePCL.raw.sqlite3_db_config(_db.Handle, SQLitePCL.raw.SQLITE_DBCONFIG_ENABLE_TRIGGER, -1, out before) != SQLitePCL.raw.SQLITE_OK) return null;
             if (SQLitePCL.raw.sqlite3_db_config(_db.Handle, SQLitePCL.raw.SQLITE_DBCONFIG_ENABLE_TRIGGER, enabled ? 1 : 0, out after) != SQLitePCL.raw.SQLITE_OK || (after != 0) != enabled) return null;
+            TriggersOff = !enabled;
             return before != 0;
         }
+
+        /// <summary>The triggers of this connection are turned off (SetTriggersEnabled): its writers queue the derived work themselves.</summary>
+        internal bool TriggersOff { get; private set; }
 
         public long Scalar(string sql, Hashtable parameters)
         {
@@ -668,6 +716,7 @@ CREATE INDEX IF NOT EXISTS ix_identity_user ON identity_map(user);
 
         public long StartRun(string mode, string host, string account, string version)
         {
+            CaptureRunStart();
             using (var c = Command("INSERT INTO run(mode,started_ms,status,host,account,version) VALUES(@m,@s,'Running',@h,@a,@v) RETURNING id;"))
             {
                 c.Parameters.AddWithValue("@m", mode);
@@ -724,6 +773,17 @@ CREATE INDEX IF NOT EXISTS ix_identity_user ON identity_map(user);
                     };
                     d[f.Server + "|" + f.Kind + "|" + r.GetString(4)] = f;
                 }
+            var counted = new Dictionary<long, long[]>();
+            using (var c = Command("SELECT key,value FROM metadata WHERE key LIKE 'smtp_counted:%';"))
+            using (var r = c.ExecuteReader())
+                while (r.Read())
+                {
+                    long id, to, ms;
+                    var parts = r.GetString(1).Split(';');
+                    var nr = System.Globalization.NumberStyles.None; var inv = System.Globalization.CultureInfo.InvariantCulture;
+                    if (parts.Length == 2 && long.TryParse(r.GetString(0).Substring(13), nr, inv, out id) && long.TryParse(parts[0], nr, inv, out to) && long.TryParse(parts[1], nr, inv, out ms)) counted[id] = new[] { to, ms };
+                }
+            if (counted.Count > 0) foreach (var f in d.Values) { long[] to; if (counted.TryGetValue(f.Id, out to)) { f.CountedTo = to[0]; f.CountedToMs = to[1]; } }
             return d;
         }
 
@@ -745,6 +805,18 @@ SELECT id FROM source_file WHERE server=@s AND kind=@k AND file_key=@fk;", tx))
                 c.Parameters.AddWithValue("@u", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 f.Id = Convert.ToInt64(c.ExecuteScalar());
                 return f.Id;
+            }
+        }
+
+        /// <summary>Keeps (offset above 0) or forgets (0) how far an earlier read of an SMTP file counted its sessions.</summary>
+        public void SaveCountedTo(long fileId, long offset, long ms, SqliteTransaction tx)
+        {
+            string key = "smtp_counted:" + fileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using (var c = Command(offset > 0 ? "INSERT INTO metadata(key,value) VALUES(@k,@v) ON CONFLICT(key) DO UPDATE SET value=excluded.value;" : "DELETE FROM metadata WHERE key=@k;", tx))
+            {
+                c.Parameters.AddWithValue("@k", key);
+                if (offset > 0) c.Parameters.AddWithValue("@v", offset.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";" + ms.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                c.ExecuteNonQuery();
             }
         }
 
@@ -798,6 +870,16 @@ ON CONFLICT(run_id,server,kind,reason) DO UPDATE SET lines=lines+excluded.lines;
         /// </summary>
         public PurgeResult Purge(long retentionCutoffMs, string retentionCutoffDay, long detailCutoffMs)
         {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            return Purge(retentionCutoffMs, retentionCutoffDay, detailCutoffMs, now - DefaultQueueDetailRetentionDays * RetentionDayMs, now - DefaultQueueRetentionDays * RetentionDayMs);
+        }
+
+        /// <summary>
+        /// The retention with its two extra cutoffs: the 5-minute queue statistics follow queueDetailCutoffMs (Storage.QueueDetailRetentionDays), the hourly
+        /// queue statistics, the per-destination statistics and the transport episodes follow queueCutoffMs (Storage.QueueRetentionDays).
+        /// </summary>
+        public PurgeResult Purge(long retentionCutoffMs, string retentionCutoffDay, long detailCutoffMs, long queueDetailCutoffMs, long queueCutoffMs)
+        {
             var p = new PurgeResult();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // The rollup DELETE triggers must run for every row removed here (a collection on this connection turns them off only while it applies).
@@ -831,6 +913,8 @@ ON CONFLICT(run_id,server,kind,reason) DO UPDATE SET lines=lines+excluded.lines;
                 p.Identities = Delete("DELETE FROM identity_map WHERE last_ms < @t;", "@t", retentionCutoffMs, tx);
                 // The whole hours before the cutoff hold no row any more; the hour cut by the cutoff was queued by the delete triggers.
                 Delete("DELETE FROM mail_flow_hour WHERE hour_ms < @h;", "@h", FloorHour(retentionCutoffMs), tx);
+                PurgeSchema14(retentionCutoffMs, queueDetailCutoffMs, queueCutoffMs, tx);
+                p.Statistics = LastSchema14Purged;
                 // The delete triggers queued the buckets of the removed transactions (a bucket cut by the cutoff is recomputed from what remains).
                 ReconcileSmtpClients(tx);
                 ReconcileMailFlow(tx);

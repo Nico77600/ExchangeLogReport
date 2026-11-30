@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": "i-not-sure",
+  "kind": "identity",
+  "source": "documented",
+  "description": "Two entries of one Message-ID three seconds apart with no network identifier: the separation is not possible, so it is read as one sending with a doubt mark.",
+  "covers": [
+    "NotSure"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<i-not-sure.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "NotSure"
+      ],
+      "marksValue": 4,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

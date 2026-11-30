@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "r-smtp-not-completed",
+  "kind": "result",
+  "source": "documented",
+  "description": "The sender disconnects before the data: nothing was accepted.",
+  "covers": [
+    "SmtpNotCompleted"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/FrontEnd/ProtocolLog/SmtpReceive/RECV2026111909-1.LOG"
+  ],
+  "messages": [],
+  "smtpSessions": [
+    {
+      "sessionId": "08DE000000000A03",
+      "status": "incomplete",
+      "response": "",
+      "enhanced": "",
+      "code": "SmtpNotCompleted",
+      "codeValue": 702,
+      "detail": "the sender left after RCPT TO, before the data"
+    }
+  ]
+}

@@ -183,15 +183,17 @@ namespace ExchangeLogReport
                 return _sessionCells = s;
             }
         }
-        /// <summary>The fields of MessageSelect (0..17), as ConvertRow reads them.</summary>
+        /// <summary>The fields of MessageSelect (0..21), as ConvertRow reads them.</summary>
         CellSource MessageCells()
         {
-            var s = new CellSource(SelectList(MessageSelect, " FROM message_rollup r"), 18);
+            var s = new CellSource(SelectList(MessageSelect, " FROM message_rollup r"), 23);
             s.Def(0, r => Iso(Long(r(1))), 1); s.Def(1, r => Iso(Long(r(2))), 2); s.Def(2, r => TimeUtil.Duration((Long(r(2)) - Long(r(1))) / 1000.0), 1, 2);
             s.Def(3, r => RollupText(r(3)), 3); s.Def(4, r => r(4), 4); s.Def(5, r => JsonSerializer.Deserialize<string[]>(Text(r(5))), 5);
             s.Def(6, r => r(6), 6); s.Def(7, r => r(7), 7); s.Def(8, r => r(8), 8); s.Def(9, r => r(9), 9); s.Def(10, r => r(10), 10);
             s.Def(11, r => RollupText(r(11)), 11); s.Def(12, r => RollupText(r(12)), 12); s.Def(13, r => RollupText(r(13)), 13); s.Def(14, r => r(14), 14);
             s.Def(15, r => KindName(r(16)) == "message" ? r(15) : null, 15, 16); s.Def(16, r => KindName(r(16)), 16); s.Def(17, r => r(17), 17);
+            s.Def(18, r => FamilyCell(r(18)), 18); s.Def(19, r => r(19), 19); s.Def(20, r => r(20), 20); s.Def(21, r => MarksCell(r(21)), 21);
+            s.Def(22, r => ResultCell(r(18), r(19)), 18, 19);
             return s;
         }
         /// <summary>The id and IssueFields (1..23), as IssueCells reads them (the values unpacked).</summary>
@@ -250,6 +252,25 @@ namespace ExchangeLogReport
                     seek.Sql += codes.Count == 0 ? (none ? " AND " + column + " IS NULL" : " AND 0") : " AND (" + column + " IN(" + list + ")" + (none ? " OR " + column + " IS NULL" : "") + ")";
                     seek.Applied.Add(term);
                 }
+                else if (k.View == "messages" && term.Column.Name == "Family")
+                {
+                    // The stored family: the families whose label passes the test, and the rows that have none when an empty cell does.
+                    var families = new List<int>();
+                    for (int family = 1; family <= 7; family++) if (term.Test(ResultModel.FamilyLabel((ResultFamily)family))) families.Add(family);
+                    bool none = term.Test(null);
+                    string list = string.Join(",", families.Select(x => x.ToString(CultureInfo.InvariantCulture)));
+                    seek.Sql += families.Count == 0 ? (none ? " AND (r.family IS NULL OR r.family IN(0,8))" : " AND 0") : " AND (r.family IN(" + list + ")" + (none ? " OR r.family IS NULL OR r.family IN(0,8)" : "") + ")";
+                    seek.Applied.Add(term);
+                }
+                else if (k.View == "messages" && term.Column.Name == "Result")
+                {
+                    // The stored result codes whose pill passes the test, and the rows without a pill when an empty cell does.
+                    var codes = ResultCodes.Where(code => term.Test(ResultModel.Label(code))).Select(code => ((int)code).ToString(CultureInfo.InvariantCulture)).ToList();
+                    bool none = term.Test(null);
+                    const string unnamed = "r.family IS NULL OR r.family NOT BETWEEN 1 AND 7";
+                    seek.Sql += codes.Count == 0 ? (none ? " AND (" + unnamed + ")" : " AND 0") : " AND (r.result IN(" + string.Join(",", codes) + ")" + (none ? " OR " + unnamed : "") + ")";
+                    seek.Applied.Add(term);
+                }
                 else if (k.View == "messages" && term.Column.Name == "Message ID" && term.Exact != null && seek.Hint == null)
                 {
                     var stored = StoredIdentities(term.Exact).Where(x => term.Test(x)).ToList();
@@ -278,6 +299,9 @@ namespace ExchangeLogReport
                 seek.Hint = k.View == "messages" ? " INDEXED BY " + MessageIndex(f) : " INDEXED BY " + k.KeyIndex;
             return seek;
         }
+        /// <summary>The result codes a stored message can have a pill for: the codes of the families the list says (1 to 7) with a word.</summary>
+        static readonly ResultCode[] ResultCodes = Enum.GetValues(typeof(ResultCode)).Cast<ResultCode>()
+            .Where(code => (int)ResultModel.FamilyOf(code) >= 1 && (int)ResultModel.FamilyOf(code) <= 7 && ResultModel.Label(code).Length > 0).ToArray();
         /// <summary>The Message-IDs of the rollup stored as typed, in lower case or in upper case (ASCII): three seeks of UNIQUE(kind, identity).</summary>
         List<string> StoredIdentities(string typed)
         {
@@ -687,7 +711,7 @@ namespace ExchangeLogReport
         /// </summary>
         static readonly Dictionary<string, int[]> GroupFields = new Dictionary<string, int[]>(StringComparer.Ordinal)
         {
-            { "messages", new[] { 3, 11, 12, 13, 16 } },
+            { "messages", new[] { 3, 11, 12, 13, 16, 18, 21 } },
             { "sessions", new[] { 4, 7, 9, 10, 11, 12, 13, 29, 30 } },
         };
         /// <summary>Diagnostics: the value lists are counted from the cells of every row, also the columns of GroupFields.</summary>
@@ -705,7 +729,8 @@ namespace ExchangeLogReport
             var k = Shape(view);
             var v = ServeView.Get(view);
             var filter = FilterOf(view, f);
-            var wanted = (f.Columns ?? v.Columns.Where(c => c.Kind == "text" || c.Kind == "list").Select(c => c.Name).ToArray()).Select(name =>
+            // The family, the marks and the result of a message are stored outside the covering indexes: their value lists are counted only when a request names them.
+            var wanted = (f.Columns ?? v.Columns.Where(c => (c.Kind == "text" || c.Kind == "list") && !(view == "messages" && (c.Name == "Family" || c.Name == "Marks" || c.Name == "Result"))).Select(c => c.Name).ToArray()).Select(name =>
             {
                 var c = v.Find(name);
                 if (c == null || (c.Kind != "text" && c.Kind != "list")) throw new ServeError(400, "InvalidParameter", "columns must name text or list columns of the view.");

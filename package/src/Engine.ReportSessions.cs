@@ -60,6 +60,12 @@ namespace ExchangeLogReport
             return parts.Count == 0 ? "" : " AND (" + string.Join(" OR ", parts) + ")";
         }
 
+        /// <summary>The failed requests of a stored session in SQL: its own counter plus the back-end errors of the backend column ("n|servers").</summary>
+        internal static string SessionFailuresSql(string a)
+        {
+            return "(" + a + ".failures+COALESCE(CAST(CASE WHEN instr(" + a + ".backend,'|')>0 THEN substr(" + a + ".backend,1,instr(" + a + ".backend,'|')-1) ELSE " + a + ".backend END AS INTEGER),0))";
+        }
+
         /// <summary>
         /// SessionOutcome of the stored counters of client_session (alias a), in SQL: the failures add the back-end errors of the backend column
         /// ("n|servers"), the recovery window is the one of a default report request. The session list of Serve takes its Outcome from it and its
@@ -67,7 +73,7 @@ namespace ExchangeLogReport
         /// </summary>
         internal static string SessionOutcomeSql(string a)
         {
-            string failures = "(" + a + ".failures+COALESCE(CAST(CASE WHEN instr(" + a + ".backend,'|')>0 THEN substr(" + a + ".backend,1,instr(" + a + ".backend,'|')-1) ELSE " + a + ".backend END AS INTEGER),0))";
+            string failures = SessionFailuresSql(a);
             string window = new ReportRequest().RecoveryWindowMs.ToString(CultureInfo.InvariantCulture);
             return "(CASE WHEN " + failures + "=0 THEN (CASE WHEN " + a + ".slow>0 THEN 'OK (slow)' ELSE 'OK' END) WHEN " + a + ".successes=0 THEN 'Failed' WHEN " +
                 a + ".last_failure_ms>=" + a + ".last_success_ms THEN 'Failed at end' WHEN " + failures + ">=3 AND " + a + ".last_failure_ms-" + a + ".first_failure_ms>" + window +
@@ -88,18 +94,6 @@ namespace ExchangeLogReport
         {
             "OPTIONS", "LOGOUT", "QUIT", "CAPABILITY", "CAPA", "NOOP", "USER", "GET logoff.owa", "Disconnect", "Unbind"
         };
-
-        internal static string ClientFamily(string protocol, string agent, string deviceType)
-        {
-            if (string.Equals(protocol, "Eas", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(deviceType)) return deviceType + " (ActiveSync)";
-            if (string.IsNullOrEmpty(agent))
-            {
-                if (string.Equals(protocol, "Imap4", StringComparison.OrdinalIgnoreCase)) return "IMAP4 client";
-                if (string.Equals(protocol, "Pop3", StringComparison.OrdinalIgnoreCase)) return "POP3 client";
-                if (string.Equals(protocol, "Mapi", StringComparison.OrdinalIgnoreCase)) return "Outlook (MAPI)";
-            }
-            return Identity.Client(agent);
-        }
 
         internal static string Top(string counts, int max)
         {
@@ -170,7 +164,7 @@ namespace ExchangeLogReport
         internal static object[] SessionSummaryRow(object[] row, Func<long, object> local)
         {
             var cells = SessionRow(new SessionInput { Row = row, Steps = new List<Step>() }, new ReportRequest(), local, new Dictionary<long, string[]>(), true);
-            return cells.Take(cells.Length - 1).ToArray();
+            return cells.Take(SessionColumns.Length - 1).ToArray();
         }
 
         static Dataset BuildSessions(Store store, ReportRequest q, Func<long, object> local)
@@ -179,6 +173,18 @@ namespace ExchangeLogReport
             foreach (var n in SessionColumns) { var x = n.Split(':'); set.Add(x[0], x[1]); }
             set.Columns[set.Columns.Count - 1].Grid = false;
             set.Columns[set.Columns.Count - 1].Csv = q.IncludeSessionDetails;
+            // The devices: the letter and the label of the device of each session, its identifier, and the spans of the timeline of each account.
+            DeviceBook book = null;
+            DeviceTimelines timelines = null;
+            if (q.Devices)
+            {
+                book = DeviceBook.For(q);
+                if (book == null) { book = new DeviceBook(); book.Finish(); }
+                timelines = new DeviceTimelines();
+                DeviceTimelines.Remember(set, timelines);
+                foreach (var n in SessionDeviceColumns) { var x = n.Split(':'); set.Add(x[0], x[1]).Class = ColumnClass.Device; }
+                set.Columns[set.Columns.Count - 1].Grid = false;
+            }
             var f = new Sql(); f.P["@t0"] = q.StartMs; f.P["@t1"] = q.EndMs;
             string where = " FROM client_session c LEFT JOIN session_step s ON s.session_id=c.id WHERE c.end_ms >= @t0 AND c.start_ms < @t1" + f.Users(q.Users, "c.user", "c.mailbox")
                 + ServerFilter(q.Servers, f.P, "','||COALESCE(c.front_ends,'')||','||COALESCE(c.back_ends,'')||','");
@@ -196,11 +202,20 @@ namespace ExchangeLogReport
                     return input;
                 }, inputBytes).ToList();
                 var files = LoadFiles(store, parsed.SelectMany(x => x.Steps).SelectMany(x => x.Links).Select(x => (long)x[1]));
-                foreach (var output in OrderedWork(parsed, q, input => input.Bytes, input => new { Row = SessionRow(input, q, local, files), Utc = L(input.Row[1]) }, inputBytes))
+                foreach (var output in OrderedWork(parsed, q, input => input.Bytes, input => new { Row = SessionRow(input, q, local, files, false, book != null), Utc = L(input.Row[1]), Device = book == null ? null : SessionIdentity(input.Row) }, inputBytes))
                 {
                     var row = output.Row;
-                    set.Rows.Add(row, output.Utc, 0);
                     string outcome = S(row[3]);
+                    if (book != null)
+                    {
+                        var card = book.Account(S(row[4])).Card(output.Device);
+                        bool failed = outcome != "OK" && outcome != "OK (slow)";
+                        card.HasSessions = true; card.Sessions++;
+                        if (failed) card.FailedSessions++;
+                        row[27] = DeviceBook.Cell(card); row[28] = card.Identity.Id;
+                        timelines.Add(S(row[4]), card.Identity.Id, L(row[0]), L(row[1]), failed ? Math.Max(1, L(row[11])) : 0, L(row[24]), set.Rows.Count);
+                    }
+                    set.Rows.Add(row, output.Utc, 0);
                     if (outcome != "OK" && outcome != "OK (slow)") set.SessionsWithFailures++;
                     if (SessionSeverity(outcome) < 9)
                     {
@@ -218,7 +233,16 @@ namespace ExchangeLogReport
             return set;
         }
 
-        static object[] SessionRow(SessionInput input, ReportRequest q, Func<long, object> local, Dictionary<long, string[]> files, bool milliseconds = false)
+        /// <summary>The two columns the devices append to the sessions dataset, after the timeline.</summary>
+        internal static readonly string[] SessionDeviceColumns = { "Device:text", "Device identifier:text" };
+
+        /// <summary>The identity of the device of a session: the fields of SessionFields.</summary>
+        static DeviceIdentity SessionIdentity(object[] r)
+        {
+            return DeviceRules.Compute(S(r[3]), S(r[4]), S(r[6]), S(r[7]), S(r[8]), S(r[9]), S(r[10]));
+        }
+
+        static object[] SessionRow(SessionInput input, ReportRequest q, Func<long, object> local, Dictionary<long, string[]> files, bool milliseconds = false, bool devices = false)
         {
             var r = input.Row;
             long id = L(r[0]), start = L(r[1]), end = L(r[2]), requests = L(r[14]), successes = L(r[15]), failures = L(r[16]), slow = L(r[17]);
@@ -235,12 +259,14 @@ namespace ExchangeLogReport
                 outcome = SessionOutcome(tl.Failed, tl.Successes, slow, tl.FirstSuccess, tl.LastSuccess, tl.FirstFailure, tl.LastFailure, q.RecoveryWindowMs);
             }
             else outcome = SessionOutcome(failures + backEndErrors, successes, slow, L(r[18]), L(r[19]), L(r[20]), L(r[21]), q.RecoveryWindowMs);
-            return new object[] {
+            var cells = new object[] {
                 local(start), local(end), TimeUtil.Duration((end - start) / 1000.0), outcome, S(r[3]), protocol, ClientFamily(protocol, agent, S(r[9])),
                 (S(r[6]) ?? "").Replace(",", ", "), (S(r[12]) ?? "").Replace(",", ", "), (S(r[13]) ?? "").Replace(",", ", "),
                 requests, shownFailures, slow, requests > 0 ? (object)(L(r[22]) / requests) : null, L(r[23]), Top(S(r[24]), 4),
                 S(r[26]), S(r[10]), S(r[11]) == "0" ? null : S(r[11]), S(r[8]), S(r[5]), L(r[28]) > 0 ? (object)L(r[28]) : null, S(r[25]), agent, id,
                 AuthMode.Modes(S(r[29])), tl.Rows };
+            if (devices) Array.Resize(ref cells, SessionColumns.Length + SessionDeviceColumns.Length);
+            return cells;
         }
 
         static void ParseSteps(string json, List<Step> list)
@@ -385,25 +411,65 @@ namespace ExchangeLogReport
             { var x = n.Split(':'); set.Add(x[0], x[1]); }
             var f = new Sql(); f.P["@d0"] = d0; f.P["@d1"] = d1;
             string where = " FROM access_client WHERE day >= @d0 AND day <= @d1" + f.Users(q.Users, "user") + ServerFilter(q.Servers, f.P, "','||COALESCE(servers,'')||','");
-            foreach (var r in Rows(store, ClientSql(where), f.P)) set.Rows.Add(ClientRow(r, local));
+            DeviceBook book = null;
+            List<object[]> read = null;
+            List<DeviceIdentity> identities = null;
+            if (q.Devices)
+            {
+                // The letters follow the activity of the whole period, so the book is complete before the first row is written. The rows of this
+                // read are the rows of the dataset: they are kept (up to a bound) instead of being read again.
+                book = new DeviceBook();
+                read = new List<object[]>();
+                identities = new List<DeviceIdentity>();
+                foreach (var r in Rows(store, ClientSql(where, true), f.P))
+                {
+                    var identity = book.AddClientRow(r);
+                    if (read != null) { if (read.Count < ClientRowsKept) { read.Add(r); identities.Add(identity); } else { read = null; identities = null; } }
+                }
+                book.Finish();
+                DeviceBook.Remember(q, book);
+                foreach (var n in ClientDeviceColumns) { var x = n.Split(':'); set.Add(x[0], x[1]); }
+                set.Columns[set.Columns.Count - 3].Class = ColumnClass.Device;
+                set.Columns[set.Columns.Count - 2].Class = ColumnClass.Device;
+                set.Columns[set.Columns.Count - 2].Grid = false; set.Columns[set.Columns.Count - 1].Grid = false;
+            }
+            int next = 0;
+            foreach (var r in read ?? Rows(store, ClientSql(where, q.Devices), f.P)) set.Rows.Add(ClientRow(r, local, book, identities != null ? identities[next++] : null));
             return set;
         }
 
-        /// <summary>The clients statement over access_client (where = " FROM access_client WHERE ...").</summary>
-        internal static string ClientSql(string where)
+        const int ClientRowsKept = 50000;
+
+        /// <summary>The three columns the devices append to the clients dataset, after the authentication.</summary>
+        internal static readonly string[] ClientDeviceColumns = { "Device:text", "Device identifier:text", "Identified by:text" };
+
+        /// <summary>
+        /// The clients statement over access_client (where = " FROM access_client WHERE ..."). With devices, an ActiveSync device (one with a device ID) is
+        /// one row whatever its addresses, and any other client is one row per address: a row is never more than one device. The last field is the
+        /// back-end software, which completes the version of an Outlook device.
+        /// </summary>
+        internal static string ClientSql(string where, bool devices = false)
         {
-            return "SELECT user, protocol, user_agent, device_id, MAX(device_type), group_concat(DISTINCT client_ip), group_concat(DISTINCT servers), SUM(requests), SUM(failures), COUNT(DISTINCT day), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT auth_type)" +
-                where + " GROUP BY user, protocol, user_agent, device_id ORDER BY user, SUM(requests) DESC;";
+            return "SELECT user, protocol, user_agent, device_id, MAX(device_type), group_concat(DISTINCT client_ip), group_concat(DISTINCT servers), SUM(requests), SUM(failures), COUNT(DISTINCT day), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT auth_type), MAX(software)" +
+                where + " GROUP BY user, protocol, user_agent, device_id" + (devices ? ", CASE WHEN device_id<>'' THEN '' ELSE client_ip END" : "") +
+                " ORDER BY user, SUM(requests) DESC" + (devices ? ", protocol, user_agent, device_id, client_ip" : "") + ";";
         }
 
-        internal static object[] ClientRow(object[] r, Func<long, object> local)
+        /// <summary>A row of the clients dataset from a row of ClientSql; with a book (ranked), the three device columns follow.</summary>
+        internal static object[] ClientRow(object[] r, Func<long, object> local, DeviceBook book = null, DeviceIdentity known = null)
         {
             string protocol = S(r[1]), agent = S(r[2]), device = S(r[3]);
             var ips = (S(r[5]) ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Where(x => x.Length > 0).Distinct().ToList();
             var servers = (S(r[6]) ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
-            return new object[] { S(r[0]), protocol, ClientFamily(protocol, agent, S(r[4])), S(r[4]), string.IsNullOrEmpty(device) ? null : device,
+            var cells = new object[] { S(r[0]), protocol, ClientFamily(protocol, agent, S(r[4])), S(r[4]), string.IsNullOrEmpty(device) ? null : device,
                 ips.Count > 6 ? string.Join(", ", ips.Take(6)) + " (+" + (ips.Count - 6) + ")" : string.Join(", ", ips), string.Join(", ", servers),
                 L(r[7]), L(r[8]), L(r[9]), local(L(r[10])), local(L(r[11])), string.IsNullOrEmpty(agent) ? null : agent, AuthMode.ModesOf(S(r[12])) };
+            if (book == null) return cells;
+            var identity = known ?? DeviceBook.IdentityOf(r);
+            var card = book.Account(S(r[0])).Card(identity);
+            Array.Resize(ref cells, cells.Length + ClientDeviceColumns.Length);
+            cells[cells.Length - 3] = DeviceBook.Cell(card); cells[cells.Length - 2] = card.Identity.Id; cells[cells.Length - 1] = card.Identity.IdentifiedBy;
+            return cells;
         }
 
         // ------------------------------------------------------------------ operations

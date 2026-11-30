@@ -1,0 +1,643 @@
+{
+  "version": 1,
+  "codes": [
+    {
+      "match": "RESOLVER\\.GRP\\.Expanded",
+      "words": "distribution list expanded"
+    },
+    {
+      "match": "RESOLVER\\.OOF\\.IntToExt",
+      "words": "out-of-office reply not sent outside the organization"
+    },
+    {
+      "match": "RESOLVER\\.OOF\\.ExtToInt",
+      "words": "external out-of-office reply handled, not delivered"
+    },
+    {
+      "match": "RESOLVER\\.MSGTYPE\\.AF",
+      "words": "auto-forward to an external recipient blocked"
+    },
+    {
+      "match": "RESOLVER\\.MSGTYPE\\.AR",
+      "words": "auto-reply to an external recipient blocked"
+    },
+    {
+      "match": "RESOLVER\\.GRP\\.BlockedMessage",
+      "words": "message blocked by the group"
+    },
+    {
+      "match": "RESOLVER\\.GRP\\.NotRedirected",
+      "words": "group message not redirected"
+    },
+    {
+      "match": "RESOLVER\\.MER\\.Suppressed",
+      "words": "recipient suppressed"
+    },
+    {
+      "match": "RESOLVER\\.ADR\\.RecipientNotFound",
+      "words": "recipient not found (SMTP address lookup)"
+    },
+    {
+      "match": "RESOLVER\\.ADR\\.ExRecipNotFound",
+      "words": "recipient not found (legacy Exchange address)"
+    },
+    {
+      "match": "RESOLVER\\.RST\\.SenderNotAuthenticatedForGroup",
+      "words": "sender not authenticated for the group"
+    },
+    {
+      "match": "QUEUE\\.TransportAgent",
+      "words": "deleted by a transport agent"
+    },
+    {
+      "match": "StoreDriver\\.Rules",
+      "words": "deleted by a mailbox rule"
+    },
+    {
+      "match": "SharedMailboxSentItemsAgent",
+      "words": "sent item copied to the shared mailbox"
+    },
+    {
+      "match": "mailbox full|QuotaExceeded",
+      "words": "mailbox full (quota exceeded)",
+      "ignoreCase": true
+    },
+    {
+      "match": "dynamic mailbox database throttling",
+      "words": "mailbox database throttling limit exceeded"
+    },
+    {
+      "match": "recipient thread limit exceeded",
+      "words": "recipient thread limit exceeded"
+    },
+    {
+      "code": [
+        "4.3.1"
+      ],
+      "words": "the server was short of disk or memory (back pressure)"
+    },
+    {
+      "code": [
+        "4.4.1",
+        "4.4.2"
+      ],
+      "words": "the other server did not answer, or closed the connection"
+    },
+    {
+      "code": [
+        "4.4.7"
+      ],
+      "words": "the message waited too long and expired"
+    },
+    {
+      "code": [
+        "4.7.x"
+      ],
+      "words": "the two servers could not agree on encryption (TLS)"
+    },
+    {
+      "code": [
+        "5.1.1",
+        "RecipientNotFound"
+      ],
+      "words": "this address does not exist"
+    },
+    {
+      "code": [
+        "5.2.2"
+      ],
+      "words": "the mailbox is full"
+    },
+    {
+      "code": [
+        "5.2.3",
+        "5.3.4"
+      ],
+      "words": "the message is too large"
+    },
+    {
+      "code": [
+        "5.4.6",
+        "5.4.14"
+      ],
+      "words": "the message went round in a loop"
+    },
+    {
+      "code": [
+        "5.7.1"
+      ],
+      "words": "the sender is not allowed to send to this recipient"
+    },
+    {
+      "code": [
+        "5.7.54"
+      ],
+      "words": "the server does not relay mail to this domain for this client"
+    },
+    {
+      "code": [
+        "5.7.57"
+      ],
+      "words": "the client must sign in before sending"
+    },
+    {
+      "code": [
+        "5.7.133"
+      ],
+      "words": "this group accepts only signed-in senders"
+    },
+    {
+      "codes": [
+        "4.3.1"
+      ],
+      "words": "the server was short of disk or memory (back pressure)"
+    },
+    {
+      "codes": [
+        "4.4.1",
+        "4.4.2"
+      ],
+      "words": "the other server did not answer, or closed the connection"
+    },
+    {
+      "codes": [
+        "4.4.7"
+      ],
+      "words": "the message waited too long and expired"
+    },
+    {
+      "codes": [
+        "4.7.x"
+      ],
+      "words": "the two servers could not agree on encryption (TLS)",
+      "pattern": "\\b4\\.7\\.\\d+\\b[^;]*(TLS|STARTTLS|encrypt)"
+    },
+    {
+      "codes": [
+        "5.1.1",
+        "RecipientNotFound"
+      ],
+      "words": "this address does not exist"
+    },
+    {
+      "codes": [
+        "5.2.2"
+      ],
+      "words": "the mailbox is full"
+    },
+    {
+      "codes": [
+        "5.2.3",
+        "5.3.4"
+      ],
+      "words": "the message is too large"
+    },
+    {
+      "codes": [
+        "5.4.6",
+        "5.4.14"
+      ],
+      "words": "the message went round in a loop"
+    },
+    {
+      "codes": [
+        "5.7.1"
+      ],
+      "words": "the sender is not allowed to send to this recipient"
+    },
+    {
+      "codes": [
+        "5.7.54"
+      ],
+      "words": "the server does not relay mail to this domain for this client"
+    },
+    {
+      "codes": [
+        "5.7.57"
+      ],
+      "words": "the client must sign in before sending"
+    },
+    {
+      "codes": [
+        "5.7.133"
+      ],
+      "words": "this group accepts only signed-in senders"
+    }
+  ],
+  "results": {
+    "pills": {
+      "0": "Unknown",
+      "100": "Delivered",
+      "101": "Delivered",
+      "200": "Sent to next hop",
+      "201": "Sent to next hop",
+      "202": "Sent to next hop",
+      "210": "Sent to Edge",
+      "300": "No later event",
+      "301": "No later event",
+      "400": "Pending",
+      "401": "Pending",
+      "402": "Pending",
+      "500": "Not delivered",
+      "501": "Not delivered",
+      "502": "Not delivered",
+      "503": "Not delivered",
+      "504": "Not delivered",
+      "505": "Not delivered",
+      "506": "Not delivered",
+      "507": "Not delivered",
+      "508": "Not delivered",
+      "509": "Not delivered",
+      "599": "Not delivered",
+      "600": "Not sent, by design",
+      "700": "Refused (SMTP)",
+      "701": "Refused (SMTP)",
+      "702": "Refused (SMTP)",
+      "800": "",
+      "801": "",
+      "802": ""
+    },
+    "families": {
+      "0": "",
+      "1": "Delivered",
+      "2": "Sent to next hop",
+      "3": "No later event",
+      "4": "Pending",
+      "5": "Not delivered",
+      "6": "Not sent, by design",
+      "7": "Refused (SMTP)",
+      "8": ""
+    },
+    "details": {
+      "0": "The logs do not say what happened to this recipient.",
+      "100": "Delivered to the mailbox[, in the folder \"{folder}\"].",
+      "101": "Already delivered: the duplicate was ignored.",
+      "200": "Sent to {host}[ through the connector \"{connector}\"]. Its logs are not collected: the end of the route is not visible.[ {hint}]",
+      "201": "Sent to {host}[ through the connector \"{connector}\"], outside the organization. {host} accepted it. What happens next is not in your logs.",
+      "202": "Sent to Exchange Online[ through the connector \"{connector}\"]. What happens there is not in your logs.",
+      "210": "Sent to {host}, an Edge server of your organization. Its logs are not in this report.[ {edgeReport}]",
+      "300": "Passed to {server}; nothing is logged there yet for this message.",
+      "301": "Received by {server}; no later event in the logs.",
+      "400": "Delayed: still in a queue on {server} at the end of the logs ({end}).[ Last try {lastTry}.][ Reason: {reason}.]",
+      "401": "Waiting for the approval of a moderator at the end of the logs ({end}).",
+      "402": "In progress: received {minutes} min before the end of the logs ({end}).",
+      "500": "Rejected by a transport rule[ \"{rule}\"][ (identifier {identifier})].[ Reason given by the rule: \"{text}\".]",
+      "501": "Rejected by the destination server[ {host}].[ Its answer: \"{text}\".]",
+      "502": "Recipient not found: this address does not exist in your organization.",
+      "503": "Mailbox full.",
+      "504": "Not allowed: {reason}.",
+      "505": "Expired: the server tried for {duration}, then gave up.",
+      "506": "Rejected by a moderator.",
+      "507": "No moderator answered in time: the approval expired.",
+      "508": "Deleted by a transport rule or a transport agent[ \"{rule}\"][ (identifier {identifier})]. No report was sent to the sender.",
+      "509": "Set aside as a poison message[ on {server}].",
+      "599": "Could not be delivered.[ Reason given by the server: \"{text}\".]",
+      "600": "{reason}.",
+      "700": "Refused during the SMTP conversation.[ Answer of the server: \"{text}\".]",
+      "701": "The server asked the sender to try again later.[ Its answer: \"{text}\".]",
+      "702": "The sender left before sending the message.",
+      "800": "Replaced by its {n} members.",
+      "801": "Address replaced by {address} (same recipient).",
+      "802": "Redirected to {address}."
+    },
+    "reasons": {
+      "400": [
+        "still in a queue on {server}",
+        "still in a queue on {server}"
+      ],
+      "401": [
+        "waiting for the approval of a moderator",
+        "waiting for the approval of a moderator"
+      ],
+      "402": [
+        "in progress",
+        "in progress"
+      ],
+      "500": [
+        "rejected by a transport rule",
+        "rejected by a transport rule"
+      ],
+      "501": [
+        "rejected by the destination server",
+        "rejected by the destination server"
+      ],
+      "502": [
+        "recipient not found",
+        "recipients not found"
+      ],
+      "503": [
+        "mailbox full",
+        "mailboxes full"
+      ],
+      "504": [
+        "not allowed",
+        "not allowed"
+      ],
+      "505": [
+        "expired",
+        "expired"
+      ],
+      "506": [
+        "rejected by a moderator",
+        "rejected by a moderator"
+      ],
+      "507": [
+        "approval expired",
+        "approval expired"
+      ],
+      "508": [
+        "deleted by a transport rule or agent",
+        "deleted by a transport rule or agent"
+      ],
+      "509": [
+        "set aside as a poison message",
+        "set aside as a poison message"
+      ],
+      "599": [
+        "could not be delivered",
+        "could not be delivered"
+      ],
+      "600": [
+        "{reason}",
+        "{reason}"
+      ]
+    },
+    "headline": {
+      "note": "Worst family first: Not delivered, Pending, No later event, Sent to next hop or Edge, Delivered, Not sent by design. The rest of the message follows the lead part, the largest first.",
+      "oneResult": "{Result} {to/for} {n} {mailboxes/recipients}.",
+      "mixed": "{Family} {to/for} {k} of {n}: {reason}. {count} {family}[, ...].",
+      "mixedReasons": "{Family} to {k} of {n}: {count} {reason}, {count} {reason}. ...",
+      "delayEnded": "Delivered after a delay of {duration} ({n} retries).",
+      "list": "Delivered to its {n} members. / Delivered to {k} of {n} members: {reason}.",
+      "pending": "Pending for {k} of {n}: {reason} at the end of the logs.",
+      "severalSendings": "... Sent {n} times with this identifier: the latest sending is shown.",
+      "examples": [
+        "Delivered to 3 mailboxes.",
+        "Not delivered to 1 of 34: rejected by a transport rule. 32 delivered, 1 sent to next hop.",
+        "Not delivered to 3 of 34: 2 mailboxes full, 1 recipient not found. 31 delivered.",
+        "Delivered after a delay of 12 min (3 retries).",
+        "Delivered to 29 of 31 members: 2 mailboxes full.",
+        "Pending for 1 of 1: still in a queue on EXCH02 at the end of the logs."
+      ]
+    },
+    "additions": {
+      "foreignDomain": "The domain of the recipient is not one of yours.",
+      "connectorAsKnown": "Connector \"{name}\" as known on {date}: run Discover again.",
+      "ruleAsKnown": "Transport rule \"{name}\" as known on {date}.",
+      "edgeReport": "The report made on the Edge shows what happened next.",
+      "edgeAsKnown": "Edge server as known on {date}: run Discover again."
+    },
+    "marks": {
+      "SeveralSendings": "This Message-ID was used for {n} sendings. They are shown separately.",
+      "DifferentMessages": "This Message-ID was used for different messages. The application that sends them uses the same identifier each time. Results are given per sending, never added together.",
+      "NotSure": "The tool could not tell whether these steps belong to one sending or two. Read them as one, with care.",
+      "ContradictoryEvents": "The logs hold two different ends for {recipient}. The last one is shown.",
+      "CutInStorage": "The list of recipients is longer than what is stored. The counts come from the recipient count of the server.",
+      "ReportOnOriginal": "The sender received a {kind} report.",
+      "ReportOnReport": "{kind} report for the message {identity}.",
+      "OpenIt": "Open it."
+    },
+    "reportMarks": {
+      "reportOnOriginal": "The sender received a non-delivery report. (link) Open it.",
+      "reportOnReport": "Non-delivery report for the message {subject or Message-ID}. (link) Open it."
+    },
+    "reportKinds": {
+      "NonDeliveryReport": "non-delivery",
+      "DelayReport": "delay",
+      "DeliveryReport": "delivery"
+    }
+  },
+  "events": {
+    "BlockFirst": {
+      "text": "{server} received the message — {time}, from {origin}"
+    },
+    "BlockFirstNoOrigin": {
+      "text": "{server} received the message — {time}"
+    },
+    "BlockFromServer": {
+      "text": "{server} received it from {from} — {time}"
+    },
+    "BlockPlain": {
+      "text": "{server} — {time}"
+    },
+    "BlockOutside": {
+      "text": "{host} — outside your organization, no logs"
+    },
+    "BlockNotCollected": {
+      "text": "{host} — not collected"
+    },
+    "BlockEnd": {
+      "text": "The end of the route for {recipients} is on that server."
+    },
+    "OriginMailbox": {
+      "text": "the mailbox of {sender}"
+    },
+    "SubmittedByMailbox": {
+      "text": "The mailbox of {sender} submitted the message for {n} {n?recipient|recipients}."
+    },
+    "ReceivedFromOutside": {
+      "text": "{server} received the message from {host}, outside your organization."
+    },
+    "ReceivedFromHost": {
+      "text": "{server} received the message from {host}."
+    },
+    "ReceivedNoHost": {
+      "text": "{server} received the message."
+    },
+    "NewCopyCreated": {
+      "text": "The server created a new copy of the message.",
+      "sub": "Reason: {reason}."
+    },
+    "RuleApplied": {
+      "text": "The transport rule {rule} was applied: {action}.",
+      "sub": "The rule is in test mode: it changed nothing."
+    },
+    "ListExpanded": {
+      "text": "The distribution list {list} was replaced by its {n} {n?member|members}.",
+      "sub": "{list} → {n} {n?mailbox|mailboxes}: {servers}. The list itself receives nothing: this is normal."
+    },
+    "ListExpandedNoServers": {
+      "sub": "{list} → {n} {n?mailbox|mailboxes}. The list itself receives nothing: this is normal."
+    },
+    "FanOutPart": {
+      "text": "{count} on {server}"
+    },
+    "ListEmpty": {
+      "text": "The distribution list {list} has no member: nobody receives the message."
+    },
+    "AddressResolved": {
+      "text": "The address {a} was replaced by {b} (same recipient)."
+    },
+    "Redirected": {
+      "text": "The message for {a} was redirected to {b}."
+    },
+    "RedirectedByRule": {
+      "sub": "By a transport rule."
+    },
+    "RedirectedByForwarding": {
+      "sub": "By a forwarding setting of the mailbox."
+    },
+    "SplitIntoCopies": {
+      "text": "The server split the message into several copies.",
+      "sub": "Reason: {reason}."
+    },
+    "PassedToServer": {
+      "text": "Passed to {server} for {n} {n?recipient|recipients}."
+    },
+    "HandedToUncollectedServer": {
+      "text": "Sent to {host} through the connector \"{connector}\". Its logs are not collected.",
+      "sub": "The end of the route is not visible."
+    },
+    "HandedToUncollectedServerNoConnector": {
+      "text": "Sent to {host}. Its logs are not collected."
+    },
+    "HandedToExchangeOnline": {
+      "text": "Sent to Exchange Online through the connector \"{connector}\". What happens there is not in your logs."
+    },
+    "SentToEdge": {
+      "text": "Sent to {edge}, an Edge server of your organization.",
+      "sub": "Its logs are not in this report."
+    },
+    "SentOutsideAccepted": {
+      "text": "Sent outside the organization for {recipients}: {host} accepted it.",
+      "sub": "What happens next is not in your logs."
+    },
+    "UnknownHost": {
+      "text": "an unknown host"
+    },
+    "Deferred": {
+      "text": "Could not {verb} {target}: delayed. Tried {n} times over {duration}."
+    },
+    "DeferredOnce": {
+      "text": "Could not {verb} {target}: delayed."
+    },
+    "VerbReach": {
+      "text": "reach"
+    },
+    "VerbDeliverTo": {
+      "text": "deliver to"
+    },
+    "TargetNextServer": {
+      "text": "the next server"
+    },
+    "Reason": {
+      "sub": "Reason: {reason}."
+    },
+    "Tries": {
+      "sub": "Tried {n} times over {duration}."
+    },
+    "EndDelivered": {
+      "sub": "Then delivered at {time}."
+    },
+    "EndSent": {
+      "sub": "Then sent at {time}."
+    },
+    "EndGivenUp": {
+      "sub": "Then given up at {time}."
+    },
+    "EndWaiting": {
+      "sub": "Still waiting at the end of the logs."
+    },
+    "Delivered": {
+      "text": "Delivered to {n} {n?mailbox|mailboxes} on this server.",
+      "sub": "{k} moved to \"{folder}\" by a rule of the mailbox."
+    },
+    "DuplicateIgnored": {
+      "text": "Already delivered to {recipient}: the duplicate was ignored."
+    },
+    "FailRejectedByTransportRule": {
+      "text": "Rejected by a transport rule for {recipients}."
+    },
+    "FailRejectedByDestination": {
+      "text": "Rejected by the destination server {host} for {recipients}."
+    },
+    "FailRecipientNotFound": {
+      "text": "Recipient not found for {recipients}: this address does not exist in your organization."
+    },
+    "FailMailboxFull": {
+      "text": "Mailbox full for {recipients}."
+    },
+    "FailNotAllowed": {
+      "text": "Not allowed for {recipients}: {why}."
+    },
+    "FailNotAllowedPlain": {
+      "text": "Not allowed for {recipients}."
+    },
+    "FailExpired": {
+      "text": "Expired for {recipients}: the server tried for {duration}, then gave up."
+    },
+    "FailExpiredPlain": {
+      "text": "Expired for {recipients}."
+    },
+    "FailCouldNot": {
+      "text": "Could not be delivered to {recipients}."
+    },
+    "ReasonGiven": {
+      "sub": "Reason given by the server: \"{text}\"."
+    },
+    "ReportSent": {
+      "text": "A {kind} report was sent to {sender}."
+    },
+    "KindNonDelivery": {
+      "text": "non-delivery"
+    },
+    "KindDelay": {
+      "text": "delay"
+    },
+    "KindDelivery": {
+      "text": "delivery"
+    },
+    "DeletedByRuleOrAgent": {
+      "text": "A transport rule or a transport agent deleted the message for {recipients}.",
+      "sub": "No report was sent to the sender."
+    },
+    "NotSentByDesign": {
+      "text": "Not sent, by design: {reason}."
+    },
+    "DesignAutoReply": {
+      "text": "automatic reply not sent outside the organization"
+    },
+    "DesignAutoForward": {
+      "text": "automatic forward not sent outside the organization"
+    },
+    "DesignSuppressed": {
+      "text": "recipient suppressed by Exchange"
+    },
+    "AwaitingModerator": {
+      "text": "The message waits for a moderator: an approval request was sent."
+    },
+    "ModeratorApproved": {
+      "text": "A moderator approved the message."
+    },
+    "ModeratorRejected": {
+      "text": "A moderator rejected the message."
+    },
+    "ModerationExpired": {
+      "text": "No moderator answered in time."
+    },
+    "PoisonSetAside": {
+      "text": "The server set the message aside after several crashes (poison message)."
+    },
+    "BadMail": {
+      "text": "The server could neither deliver this message nor return it to its sender."
+    },
+    "MailboxSubmitDelayed": {
+      "text": "The mailbox server could not pass the message on yet: delayed."
+    },
+    "MailboxSubmitFailed": {
+      "text": "The mailbox server could not pass the message on: failed."
+    },
+    "Throttled": {
+      "text": "The server slowed this sender down."
+    },
+    "UnknownEvent": {
+      "text": "The server logged an event this report does not know: {event}. It does not change the result."
+    },
+    "SomeRecipient": {
+      "text": "a recipient"
+    },
+    "Above": {
+      "text": "Received {start}, {result} {end} ({duration})."
+    }
+  }
+}

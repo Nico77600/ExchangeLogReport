@@ -20,10 +20,10 @@
 </p>
 
 **Author:** Nicolas Fabert  
-**Version:** 3.1.0
+**Version:** 3.2.0
 
 > [!TIP]
-> **Download the latest release.** Open the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest) and download **`ExchangeLogReport-3.1.0-win-x64.zip`** under *Assets* (its SHA-256 is in the release notes). That ZIP is the whole signed tool: its own PowerShell, the portal, SQLite and the guides. Nothing else is installed. Do not use the **Source code** archives or the green **Code** button: they hold the scripts only, without the PowerShell runtime or the SQLite tools. Check the download before you extract it: the publisher thumbprint (`0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6`), `gh attestation verify <zip> --repo Nico77600/ExchangeLogReport` and the SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json`, next to the ZIP) are described in the [developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download). To hear about new releases and security advisories, watch the repository on GitHub (Watch, then Custom, then Releases and Security alerts); see [SECURITY](SECURITY.md).
+> **Download the latest release.** Open the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest) and download **`ExchangeLogReport-3.2.0-win-x64.zip`** under *Assets* (its SHA-256 is in the release notes). That ZIP is the whole signed tool: its own PowerShell, the portal, SQLite and the guides. Nothing else is installed. Do not use the **Source code** archives or the green **Code** button: they hold the scripts only, without the PowerShell runtime or the SQLite tools. Check the download before you extract it: the publisher thumbprint (`0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6`), `gh attestation verify <zip> --repo Nico77600/ExchangeLogReport` and the SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json`, next to the ZIP) are described in the [developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download). To hear about new releases and security advisories, watch the repository on GitHub (Watch, then Custom, then Releases and Security alerts); see [SECURITY](SECURITY.md).
 
 > [!IMPORTANT]
 > Windows marks files downloaded from the Internet. After you extract the ZIP, check the publisher first (right-click a `.ps1`, for example `Invoke-ExchangeLogReport.ps1`, Properties, Digital Signatures: `Nicolas Fabert`), then unblock the extracted folder once:
@@ -58,7 +58,7 @@ One path for everyone. Set the tool up once (**1 to 4**), then take one branch, 
 
 - **A · Recurring reporting**: the **Usage report** made for you every month. For the messaging manager, the architects and operations: which servers can go, which old clients and applications remain, what keeps failing, without anyone running a command. The reports are HTML files, and can be sent by e-mail too.
 - **B · Troubleshooting**: a **Detailed report** on a user, a message or an incident, answered in minutes. For the Exchange administrators and support.
-- **C · Investigate in the browser**: the same history in **the portal** (Serve mode), read on demand without building a report first.
+- **C · Investigate in the browser**: the same history in **the portal** (`-Mode Portal`), read on demand without building a report first.
 
 The commands use one example — servers `EXCH01` to `EXCH04`, the package extracted in `C:\Program Files\ExchangeLogReport` on EXCH01 and run as SYSTEM, `contoso.com`, `alice`. Copy them as they are and only change these names to yours; the [user guide](package/docs/ExchangeLogReport-UserGuide.md) explains each step, what you should see and what to do if not.
 
@@ -122,7 +122,7 @@ Get-ChildItem .\reports -Recurse -Filter ExchangeLogs.html |
 #     To = @('messaging-team@contoso.com'). Send a test message, then create
 #     the two tasks of step 5 again with -SendMail at the end of /TR
 notepad .\config\ExchangeLogReport.config.psd1
-.\Run-Collector.cmd -Mode MailTest
+.\Run-Collector.cmd -Mode MailCheck
 ```
 
 <details>
@@ -167,7 +167,7 @@ A message that did not arrive (`-User bob@contoso.com`, tab **Messages**) or an 
 
 - It runs on this computer only (`127.0.0.1`), with a private link for each start.
 - It never collects, never sends mail and never changes the database.
-- **6** · Pick the days in the **day bar** under the tiles: **1 day**, **3 days**, **7 days**, **Previous day**, **Next day**, **Jump to day** (or **From** / **To**, then **Apply**). Then a tab: **Client sessions**, **Messages**, **SMTP clients**, **Authentication**... A pill tells where the rows are: **Loaded** (in the page) or **Remote** (more than 50,000 rows, read on the server). Filters and search cover the whole period either way.
+- **6** · Pick the days in the **day bar** under the tiles: **1 day**, **3 days**, **7 days**, **Previous day**, **Next day**, **Jump to day** (or **From** / **To**, then **Apply**). Then a tab: **Client sessions**, **Messages**, **SMTP clients**, **Authentication**, **Mail statistics**... A pill tells where the rows are: **Loaded** (in the page) or **Remote** (more than 50,000 rows, read on the server). Filters and search cover the whole period either way.
 - **7** · Click a row: its timeline, its route or its transcript. **Export view to CSV** writes the filtered list.
 
 ```powershell
@@ -232,10 +232,11 @@ Reports read the database: they take seconds to minutes, never wait for the coll
 - **Nothing to install on Exchange.** One collector — an Exchange server running the tool as SYSTEM, or an administration server — reads the log folders of every server over the administrative shares, every hour, and only the **new lines** of each file.
 - **Fast, even on months of logs.** Every server and every source is read at the same time, and a single thread writes the database in large transactions. On the same lab collector and the same 14 days of logs of two servers (14.6 GB), 2.0.0 collects in **6 minutes** where 1.6 took **4 h 56 min**, and a 30-day usage report takes 2 min 30 s instead of 15 minutes. The hourly collection reads one hour of logs: a few seconds per server.
 - **The real log folders, checked at every run.** `-Mode Discover` asks Exchange where each server really writes its logs — Exchange on another drive, SMTP logs moved per role, message tracking, POP/IMAP — and reads the IIS sites from `applicationHost.config`, including a second OWA/ECP site. It also reads the MAPI HTTP (`emsmdb` / `nspi`) and HttpProxy log folders moved in the applications' `web.config`; forced log paths still win. Every collection then follows a moved IIS log folder and warns when an expected folder is missing or a source has stopped writing.
-- **One entry point, one configuration file.** `Invoke-ExchangeLogReport.ps1` (started by `Run-Collector.cmd`) finds the log folders (`-Mode Discover`), collects (`-Mode Collect`), builds a report from the database (`-Range`, `-Date`, `-Month`, `-Start` / `-End`, `-ReportType`, `-User`, `-Server`), sends it by e-mail (`-SendMail`, `-Mode MailTest`), shows what the database holds (`-Mode Status`) or serves it in the browser (`-Mode Serve`, started by `Start-Portal.cmd`). No parameter is ignored silently: a period that contradicts another is an error, and a parameter that the mode does not use is shown with the reason.
+- **One entry point, one configuration file.** `Invoke-ExchangeLogReport.ps1` (started by `Run-Collector.cmd`) finds the log folders (`-Mode Discover`), collects (`-Mode Collect`), builds a report from the database (`-Range`, `-Date`, `-Month`, `-Start` / `-End`, `-ReportType`, `-User`, `-Server`), sends it by e-mail (`-SendMail`, `-Mode MailCheck`), shows what the database holds (`-Mode Status`) or serves it in the browser (`-Mode Portal`, started by `Start-Portal.cmd`). No parameter is ignored silently: a period that contradicts another is an error, and a parameter that the mode does not use is shown with the reason.
 - **A local portal beside the reports.** The portal reads the same database, read-only, on `127.0.0.1` only, with a private link for each start. It loads only the page or the detail you ask for — client sessions, message routes, SMTP client groups and conversations — so a long period opens at once. Message hashes only accelerate lookups: the exact Message-ID text is always compared.
 - **The portal reads only the days you choose.** It opens on the newest day; a list of more than 50,000 rows stays on the server and is read as you scroll, so a large database answers in seconds.
 - **Edge Transport servers too.** Run on the Edge itself, the tool reads only its SMTP protocol logs and message tracking, and builds an **Edge report**: messages, SMTP clients (who sends to the Edge) and SMTP destinations (Exchange Online, internet MX, the mailbox servers).
+- **Mail and queues over time.** Besides the client access, the tool keeps the mail statistics (volumes, delays, TLS, domains) and the history of the transport queues, read from the queue and connectivity logs, so that a backlog of last month is still visible. The performance logs of Exchange are an opt-in source, off by default.
 - **Read-only** for Exchange: the tool only reads log files and settings (`Get-*` cmdlets, IIS configuration) and never changes a setting. The reports stay on the local disk, unless the `Mail` section sends them by e-mail: anonymous, Basic or Kerberos (GSSAPI) authentication, STARTTLS or TLS.
 
 ## Noise removed before storage
@@ -258,11 +259,11 @@ The 1–3 GB of logs per day and server of a production environment never reach 
 </picture>
 
 - **One row per client session** — Outlook (MAPI), ActiveSync device, OWA, EWS, IMAP/POP client — with the result hidden behind HTTP 200 in the back end (MAPI status, `DeviceNotProvisioned`, `UserDisabledForSync`), the wrong passwords seen by IIS, slow requests, latencies, user agents and devices. Each step of the timeline shows the log files and a ready-to-copy command that finds the raw lines.
-- **One row per message**, received or sent, with its status and its full route behind a click, plus the mail refused during the SMTP conversation. The route is in travel order, grouped by submission, with milliseconds; agent steps are folded. **SMTP clients** lists the applications, devices and servers that still send mail through the servers, with their authenticated user when Exchange logged one. The user comes only from a successful login that the server logged, at the time the message was accepted: a later login cannot replace an earlier transaction's user, and contradictory log lines withdraw it. Otherwise it shows *Not available*.
+- **One row per message**, received or sent, with its final result and one plain sentence, and its full route behind a click, plus the mail refused during the SMTP conversation. The result says only what the logs prove: *Delivered*, *Sent to next hop* (with "outside the organization" when it is proved), *Not delivered* and why, *Pending*. The message opens as one block per server, one sentence per step, and the route as logged stays one click away. Each account shows its **devices**, so that a phone, a laptop and a browser are read apart. **SMTP clients** lists the applications, devices and servers that still send mail through the servers, with their authenticated user when Exchange logged one. The user comes only from a successful login that the server logged, at the time the message was accepted: a later login cannot replace an earlier transaction's user, and contradictory log lines withdraw it. Otherwise it shows *Not available*.
 
 ## Reports
 
-Seven tabs — **Client sessions**, **Failed and slow requests**, **Users**, **Operations**, **Authentication**, **Messages**, **SMTP clients** — with search, filters, sortable columns and export, up to every row of every table. On an Edge Transport server, the report shows the mail flow only: **Messages**, **SMTP clients** and **SMTP destinations**. Every report also writes complete CSV files. Click a screenshot to open it at full size.
+Nine tabs — **Client sessions**, **Failed and slow requests**, **Users**, **Operations**, **Authentication**, **Mail statistics**, **Messages**, **SMTP clients** and **Queues over time** — with search, filters, sortable columns and export, up to every row of every table. **Mail statistics** and **Queues over time** are panels: the volumes, delays, TLS and domains of the mail, and the queues of each server over days and months. On an Edge Transport server, the report shows the mail flow only: **Messages**, **SMTP clients** and **SMTP destinations**, with the two panels. Every report also writes complete CSV files. The page explains itself to a reader who does not know Exchange: a summary of what it says, a four-step reading order, a glossary and the days the data covers. Click a screenshot to open it at full size.
 
 **Overview** · which servers are really used, by whom, with which protocols
 
@@ -292,24 +293,24 @@ Seven tabs — **Client sessions**, **Failed and slow requests**, **Users**, **O
 <a href="package/docs/images/readme-console-report.png?raw=true"><img alt="Console of a detailed report" src="package/docs/images/readme-console-report.png"></a>
 </details>
 
-**The portal** is the same page as the Detailed report, on the days you choose in its day bar: the same tiles and seven tabs, a row opens its timeline, its route or its transcript, and **Export view to CSV** writes the filtered list. A tab of more than 50,000 rows is **Remote**: read on the server as you scroll, with filters and search over the whole period.
+**The portal** is the same page as the Detailed report, on the days you choose in its day bar: the same tiles and nine tabs, a row opens its timeline, its route or its transcript, and **Export view to CSV** writes the filtered list. A tab of more than 50,000 rows is **Remote**: read on the server as you scroll, with filters and search over the whole period.
 
 <a href="package/docs/images/portal-server-selection.png?raw=true"><img alt="The Client sessions tab of the portal filtered on the Basic authentication type over 7 days: the chip Server selection: Authentication in Basic, the pill Loaded and 4,633 of 4,633 rows (generated demonstration logs)" src="package/docs/images/portal-server-selection.png"></a>
 
-**Message status** (Messages tab, Messages CSV, portal filter):
+**Message result** (Messages tab, Messages CSV, portal filter), per recipient and for the message (the worst recipient decides):
 
-| Status | Meaning |
+| Result | Meaning |
 |---|---|
-| Delivered | Every recipient received the message in a collected mailbox server. |
-| Sent to external | Handed to a mail server outside your organization (the internet, a partner), which accepted it. What happens next is not in your logs. This is not a failure. |
-| Delivered and sent to external | Some recipients received it here; a mail server outside your organization accepted it for the others. |
-| Delivered and handed off | Some recipients received it here; the others were handed to a server whose logs are not collected (Exchange Online, an Edge, another Exchange server), or whose destination the logs do not prove to be outside your organization. |
-| Handed off outside collection | Every recipient was handed to a server whose logs are not collected, or whose destination the logs do not prove to be outside your organization; the tool cannot see the end of the route. This is not a failure. |
-| Suppressed (by design) | Exchange chose not to deliver it: out-of-office replies and automatic forwards that must not leave the organization, suppressed recipients, a distribution list that expanded to nobody. |
-| Dropped | Removed by a rule, a transport agent or another drop; the route says which. |
-| Failed, Deferred, Rejected | A delivery that failed, is waiting, or an SMTP conversation the server refused. |
+| Delivered | The recipient received the message in a collected mailbox server. |
+| Sent to next hop | The last thing the logs show is that the message was handed to a server whose logs are not collected (another Exchange server, an Edge, Exchange Online, a relay, the internet). The sentence names the host and the connector, and says "outside the organization" when the logs prove that the message left it. What happens next is not in your logs. This is not a failure. |
+| Sent to Edge | The next server is an Edge Transport server of your organization (recorded by `-Mode Discover`). Its logs are not in this report: the report made on the Edge shows what happened next. |
+| No later event | Passed to a collected server with no event there, or received with nothing after it. |
+| Pending | Still in a queue, waiting for a moderator, or just received, at the end of the logs. |
+| Not delivered | Failed: the sentence says why (rejected by a transport rule, by the destination server or a moderator, recipient not found, mailbox full, not allowed, expired, deleted by a rule or agent, poison message) and quotes the text of the rule or the server. |
+| Not sent, by design | Exchange chose not to deliver it: out-of-office replies and automatic forwards that must not leave the organization, suppressed recipients, a distribution list with no member. |
+| Refused (SMTP) | The server refused the mail, asked the sender to try again later, or the sender left before the data. |
 
-After a recipient: `(Handed off)`, `(Sent to external)`, `(Suppressed)`, `(Expanded)` — a distribution list replaced by its members, not counted.
+A distribution list replaced by its members is shown as *(Expanded)* and not counted. The Messages CSV keeps the word of the earlier versions in a column *Status (3.1)* for one more version; what 3.1 called *Sent to external* is now the sentence "outside the organization" of *Sent to next hop*.
 
 ## Requirements
 
@@ -330,13 +331,13 @@ After a recipient: `(Handed off)`, `(Sent to external)`, `(Suppressed)`, `(Expan
 
 ## Quick start
 
-1. Download `ExchangeLogReport-3.1.0-win-x64.zip` from the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest), check it ([developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download)) and extract it to a local folder that only the administrators can change, preferably under `%ProgramFiles%` (`C:\Program Files\ExchangeLogReport`, the folder of every example of the guides), check the publisher and unblock the folder (see *Important* above), then lock the folder down ([developer guide, 5.2](package/docs/ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)).
+1. Download `ExchangeLogReport-3.2.0-win-x64.zip` from the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest), check it ([developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download)) and extract it to a local folder that only the administrators can change, preferably under `%ProgramFiles%` (`C:\Program Files\ExchangeLogReport`, the folder of every example of the guides), check the publisher and unblock the folder (see *Important* above), then lock the folder down ([developer guide, 5.2](package/docs/ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)).
 2. Open Windows PowerShell as administrator in that folder and follow *Set up once · 1 to 4* in [Get started](#get-started): list the servers, run `-Mode Discover`, run the first collection by hand with `-Mode Collect`, create the hourly task, then check with `-Mode Status`.
 3. Take branch A, B or C of [Get started](#get-started).
 
 ## Package layout
 
-The ZIP has one top folder, `ExchangeLogReport-3.1.0-win-x64`:
+The ZIP has one top folder, `ExchangeLogReport-3.2.0-win-x64`:
 
 ```text
 Run-Collector.cmd  Start-Portal.cmd  Database-Storage.cmd   launchers: verify the package, then start the bundled PowerShell
@@ -377,11 +378,13 @@ The tool was also validated on a lab of four Exchange Server SE servers (two sit
 
 **The package is checked before it runs.** Every launcher checks the files of the package against a list signed by the author; a changed or unknown file stops the tool before anything runs. Your configuration is not checked: it is yours to edit. How the check works: [developer guide, 5.1](package/docs/ExchangeLogReport-Guide.md#51-package-integrity).
 
-**The tool only reads Exchange.** It writes its database, reports and logs on the local disk of the collector. The portal runs on this computer only (`127.0.0.1`, port 8765 by default): anyone who has its private link reads everything the portal shows, and the link is on the command line of the browser at launch, so never share it and start the portal in your own session ([developer guide, 15.7](package/docs/ExchangeLogReport-Guide.md#157-who-can-read-the-portal)).
+**The tool only reads Exchange.** It writes its database, reports and logs on the local disk of the collector. The portal runs on this computer only (`127.0.0.1`, port 8765 by default): anyone who has its private link reads everything the portal shows, and the link is on the command line of the browser at launch, so never share it and start the portal in your own session ([developer guide, 15.7](package/docs/ExchangeLogReport-Guide.md#157-who-can-read-the-portal)). The portal is started from an elevated console, and the browser it opens is not elevated.
+
+**The database is for administrators.** The `data` and `logs` folders belong to the administrators and SYSTEM (and the collector account when it is neither): the tool announces any other access, then sets the permissions back after a notice of seven days. Each run that writes adds one signed seal to the database, so that an older file put back or a changed row is noticed; this is detection, not prevention. What it protects and what no tool can promise: [developer guide, 5.2 and 5.6](package/docs/ExchangeLogReport-Guide.md#56-protecting-the-database).
 
 **The package folder is checked for who can change it.** When the tool runs elevated and an account that is not an administrator can write the package folder, a code folder or a parent folder, it warns and names the account and the folder; `Security.RequireProtectedFolder = $true` refuses to run instead. On a server that does not trust the publisher root certificate, the package is still accepted on the pinned publisher certificate and the signed file hashes, with one warning; a modified, unsigned or differently signed file is never accepted.
 
-Report e-mail is disabled in the delivered configuration. `-SendMail` or `Mail.Enabled` enables it; `-SendMail:$false` suppresses it for one report. `-Mode MailTest` sends a test message independently of `Mail.Enabled`.
+Report e-mail is disabled in the delivered configuration. `-SendMail` or `Mail.Enabled` enables it; `-SendMail:$false` suppresses it for one report. `-Mode MailCheck` sends a test message independently of `Mail.Enabled`.
 
 **What the reports contain.** Noise removal is not anonymisation. The database and reports can contain account names, e-mail and IP addresses, device identifiers, message subjects and SMTP transcripts.
 

@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "id": "r-address-resolved",
+  "kind": "result",
+  "source": "documented",
+  "description": "An alias address replaced by the primary address of the same recipient.",
+  "covers": [
+    "AddressResolved"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-address-resolved.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "a.smith@contoso.com",
+          "code": "AddressResolved",
+          "codeValue": 801,
+          "family": "NotARecipient",
+          "memberOf": null,
+          "counted": false
+        },
+        {
+          "address": "alice@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:AddressResolved",
+        "EXCH01:Delivered"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

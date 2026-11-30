@@ -1,0 +1,9 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Ews Logs
+#Date: 2026-11-19T10:00:00.000Z
+#Fields: DateTime,RequestId,MajorVersion,MinorVersion,BuildVersion,RevisionVersion,ClientRequestId,AuthenticationType,IsAuthenticated,AuthenticatedUser,Organization,UserAgent,VersionInfo,ClientIpAddress,ServerHostName,FrontEndServer,SoapAction,HttpStatus,RequestSize,ResponseSize,ErrorCode,ImpersonatedUser
+DateTime,RequestId,MajorVersion,MinorVersion,BuildVersion,RevisionVersion,ClientRequestId,AuthenticationType,IsAuthenticated,AuthenticatedUser,Organization,UserAgent,VersionInfo,ClientIpAddress,ServerHostName,FrontEndServer,SoapAction,HttpStatus,RequestSize,ResponseSize,ErrorCode,ImpersonatedUser
+2026-11-19T10:17:00.000Z,29e456da-064d-0284-78a7-9f1f557be697,15,2,1544,4,695fa923-e66e-6dc5-1732-61d1891603e7,Bearer,true,ews.user@contoso.com,contoso.com,ExampleMail/0.1.0 (Android 15; Example-Phone),Exchange2016,203.0.113.88 10.20.0.11,EXCH02,EXCH01.CONTOSO.COM,GetItem,200,900,12000,NoError,ews.user@contoso.com
+2026-11-19T10:18:00.000Z,302cdfad-4ed1-7fb6-1b12-c202879e8b4e,15,2,1544,4,48b57f74-a6a7-44d9-cdb5-641bdc8216c6,Bearer,true,unjoined.user@contoso.com,contoso.com,ExampleMail/0.1.0 (Android 15; Example-Phone),Exchange2016,203.0.113.88 10.20.0.11,EXCH02,EXCH01.CONTOSO.COM,GetItem,200,900,12000,NoError,unjoined.user@contoso.com
+2026-11-19T10:19:00.000Z,540351e3-9b61-61c4-2851-0f7c91bbb076,15,2,1544,4,e871f7a0-2ee3-2667-18a1-8159c207b362,Bearer,true,,contoso.com,ExampleMail/0.1.0 (Android 15; Example-Phone),Exchange2016,203.0.113.88 10.20.0.11,EXCH02,EXCH01.CONTOSO.COM,GetItem,200,900,12000,NoError,

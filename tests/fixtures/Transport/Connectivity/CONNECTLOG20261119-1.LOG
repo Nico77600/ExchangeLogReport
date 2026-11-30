@@ -1,0 +1,20 @@
+#Software: Microsoft Exchange Server
+#Version: 15.02.1544.004
+#Log-type: Transport Connectivity Log
+#Date: 2026-11-19T08:00:00.000Z
+#Fields: date-time,session,source,Destination,direction,description
+2026-11-19T08:00:00.100Z,,Transport,,*,service started; MaxConcurrentSubmissions=40; MaxConcurrentDeliveries=20; MaxSmtpOutConnections=1000
+2026-11-19T08:05:00.000Z,08DF000000000001,SMTP,"exch02.contoso.com,exch03.contoso.com",+,SmartHostConnectorDelivery c74c848a-e5a6-88b1-6295-fe3486413dd7;QueueLength=TQ=1;RN=1;.
+2026-11-19T08:05:00.040Z,08DF000000000001,SMTP,"exch02.contoso.com,exch03.contoso.com",>,Established connection to 10.20.0.12
+2026-11-19T08:05:00.900Z,08DF000000000001,SMTP,"exch02.contoso.com,exch03.contoso.com",-,Messages: 0 Bytes: 0 (Attempting next target)
+2026-11-19T08:05:00.950Z,08DF000000000002,SMTP,"exch02.contoso.com,exch03.contoso.com",*,Session Failover; previous session id = 08DF000000000001; reason = SocketError
+2026-11-19T08:05:01.400Z,08DF000000000002,SMTP,"exch02.contoso.com,exch03.contoso.com",-,Messages: 1 Bytes: 29662 ()
+2026-11-19T08:10:00.000Z,08DF000000000003,SMTP,fabrikam.example,+,DnsConnectorDelivery 8b30db1c-378c-bad5-1afe-5620fd77e5a4;QueueLength=TQ=3;AN=0;RN=2;.
+2026-11-19T08:10:00.050Z,08DF000000000003,SMTP,fabrikam.example,>,Established connection to 198.51.100.10
+2026-11-19T08:10:02.000Z,08DF000000000003,SMTP,fabrikam.example,-,Messages: 3 Bytes: 182400 ()
+2026-11-19T08:12:00.000Z,08DF000000000004,SMTP,northwind.example,+,DnsConnectorDelivery 8b30db1c-378c-bad5-1afe-5620fd77e5a4;QueueLength=TQ=42;RN=1;.
+2026-11-19T08:12:30.000Z,08DF000000000004,SMTP,northwind.example,-,Messages: 0 Bytes: 0 (Unable to connect to the remote server)
+2026-11-19T08:15:00.000Z,08DF000000000005,SMTP,shadowredundancy,+,ShadowRedundancy 809db00b-0e60-3eec-b9d7-793a6f859bed;QueueLength=<no priority counts>.
+2026-11-19T08:15:00.500Z,08DF000000000005,SMTP,shadowredundancy,-,Messages: 2 Bytes: 5120 ()
+2026-11-19T08:20:00.000Z,08DF000000000006,FutureSource,fabrikam.example,?,a description that the parser does not know
+2026-11-19T08:21:00.000Z,08DF000000000007,SMTP,fabrikam.example,+,DnsConnectorDelivery 8b30db1c-378c-bad5-1afe-5620fd77e5a4;QueueLength=TQ=notanumber;RN=;.

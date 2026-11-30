@@ -17,7 +17,7 @@ if not "%errorlevel%"=="0" (
   pause
   exit /b 1
 )
-"%~dp0powershell\pwsh.exe" -NoLogo -NoProfile -File "%~dp0Invoke-ExchangeLogReport.ps1" -Mode Serve %*
+"%~dp0powershell\pwsh.exe" -NoLogo -NoProfile -File "%~dp0Invoke-ExchangeLogReport.ps1" -Mode Portal %*
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 exit /b %result%

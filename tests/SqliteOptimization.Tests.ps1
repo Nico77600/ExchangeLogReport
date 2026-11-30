@@ -263,7 +263,7 @@ CREATE TRIGGER tr_${table}_hash_update AFTER UPDATE OF message_id ON $table BEGI
 
     It 'rejects newer schemas and incompatible hash metadata without overwriting either' {
         $s = New-SyntheticStore 'newer'
-        try { $s.Exec("UPDATE metadata SET value='14' WHERE key='schema_version';") } finally { $s.Dispose() }
+        try { $s.Exec("UPDATE metadata SET value='15' WHERE key='schema_version';") } finally { $s.Dispose() }
         foreach ($ro in $true, $false) {
             { [ExchangeLogReport.Store]::new((Join-Path $TestDrive 'newer.db'), $ro, 'test') } | Should -Throw '*newer schema*'
         }
@@ -271,7 +271,7 @@ CREATE TRIGGER tr_${table}_hash_update AFTER UPDATE OF message_id ON $table BEGI
         $db.Open()
         try {
             $c = $db.CreateCommand(); $c.CommandText = "SELECT value FROM metadata WHERE key='schema_version';"
-            $c.ExecuteScalar() | Should -Be '14'
+            $c.ExecuteScalar() | Should -Be '15'
             $c.CommandText = "UPDATE metadata SET value='7' WHERE key='schema_version'; UPDATE metadata SET value='other' WHERE key='message_hash_algorithm';"
             [void]$c.ExecuteNonQuery(); $c.Dispose()
         } finally { $db.Dispose() }
@@ -498,8 +498,8 @@ CREATE TRIGGER tr_${table}_hash_update AFTER UPDATE OF message_id ON $table BEGI
                 }
                 $s.VerifyServeRollups().Verified | Should -BeTrue
                 $s.Scalar('SELECT COUNT(*) FROM message_rollup_dirty;', $null) | Should -Be 0
-                # Every trigger is still defined, and runs on this very connection after the collection.
-                $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND (name LIKE 'tr_%_rollup_%' OR name LIKE 'tr_%_hash_%');", $null) | Should -Be 10
+                # Every trigger is still defined (six rollup, four hash and three statistics triggers), and runs on this very connection after the collection.
+                $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND (name LIKE 'tr_%_rollup_%' OR name LIKE 'tr_%_hash_%');", $null) | Should -Be 13
                 Sql $s "INSERT INTO message_event(time_ms,server,event_id,message_id,log_id) VALUES(@t,'EX1','RECEIVE','<after@test>','after');" @{ t = $script:Epoch }
                 $s.Scalar("SELECT COUNT(*) FROM message_rollup_dirty WHERE identity='<after@test>';", $null) | Should -Be 1
                 # Another connection (the portal, a verifier, an external writer) always runs the triggers.
@@ -1066,7 +1066,8 @@ public static class CheckpointProbe {
                 [void]$run.Wait(-1)
                 if ($run.Error) { throw $run.Error }
                 $run.Statistics | Should -Match 'SMTP authentication \d+[.,]\d s \(0 flushes, 0 sessions'
-                $run.Statistics | Should -Match '\(4500 keys\), 4500 distinct keys from the rows of this run'
+                # A message received just before the end of the logs of its batch is "in progress": it is calculated again when the logs go on.
+                $run.Statistics | Should -Match '\(\d+ keys\), 4500 distinct keys from the rows of this run'
                 $run.Statistics | Should -Match 'compression \d+[.,]\d s \(included in access, rows and sessions; on the parse threads \d+[.,]\d s\)'
                 if ($bound -eq 0) {
                     $collector.CheckpointCount | Should -Be 0
@@ -1713,5 +1714,226 @@ Describe 'SMTP transcript of one transaction' {
         $t.ContainsKey('<b-1@contoso.test>') | Should -BeFalse
         $t['<b-2@contoso.test>'] | Should -Match '\[1 earlier transaction, 7 lines omitted\]'
         $t['<b-3@contoso.test>'] | Should -Match '\[2 earlier transactions, 16 lines omitted\]'
+    }
+}
+
+Describe 'Collection throughput: rollups from the rows of the batch, hours of the statistics, messages that wait' {
+    BeforeAll {
+        $script:Hidden = [Reflection.BindingFlags]'Instance,Static,NonPublic,Public'
+        $script:HoldField = [ExchangeLogReport.Collector].GetField('RollupHoldRows', $script:Hidden)
+        $script:HeldType = [ExchangeLogReport.Store].Assembly.GetType('ExchangeLogReport.HeldRollupRows')
+        $script:DefaultCap = [int]$script:HeldType.GetField('DefaultCap').GetValue($null)
+        $script:Fields = '#Fields: date-time,source,event-id,internal-message-id,message-id,recipient-address,recipient-status,total-bytes,recipient-count,message-subject,sender-address,directionality,log-id,connector-id'
+        function Line([double]$Hours, [string]$Event, [string]$Id, [string]$Log, [string]$Subject = 'subject') {
+            $at = [DateTimeOffset]::FromUnixTimeMilliseconds($script:Epoch + [long]($Hours * 3600000)).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+            $source = if ($Event -in 'DEFER', 'DELIVER', 'SEND') { 'SMTP' } else { 'STOREDRIVER' }
+            $status = if ($Event -eq 'DEFER') { '"451 4.4.0 Primary target IP address responded with: ""421 4.4.2 Connection dropped"""' } else { '' }
+            $number = [math]::Abs([long]($Id.GetHashCode())) % 100000000
+            "$at,$source,$Event,$number,$Id,partner@fabrikam.example,$status,4096,1,$Subject,alice@contoso.com,Originating,$Log,$(if ($source -eq 'SMTP') { 'Outbound to Internet' } else { '' })"
+        }
+        function Write-Tracking([string]$Path, [string[]]$Lines, [int]$Order) {
+            [IO.File]::WriteAllLines($Path, [string[]](@($script:Fields) + $Lines))
+            [IO.File]::SetLastWriteTimeUtc($Path, [datetime]::Parse('2026-01-01T00:00:00Z').ToUniversalTime().AddMinutes($Order))
+        }
+        function Collect-Tracking($Store, [string]$Folder, [bool]$Code = $true, [int]$BatchRows = 1, [string]$Defer = 'Never') {
+            $o = [ExchangeLogReport.CollectorOptions]::new()
+            $o.NowMs = $script:Epoch + 400 * 3600000L; $o.Parallelism = 1; $o.BatchRows = $BatchRows
+            $o.DisableTriggersDuringApply = $Code
+            $o.DeferRollups = [ExchangeLogReport.DeferRollupsMode]$Defer
+            $o.RunId = $Store.StartRun('Collect', 'synthetic', 'synthetic', 'test')
+            $collector = [ExchangeLogReport.Collector]::new($Store, $o)
+            $j = [ExchangeLogReport.SourceJob]::new(); $j.Server = 'EX1'; $j.Kind = 'Tracking'; $j.Folder = $Folder; $j.Role = 'FrontEnd'
+            $collector.Plan(@($j), [datetime]::MinValue)
+            $run = $collector.Start(@($j))
+            [void]$run.Wait(-1)
+            if ($run.Error) { throw $run.Error }
+            [void]$collector.Complete()
+        }
+        function Join-Rows($Rows) { ((@($Rows) | ForEach-Object { ($_ | ForEach-Object { "$_" }) -join '|' }) -join "`n") }
+        function Dump-Results($Store) {
+            Join-Rows $Store.Query("SELECT r.kind,r.identity,r.msg_hash,r.member_first_ms,r.member_last_ms,(SELECT text FROM message_rollup_value WHERE id=r.status),r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,(SELECT text FROM message_rollup_value WHERE id=r.direction),(SELECT text FROM message_rollup_value WHERE id=r.servers),(SELECT text FROM message_rollup_value WHERE id=r.events),r.events_count,r.smtp_count,r.family,r.result,r.sendings,r.marks FROM message_rollup r ORDER BY r.kind,r.identity;", $null).Rows
+        }
+        function Dump-Stat($Store) { Join-Rows $Store.Query('SELECT * FROM mail_stat_hour ORDER BY 1,2,3,4,5,6;', $null).Rows }
+        function Expected-Stat($Store) {
+            $sql = [ExchangeLogReport.Store].GetMethod('MailStatRecomputeSql', $script:Hidden).Invoke($null, @('', ''))
+            Join-Rows $Store.Query($sql + ' ORDER BY 1,2,3,4,5,6;', $null).Rows
+        }
+    }
+    AfterAll { $script:HoldField.SetValue($null, $script:DefaultCap) }
+
+    It 'gives the same rollups, results and hourly statistics whether the rows of the batch are held, capped or read back' {
+        $dumps = @{}
+        $batchField = $script:HeldType.GetField('BatchCountKeys', $script:Hidden)
+        $batchDefault = [int]$batchField.GetValue($null)
+        foreach ($case in @(@(0, 256), @(3, 256), @($script:DefaultCap, 256), @(3, 1), @($script:DefaultCap, 1))) {
+            $hold = $case[0]; $batchField.SetValue($null, [int]$case[1])
+            $script:HoldField.SetValue($null, $hold)
+            $script:HeldType.GetField('KeysRead', $script:Hidden).SetValue($null, [long]0)
+            $dir = Join-Path $TestDrive "held-$hold-$($case[1])"; [void][IO.Directory]::CreateDirectory($dir)
+            $s = New-SyntheticStore "held-$hold-$($case[1])"
+            try {
+                $steps = @()
+                Write-Tracking (Join-Path $dir 't1.log') @(
+                    (Line 1 RECEIVE '<Case@test>' a1), (Line 1.001 DELIVER '<Case@test>' a2), (Line 1.001 SEND '<Case@test>' a3),
+                    (Line 2 RECEIVE '<case@test>' a4), (Line 3 RECEIVE '<only@test>' a5),
+                    (Line 4 RECEIVE "<`u{e9}`u{1F600}@test>" a6 "caf`u{e9} `u{1F600}"), (Line 4 RECEIVE "<`u{E000}@test>" a7), (Line 4 RECEIVE "<`u{1F600}@test>" a8)) 1
+                Write-Tracking (Join-Path $dir 't2.log') @((Line 5 RECEIVE '<later@test>' b1), (Line 5.5 DEFER '<later@test>' b2), (Line 30 DEFER '<only@test>' b3)) 2
+                foreach ($step in 1..3) {
+                    if ($step -eq 2) { $s.Exec('UPDATE source_file SET offset=0,size=0;') }
+                    if ($step -eq 3) {
+                        Write-Tracking (Join-Path $dir 't3.log') @((Line 40 DELIVER '<only@test>' c1), (Line 40 RECEIVE '<Case@test>' c2), (Line 41 DEFER '<later@test>' c3), (Line 41 RECEIVE '<new@test>' c4)) 3
+                    }
+                    Collect-Tracking $s $dir
+                    $s.Scalar('SELECT COUNT(*) FROM message_rollup_dirty;', $null) | Should -Be 0
+                    $s.Scalar('SELECT COUNT(*) FROM mail_stat_dirty;', $null) | Should -Be 0
+                    (Dump-Stat $s) | Should -BeExactly (Expected-Stat $s) -Because "hold $hold step $step"
+                    $steps += (Dump-Results $s) + "`n--`n" + (Dump-Stat $s)
+                }
+                $s.VerifyServeRollups().Verified | Should -BeTrue
+                $dumps["$hold/$($case[1])"] = $steps -join "`n==`n"
+                $used = [long]$script:HeldType.GetField('KeysRead', $script:Hidden).GetValue($null)
+                if ($hold -eq 0) { $used | Should -Be 0 } else { $used | Should -BeGreaterThan 0 -Because "hold $hold" }
+            } finally { $s.Dispose() }
+        }
+        $batchField.SetValue($null, $batchDefault)
+        $dumps['0/256'] | Should -Match 'Case@test'
+        $dumps['3/256'] | Should -BeExactly $dumps['0/256']
+        $dumps["$($script:DefaultCap)/256"] | Should -BeExactly $dumps['0/256']
+        $dumps['3/1'] | Should -BeExactly $dumps['0/256'] -Because 'the counts of the whole batch are read together'
+        $dumps["$($script:DefaultCap)/1"] | Should -BeExactly $dumps['0/256']
+    }
+
+    It 'holds rows up to its byte cap whatever the size of the run, and gives the same rollups' {
+        $bound = [ExchangeLogReport.Collector].GetField('RollupHoldBytes', $script:Hidden)
+        $previous = $bound.GetValue($null)
+        $dumps = @{}
+        try {
+            foreach ($limit in $previous, [long]1) {
+                $bound.SetValue($null, [long]$limit)
+                $script:HoldField.SetValue($null, $script:DefaultCap)
+                $script:HeldType.GetField('KeysRead', $script:Hidden).SetValue($null, [long]0)
+                $dir = Join-Path $TestDrive "bound-$limit"; [void][IO.Directory]::CreateDirectory($dir)
+                $s = New-SyntheticStore "bound-$limit"
+                try {
+                    Write-Tracking (Join-Path $dir 't1.log') @((Line 1 RECEIVE '<b1@test>' a1), (Line 1.001 DELIVER '<b1@test>' a2), (Line 2 RECEIVE '<b2@test>' a3), (Line 2.1 DEFER '<b2@test>' a4)) 1
+                    Collect-Tracking $s $dir
+                    $dumps[[string]$limit] = Dump-Results $s
+                    $used = [long]$script:HeldType.GetField('KeysRead', $script:Hidden).GetValue($null)
+                    if ($limit -eq 1) { $used | Should -Be 0 } else { $used | Should -BeGreaterThan 0 }
+                } finally { $s.Dispose() }
+            }
+        } finally { $bound.SetValue($null, $previous) }
+        $dumps['1'] | Should -BeExactly $dumps[[string]$previous]
+    }
+
+    It 'stops holding at the byte cap, counts the memory of the text it keeps, and gives it back on Clear' {
+        [long]$script:HeldType.GetField('DefaultCapBytes').GetValue($null) | Should -Be 25165824
+        $row = { param($t, $hash, $text) $r = [object[]]::new(27); $r[0] = [long]$t; $r[1] = 'EX1'; $r[2] = 'RECEIVE'; $r[4] = '<a@test>'; $r[10] = [long]1; $r[11] = [long]1; $r[12] = $text; $r[25] = [long]$hash; , $r }
+        $one = [Activator]::CreateInstance($script:HeldType, @(1000, [long]100000))
+        $one.AddEvent('<a@test>', 1, (& $row 1 7 ('x' * 1000))) | Should -BeTrue
+        $before = $one.Bytes
+        $before | Should -BeGreaterThan 2000 -Because 'a text of 1,000 characters counts twice its length'
+        $n = 0; while ($one.AddEvent('<a@test>', 2 + $n, (& $row 1 7 ('x' * 1000)))) { $n++; if ($n -gt 200) { break } }
+        $n | Should -BeLessThan 200 -Because 'the cap is reached'
+        $one.Bytes | Should -BeLessOrEqual 100000
+        $held = $one.Rows
+        $held | Should -BeGreaterThan 10
+        $one.EndBatch(); $one.Rows | Should -Be $held -Because 'a set under the carry bound stays for the next commit'
+        $big = [Activator]::CreateInstance($script:HeldType, @(100000, [long]100000000))
+        foreach ($i in 1..12000) { [void]$big.AddEvent('<b@test>', $i, (& $row 1 9 ('y' * 1000))) }
+        $big.Bytes | Should -BeGreaterThan ([long]$script:HeldType.GetField('CarryBytes').GetValue($null))
+        $big.EndBatch(); $big.Rows | Should -Be 0 -Because 'a set above the carry bound goes at the end of the commit'
+        $big.Bytes | Should -Be 0
+    }
+
+    It 'fills the domain table of a bulk run to its oldest hour, whether the rollups were deferred or not, and keeps it equal to the rows' {
+        $rowsField = [ExchangeLogReport.Store].GetField('MailStatIncrementalRows', $script:Hidden)
+        $saved = $rowsField.GetValue($null)
+        try {
+            $rowsField.SetValue($null, 1)
+            foreach ($mode in 'Never', 'Always') {
+                $dir = Join-Path $TestDrive "domains-$mode"; [void][IO.Directory]::CreateDirectory($dir)
+                $s = New-SyntheticStore "domains-$mode"
+                try {
+                    Write-Tracking (Join-Path $dir 't1.log') @((Line 1 RECEIVE '<d1@test>' a1), (Line 1.001 DELIVER '<d1@test>' a2), (Line 30 RECEIVE '<d2@test>' a3), (Line 30.001 DELIVER '<d2@test>' a4), (Line 90 RECEIVE '<d3@test>' a5), (Line 90.001 DELIVER '<d3@test>' a6)) 1
+                    Collect-Tracking $s $dir $true 1 $mode
+                    $from = [long]$s.Scalar("SELECT value FROM metadata WHERE key='mail_domain_from_ms';", $null)
+                    $oldest = [long]$s.Scalar('SELECT MIN(member_last_ms) FROM message_rollup;', $null)
+                    $from | Should -BeLessOrEqual ($oldest - ($oldest % 3600000)) -Because "every hour is filled after a bulk run ($mode)"
+                    $messages = [long]$s.Scalar('SELECT COUNT(*) FROM message_rollup WHERE kind=0 AND events_count>0;', $null)
+                    [long]$s.Scalar('SELECT COALESCE(SUM(messages+refused),0) FROM mail_domain_hour WHERE side=0;', $null) | Should -Be $messages -Because "each message has a sender domain ($mode)"
+                    [long]$s.Scalar('SELECT COUNT(DISTINCT hour_ms) FROM mail_domain_hour;', $null) | Should -Be 3
+                } finally { $s.Dispose() }
+            }
+        } finally { $rowsField.SetValue($null, $saved) }
+    }
+
+    It 'bounds the queue of waiting messages by the servers whose end of the logs moved' {
+        $moved = [ExchangeLogReport.Store].GetMethod('MovedEndsFrom', $script:Hidden)
+        $call = { param($stored, [hashtable]$ends) $d = [Collections.Generic.Dictionary[string, long]]::new([StringComparer]::OrdinalIgnoreCase); foreach ($k in $ends.Keys) { $d[$k] = [long]$ends[$k] }; $moved.Invoke($null, @($stored, $d)) }
+        (& $call 'a:100,b:200' @{ a = 150; b = 200 }) | Should -Be 100 -Because 'only a moved, from the end it had'
+        (& $call 'a:100,b:200' @{ a = 150; b = 260 }) | Should -Be 100 -Because 'the earliest end of the servers that moved'
+        (& $call 'retired:10,live:200' @{ retired = 10; live = 300 }) | Should -Be 200 -Because 'a server that was retired does not hold the window open'
+        (& $call 'a:100,b:200' @{ a = 100; b = 200 }) | Should -Be ([long]::MaxValue) -Because 'no end moved'
+        (& $call 'a:100' @{ a = 100; b = 200 }) | Should -BeNullOrEmpty -Because 'a server the context does not know takes every server'
+        (& $call 'a:100,b:200' @{ a = 100 }) | Should -BeNullOrEmpty -Because 'a server that left takes every server'
+        (& $call 'a:100,b:200' @{ a = 90; b = 200 }) | Should -BeNullOrEmpty -Because 'an end that went back takes every server'
+        (& $call $null @{ a = 100 }) | Should -BeNullOrEmpty
+    }
+
+    It 'holds at most the rows of its cap, in the order of the store, and never text the store would change' {
+        $held = [Activator]::CreateInstance($script:HeldType, @(2))
+        $row = { param($t, $hash) $r = [object[]]::new(27); $r[0] = [long]$t; $r[1] = 'EX1'; $r[2] = 'RECEIVE'; $r[4] = '<a@test>'; $r[10] = [long]1; $r[11] = [long]1; $r[25] = [long]$hash; , $r }
+        $held.AddEvent('<a@test>', 1, (& $row 5 7)) | Should -BeTrue
+        $held.AddEvent('<a@test>', 2, (& $row 4 7)) | Should -BeTrue
+        $held.AddEvent('<a@test>', 3, (& $row 6 7)) | Should -BeFalse -Because 'the cap is reached'
+        $held.EventsOf(7) | Should -Be 2
+        $held.Find('<a@test>').OrderedEvents()[0].RowId | Should -Be 2 -Because 'ordered by time, then rowid'
+        $bad = & $row 1 9; $bad[7] = "lone`u{D800}"
+        ([Activator]::CreateInstance($script:HeldType, @(5))).AddEvent('<b@test>', 1, $bad) | Should -BeFalse -Because 'text that does not survive the store is never held'
+        $bad = & $row 1 9; $bad[7] = "nul`0"
+        ([Activator]::CreateInstance($script:HeldType, @(5))).AddEvent('<b@test>', 1, $bad) | Should -BeFalse
+        $held.Clear(); $held.Rows | Should -Be 0
+    }
+
+    It 'queues the waiting messages the end of the logs moved past their expiry time, as a collection of everything at once gives' {
+        $script:HoldField.SetValue($null, $script:DefaultCap)
+        function Lines-Day1 { foreach ($i in 1..40) { $id = "<p$i@test>"; (Line (1 + $i / 10) RECEIVE $id "r$i"); foreach ($h in 2..38) { (Line ($h + $i / 100) DEFER $id "d$i-$h") } }; (Line 20 RECEIVE '<done@test>' x1); (Line 20.01 DELIVER '<done@test>' x2) }
+        function Lines-Day3 { (Line 59 DEFER '<p1@test>' e1); (Line 59.2 RECEIVE '<q1@test>' e2); (Line 59.4 DEFER '<q1@test>' e3); (Line 55 RECEIVE '<p-late@test>' e4); (Line 59.5 DEFER '<p-late@test>' e5); (Line 60 RECEIVE '<end@test>' e6) }
+        $inc = Join-Path $TestDrive 'wait-inc'; $all = Join-Path $TestDrive 'wait-all'
+        foreach ($d in $inc, $all) { [void][IO.Directory]::CreateDirectory($d) }
+        Write-Tracking (Join-Path $inc 'd1.log') @(Lines-Day1) 1
+        Write-Tracking (Join-Path $all 'd1.log') @(Lines-Day1) 1
+        Write-Tracking (Join-Path $all 'd3.log') @(Lines-Day3) 2
+        $a = New-SyntheticStore 'wait-inc'; $b = New-SyntheticStore 'wait-all'
+        try {
+            Collect-Tracking $a $inc
+            $families = Join-Rows $a.Query('SELECT family,COUNT(*) FROM message_rollup GROUP BY family ORDER BY family;', $null).Rows
+            $families | Should -Be "1|1`n4|40" -Because 'forty messages wait, one is delivered'
+            Write-Tracking (Join-Path $inc 'd3.log') @(Lines-Day3) 2
+            Collect-Tracking $a $inc
+            Collect-Tracking $b $all
+            (Join-Rows $a.Query('SELECT family,COUNT(*) FROM message_rollup GROUP BY family ORDER BY family;', $null).Rows) | Should -Not -Be $families -Because 'the messages that waited more than 48 hours are not pending any more'
+            (Dump-Results $a) | Should -BeExactly (Dump-Results $b)
+            (Dump-Stat $a) | Should -BeExactly (Dump-Stat $b)
+            (Dump-Stat $a) | Should -BeExactly (Expected-Stat $a)
+        } finally { $a.Dispose(); $b.Dispose() }
+    }
+
+    It 'counts an hour of the mail statistics through the index on the last event, and finds the messages to queue without reading every row' {
+        $dir = Join-Path $TestDrive 'plan'; [void][IO.Directory]::CreateDirectory($dir)
+        Write-Tracking (Join-Path $dir 'd1.log') @(foreach ($i in 1..60) { (Line (1 + $i / 5) RECEIVE "<m$i@test>" "r$i"); (Line (1.1 + $i / 5) DELIVER "<m$i@test>" "v$i") }) 1
+        $s = New-SyntheticStore 'plan'
+        try {
+            Collect-Tracking $s $dir
+            $s.Exec('ANALYZE;')
+            $where = ' AND r.member_last_ms>=0 AND r.member_last_ms<3600000'
+            $sql = [ExchangeLogReport.Store].GetMethod('MailStatRecomputeSql', $script:Hidden).Invoke($null, @($where, ' INDEXED BY ix_rollup_last'))
+            $plan = Join-Rows $s.Query('EXPLAIN QUERY PLAN ' + $sql, $null).Rows
+            $plan | Should -Match 'ix_rollup_last'
+            $plan | Should -Not -Match 'sqlite_autoindex_message_rollup'
+            $queue = "EXPLAIN QUERY PLAN INSERT OR IGNORE INTO message_rollup_dirty SELECT 'message',r.identity,r.msg_hash FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=0 AND r.member_first_ms<1 AND r.kind=0 AND r.events_count>0 AND r.family=4;"
+            (Join-Rows $s.Query($queue, $null).Rows) | Should -Match 'ix_rollup_last'
+        } finally { $s.Dispose() }
     }
 }

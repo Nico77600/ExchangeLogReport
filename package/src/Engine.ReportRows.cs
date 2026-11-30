@@ -7,11 +7,62 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
 {
+    internal sealed class ReportErrors
+    {
+        readonly List<Exception> _errors = new List<Exception>();
+        public void Add(Exception error) { _errors.Add(error); }
+        // Cleanup is attempted completely; no failure is replaced or swallowed.
+        public void Run(Action action)
+        {
+            try { action(); }
+            catch (Exception error) { _errors.Add(error); }
+        }
+        public void ThrowIfAny()
+        {
+            if (_errors.Count == 1) ExceptionDispatchInfo.Capture(_errors[0]).Throw();
+            if (_errors.Count > 1) throw new AggregateException("Report operation and cleanup failed.", _errors);
+        }
+    }
+
+    internal static class ReportMemory
+    {
+        public static long Bytes(object value)
+        {
+            if (value == null) return 8;
+            var s = value as string; if (s != null) return 32L + s.Length * 2L;
+            if (value is long || value is TranscriptRef) return 32;
+            var strings = value as string[];
+            if (strings != null)
+            {
+                long total = 32;
+                for (int i = 0; i < strings.Length; i++) total += strings[i] == null ? 8 : 32L + strings[i].Length * 2L;
+                return total;
+            }
+            var array = value as object[];
+            if (array != null)
+            {
+                long total = 32;
+                for (int i = 0; i < array.Length; i++) total += Bytes(array[i]);
+                return total;
+            }
+            var list = value as List<object[]>;
+            if (list != null)
+            {
+                long total = 32;
+                for (int i = 0; i < list.Count; i++) total += Bytes(list[i]);
+                return total;
+            }
+            var rows = value as IEnumerable<object[]>; if (rows != null) return 32L + rows.Sum(x => Bytes(x));
+            return 32;
+        }
+    }
+
     internal sealed class TranscriptRef
     {
         public readonly long Id;
@@ -30,6 +81,7 @@ namespace ExchangeLogReport
         readonly ReportScratch _scratch;
         readonly string _server;
         readonly SqliteCommand _addServer;
+        readonly SqliteParameter _serverParameter, _identityParameter;
         // Server names compare case-insensitively and keep the first spelling; identities stay exact (ordinal) strings.
         readonly Dictionary<string, int> _ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         readonly List<string> _names = new List<string>();
@@ -46,7 +98,7 @@ namespace ExchangeLogReport
                 "(server_id INTEGER, identity TEXT COLLATE BINARY, PRIMARY KEY(server_id,identity)) WITHOUT ROWID;"))
                 c.ExecuteNonQuery();
             _addServer = scratch.Own(scratch.Command("INSERT OR IGNORE INTO " + _server + " VALUES(@s,@i);"));
-            _addServer.Parameters.Add("@s", SqliteType.Integer); _addServer.Parameters.Add("@i", SqliteType.Text);
+            _serverParameter = _addServer.Parameters.Add("@s", SqliteType.Integer); _identityParameter = _addServer.Parameters.Add("@i", SqliteType.Text);
             _addServer.Prepare();
         }
 
@@ -76,10 +128,10 @@ namespace ExchangeLogReport
                 var sorted = new string[kv.Value.Count];
                 kv.Value.CopyTo(sorted);
                 Array.Sort(sorted, StringComparer.Ordinal);
-                _addServer.Parameters["@s"].Value = kv.Key;
+                _serverParameter.Value = kv.Key;
                 foreach (var identity in sorted)
                 {
-                    _addServer.Parameters["@i"].Value = identity;
+                    _identityParameter.Value = identity;
                     _addServer.ExecuteNonQuery();
                 }
                 kv.Value.Clear();
@@ -111,10 +163,13 @@ namespace ExchangeLogReport
         {
             public string Name;
             public SqliteCommand Insert;
+            public SqliteParameter Ordinal, Sort, Group, Priority, Data;
             public bool Indexed;
         }
 
         readonly string _path;
+        MemoryStream _rowBuffer;
+        BinaryWriter _rowWriter;
         SqliteConnection _db;
         SqliteTransaction _transaction;
         int _nextDataset;
@@ -215,7 +270,7 @@ namespace ExchangeLogReport
                 _db.CreateCollation("EXL_REPORT_ID", (x, y) => StringComparer.OrdinalIgnoreCase.Compare(x, y));
                 using (var c = _db.CreateCommand())
                 {
-                    c.CommandText = "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-" + _cacheKb.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";";
+                    c.CommandText = "PRAGMA page_size=16384; PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA locking_mode=EXCLUSIVE; PRAGMA temp_store=FILE; PRAGMA cache_size=-" + _cacheKb.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";";
                     c.ExecuteNonQuery();
                 }
                 _transaction = _db.BeginTransaction();
@@ -248,8 +303,11 @@ namespace ExchangeLogReport
             using (var c = Command("CREATE TABLE " + name + "(ordinal INTEGER PRIMARY KEY, sort_key INTEGER, group_id INTEGER, priority INTEGER, data BLOB);"))
                 c.ExecuteNonQuery();
             table = new DiskTable { Name = name, Insert = Command("INSERT INTO " + name + " VALUES(@n,@s,@g,@p,@v);") };
-            foreach (var n in new[] { "@n", "@s", "@g", "@p" }) table.Insert.Parameters.Add(n, SqliteType.Integer);
-            table.Insert.Parameters.Add("@v", SqliteType.Blob);
+            table.Ordinal = table.Insert.Parameters.Add("@n", SqliteType.Integer);
+            table.Sort = table.Insert.Parameters.Add("@s", SqliteType.Integer);
+            table.Group = table.Insert.Parameters.Add("@g", SqliteType.Integer);
+            table.Priority = table.Insert.Parameters.Add("@p", SqliteType.Integer);
+            table.Data = table.Insert.Parameters.Add("@v", SqliteType.Blob);
             table.Insert.Prepare();
             _tables[dataset] = table;
             return table;
@@ -258,18 +316,19 @@ namespace ExchangeLogReport
         public void Add(int dataset, StoredReportRow row, bool staged)
         {
             var table = Table(dataset);
-            using (var ms = new MemoryStream())
-            {
-                using (var w = new BinaryWriter(ms, Encoding.UTF8, true)) Write(w, row.Values);
-                table.Insert.Parameters["@n"].Value = row.Ordinal;
-                table.Insert.Parameters["@s"].Value = row.Sort;
-                table.Insert.Parameters["@g"].Value = row.Group;
-                table.Insert.Parameters["@p"].Value = row.Priority;
-                table.Insert.Parameters["@v"].Value = ms.ToArray();
-                table.Insert.ExecuteNonQuery();
-                table.Insert.Parameters["@v"].Value = DBNull.Value;
-                if (staged) StagedRows++; else SpilledRows++;
-            }
+            if (_rowBuffer == null) { _rowBuffer = new MemoryStream(); _rowWriter = new BinaryWriter(_rowBuffer, Encoding.UTF8, true); }
+            _rowBuffer.SetLength(0);
+            Write(_rowWriter, row.Values);
+            _rowWriter.Flush();
+            table.Ordinal.Value = row.Ordinal;
+            table.Sort.Value = row.Sort;
+            table.Group.Value = row.Group;
+            table.Priority.Value = row.Priority;
+            table.Data.Value = _rowBuffer.ToArray();
+            table.Insert.ExecuteNonQuery();
+            table.Data.Value = DBNull.Value;
+            if (_rowBuffer.Capacity > 4 * 1048576) { _rowBuffer = null; _rowWriter = null; }
+            if (staged) StagedRows++; else SpilledRows++;
         }
 
         void Index(int dataset)
@@ -309,10 +368,12 @@ namespace ExchangeLogReport
                 c.Parameters.AddWithValue("@limit", limit);
                 using (var r = c.ExecuteReader())
                     while (r.Read())
-                        using (var ms = new MemoryStream((byte[])r.GetValue(4), false))
-                        using (var reader = new BinaryReader(ms, Encoding.UTF8))
-                            yield return new StoredReportRow { Ordinal = r.GetInt32(0), Sort = r.GetInt64(1), Group = r.GetInt64(2),
-                                Priority = r.GetInt32(3), Values = (object[])ReadValue(reader) };
+                    {
+                        var bytes = (byte[])r.GetValue(4);
+                        int at = 0;
+                        yield return new StoredReportRow { Ordinal = r.GetInt32(0), Sort = r.GetInt64(1), Group = r.GetInt64(2),
+                            Priority = r.GetInt32(3), Values = (object[])ReadValue(bytes, ref at) };
+                    }
             }
         }
 
@@ -350,30 +411,53 @@ namespace ExchangeLogReport
             throw new InvalidDataException("Unsupported report value: " + value.GetType().FullName);
         }
 
-        static object ReadValue(BinaryReader r)
+        static int ReadLength(byte[] b, ref int at)
         {
-            switch (r.ReadByte())
+            if (at + 4 > b.Length) throw new InvalidDataException("Invalid temporary report value.");
+            int n = BitConverter.ToInt32(b, at); at += 4;
+            if (n < 0) throw new InvalidDataException("Invalid temporary report value.");
+            return n;
+        }
+
+        // The values are written by Write above: a tag, then the value; strings as a 7-bit encoded byte count and UTF-8.
+        static object ReadValue(byte[] b, ref int at)
+        {
+            if (at >= b.Length) throw new InvalidDataException("Invalid temporary report value.");
+            switch (b[at++])
             {
                 case 0: return null;
-                case 1: return r.ReadString();
-                case 2: return r.ReadInt64();
-                case 3: return r.ReadInt32();
-                case 4: return r.ReadDouble();
-                case 5: return r.ReadBoolean();
+                case 1:
+                    {
+                        int length = 0, shift = 0, part;
+                        do
+                        {
+                            if (at >= b.Length || shift > 28) throw new InvalidDataException("Invalid temporary report value.");
+                            part = b[at++];
+                            length |= (part & 0x7F) << shift; shift += 7;
+                        } while ((part & 0x80) != 0);
+                        if (length < 0 || at + length > b.Length) throw new InvalidDataException("Invalid temporary report value.");
+                        string text = length == 0 ? "" : Encoding.UTF8.GetString(b, at, length);
+                        at += length;
+                        return text;
+                    }
+                case 2: { if (at + 8 > b.Length) throw new InvalidDataException("Invalid temporary report value."); long v = BitConverter.ToInt64(b, at); at += 8; return v; }
+                case 3: { if (at + 4 > b.Length) throw new InvalidDataException("Invalid temporary report value."); int v = BitConverter.ToInt32(b, at); at += 4; return v; }
+                case 4: { if (at + 8 > b.Length) throw new InvalidDataException("Invalid temporary report value."); double v = BitConverter.ToDouble(b, at); at += 8; return v; }
+                case 5: { if (at >= b.Length) throw new InvalidDataException("Invalid temporary report value."); return b[at++] != 0; }
                 case 6:
-                    var strings = new string[r.ReadInt32()];
-                    for (int i = 0; i < strings.Length; i++) strings[i] = (string)ReadValue(r);
+                    var strings = new string[ReadLength(b, ref at)];
+                    for (int i = 0; i < strings.Length; i++) strings[i] = (string)ReadValue(b, ref at);
                     return strings;
                 case 7:
-                    var array = new object[r.ReadInt32()];
-                    for (int i = 0; i < array.Length; i++) array[i] = ReadValue(r);
+                    var array = new object[ReadLength(b, ref at)];
+                    for (int i = 0; i < array.Length; i++) array[i] = ReadValue(b, ref at);
                     return array;
                 case 8:
-                    int count = r.ReadInt32();
-                    var rows = new List<object[]>(count);
-                    for (int i = 0; i < count; i++) rows.Add((object[])ReadValue(r));
+                    int count = ReadLength(b, ref at);
+                    var rows = new List<object[]>(Math.Min(count, 1024));
+                    for (int i = 0; i < count; i++) rows.Add((object[])ReadValue(b, ref at));
                     return rows;
-                case 9: return new TranscriptRef(r.ReadInt64());
+                case 9: { if (at + 8 > b.Length) throw new InvalidDataException("Invalid temporary report value."); long id = BitConverter.ToInt64(b, at); at += 8; return new TranscriptRef(id); }
                 default: throw new InvalidDataException("Invalid temporary report value.");
             }
         }

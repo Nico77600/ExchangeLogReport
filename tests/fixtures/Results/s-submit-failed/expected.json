@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "id": "s-submit-failed",
+  "kind": "sentence",
+  "source": "documented",
+  "description": "The mailbox server gives up handing the message to transport.",
+  "covers": [
+    "MailboxSubmitFailed"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<s-submit-failed.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "CouldNotBeDelivered",
+      "codeValue": 599,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "CouldNotBeDelivered",
+          "codeValue": 599,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:MailboxSubmitFailed"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "id": "i-non-delivery-report",
+  "kind": "identity",
+  "source": "documented",
+  "description": "A non-delivery report is a new message with its own Message-ID whose reference names the original: both rows are kept and linked both ways.",
+  "covers": [
+    "NonDeliveryReport",
+    "HasReport",
+    "ReportSent"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<i-non-delivery-report.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "RecipientNotFound",
+      "codeValue": 502,
+      "sendings": 1,
+      "marks": [
+        "HasReport"
+      ],
+      "marksValue": 4096,
+      "recipients": [
+        {
+          "address": "nobody@contoso.com",
+          "code": "RecipientNotFound",
+          "codeValue": 502,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:Failed",
+        "EXCH01:ReportSent"
+      ],
+      "links": [
+        {
+          "type": "ReportedBy",
+          "messageId": "<ndr.i-non-delivery-report.1@exch01.contoso.com>"
+        }
+      ]
+    },
+    {
+      "messageId": "<ndr.i-non-delivery-report.1@exch01.contoso.com>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [
+        "NonDeliveryReport"
+      ],
+      "marksValue": 256,
+      "recipients": [
+        {
+          "address": "alice@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:Delivered"
+      ],
+      "links": [
+        {
+          "type": "ReportOf",
+          "messageId": "<i-non-delivery-report.1@mail.fabrikam.example>"
+        }
+      ]
+    }
+  ],
+  "smtpSessions": []
+}

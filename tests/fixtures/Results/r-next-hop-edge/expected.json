@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "id": "r-next-hop-edge",
+  "kind": "result",
+  "source": "documented",
+  "description": "SEND to a server that Discover recorded as an Edge Transport server. Message 2 goes to a host whose name contains \"edge\" that Discover does not know: no Edge claim.",
+  "covers": [
+    "NextHopEdge",
+    "NextHop"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": [
+      "edge01.contoso.com"
+    ]
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-next-hop-edge.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "SentToNextHop",
+      "familyValue": 2,
+      "code": "NextHopEdge",
+      "codeValue": 210,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "partner@fabrikam.example",
+          "code": "NextHopEdge",
+          "codeValue": 210,
+          "family": "SentToNextHop",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:HandedToUncollectedServer"
+      ],
+      "links": []
+    },
+    {
+      "messageId": "<r-next-hop-edge.2@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "SentToNextHop",
+      "familyValue": 2,
+      "code": "NextHop",
+      "codeValue": 200,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "dan@northwind.example",
+          "code": "NextHop",
+          "codeValue": 200,
+          "family": "SentToNextHop",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:SubmittedByMailbox",
+        "EXCH01:HandedToUncollectedServer"
+      ],
+      "links": [],
+      "note": "The mapping never assumes an Edge server from a host name."
+    }
+  ],
+  "smtpSessions": []
+}

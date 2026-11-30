@@ -141,6 +141,7 @@ $sourceFiles = @(Get-ChildItem -LiteralPath $source -Recurse -File -Force | Wher
     $top = $relative.Split('\')[0]
     -not ($top -cin @('bin', 'data', 'logs', 'reports', 'host', 'powershell', 'sqlite-tools')) -and
     -not ($relative -clike 'docs\*.md') -and -not ($relative -clike 'docs\images\*') -and
+    -not ($relative -clike 'config\discovery\*') -and
     $relative -cne 'PackageIntegrity.psd1' -and $_.Name -notlike '*.paths.psd1' -and $_.Extension -ne '.credential'
 })
 $inputFiles = @(
@@ -228,9 +229,20 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 & $powerShellExe -NoLogo -NoProfile -Command 'if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne "X64") { exit 1 }; $PSVersionTable.PSVersion.ToString()'
 if ($LASTEXITCODE -ne 0) { throw 'The bundled PowerShell executable did not start correctly.' }
 $prohibited = @(Get-ChildItem -LiteralPath $destination -Recurse -File | Where-Object {
-    $_.Name -match '\.(sqlite(?:-.*)?|db|log|credential|pdb)$' -or $_.Name -like '*.paths.psd1'
+    $_.Name -match '\.(sqlite(?:-.*)?|db|log|credential|pdb)$' -or $_.Name -like '*.paths.psd1' -or $_.Name -like '*.seal.key' -or $_.Name -like '*.seal.pub' -or $_.Name -like 'ExchangeLogReport.directory.*.json*'
 })
 if ($prohibited.Count) { throw "Runtime/private files found in package: $($prohibited.Name -join ', ')" }
+foreach ($required in @('src\Engine.Anonymise.cs', 'src\Engine.Chronology.cs', 'src\Engine.CollectEws.cs', 'src\Engine.CollectPerfLog.cs', 'src\Engine.CollectSmtpStats.cs', 'src\Engine.CollectTransport.cs', 'src\Engine.Device.cs',
+        'src\Engine.Directory.cs', 'src\Engine.Integrity.cs', 'src\Engine.MailStatHour.cs', 'src\Engine.Protection.cs', 'src\Engine.ReportDevices.cs', 'src\Engine.ReportHealth.cs',
+        'src\Engine.ReportMailStatistics.cs', 'src\Engine.ReportOnboarding.cs', 'src\Engine.ReportQueues.cs', 'src\Engine.ResultModel.cs', 'src\Engine.Schema14.cs',
+        'src\Engine.ServeBrowser.cs', 'src\Engine.ServeDevices.cs', 'src\Engine.ServeQueues.cs', 'src\Engine.ServeStatistics.cs', 'src\Engine.Vocabulary.cs',
+        'src\Storage.Integrity.cs', 'src\Storage.Schema14Verification.cs')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $destination $required))) { throw "Required package file missing: $required" }
+}
+foreach ($required in @('templates\Report.module.devices.js', 'templates\Report.module.onboarding.js', 'templates\Report.module.mailstats.js', 'templates\Report.module.chronology.js', 'templates\Report.module.messages.js',
+        'templates\Report.module.queues.js', 'templates\Report.help.json', 'templates\Report.reasons.json')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $destination $required))) { throw "Required package file missing: $required" }
+}
 foreach ($required in @('templates\Report.template.html', 'templates\Report.template.js', 'powershell\pwsh.exe', 'Run-Collector.cmd', 'Start-Portal.cmd',
         'Database-Storage.cmd', 'Database-Storage.ps1', 'sqlite-tools\sqlite3.exe', 'src\Test-PackageIntegrity.ps1', 'Invoke-ExchangeLogReport.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $destination $required))) { throw "Required package file missing: $required" }

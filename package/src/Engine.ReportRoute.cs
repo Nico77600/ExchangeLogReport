@@ -21,7 +21,7 @@ namespace ExchangeLogReport
         /// the events that describe one fact are one step (a distribution list and its expansion, a hop and its delivery, a deferral storm),
         /// and the steps are numbered by the submission they belong to (a message can enter the organization several times).
         /// </summary>
-        internal static class RouteBuilder
+        internal static partial class RouteBuilder
         {
             sealed class Step
             {
@@ -107,12 +107,7 @@ namespace ExchangeLogReport
                 return new KeyValuePair<Regex, string>(new Regex(pattern, (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.Compiled), label);
             }
 
-            internal static string Short(string host)
-            {
-                if (string.IsNullOrEmpty(host)) return "";
-                int dot = host.IndexOf('.');
-                return (dot < 0 ? host : host.Substring(0, dot)).ToLowerInvariant();
-            }
+            internal static string Short(string host) { return MailFlowRules.ShortHost(host); }
 
             static string JoinList(IList<string> list, long total = -1)
             {
@@ -210,6 +205,18 @@ namespace ExchangeLogReport
 
             internal static List<object[]> Build(Journey j, List<object[]> sessions, HashSet<string> collected, Func<long, object> local, Func<long, string> clock)
             {
+                string none;
+                return Build(j, sessions, collected, local, clock, null, null, out none);
+            }
+
+            /// <summary>
+            /// The route and, when settings are given, the data of the chronology of the same message (the JSON of ChronologyData; null when it could not be written).
+            /// Both read the one ordering of the events, so the page can show either.
+            /// </summary>
+            internal static List<object[]> Build(Journey j, List<object[]> sessions, HashSet<string> collected, Func<long, object> local, Func<long, string> clock,
+                ChronologySettings settings, MessageResult outcome, out string chronology)
+            {
+                chronology = null;
                 var all = new List<Step>();
                 foreach (var e in j.Events)
                 {
@@ -314,6 +321,8 @@ namespace ExchangeLogReport
                     }
                     if (any) d.Kept = kept;
                 }
+
+                if (settings != null) chronology = ChronologyData(O, T, collected, local, settings, outcome);
 
                 // ---- C3 hops
                 // DELIVERs by server, then by recipient, in route order: a hop finds the delivery of each of its recipients without scanning them all.

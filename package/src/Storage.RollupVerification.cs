@@ -13,12 +13,12 @@ using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport.Storage;
 
-internal static class StorageRollupVerification
+internal static partial class StorageRollupVerification
 {
     public static readonly string[] Tables = ["message_rollup", "message_rollup_dirty"];
-    // Exact canonical derived objects of each supported shape: schemas 8, 9, 10, 11 and 12 (delivered earlier, verified as is with the recipient rules they
-    // were written with) and the current schema 13.
-    private static readonly Dictionary<int, Dictionary<string, string?>> Shapes = new() { [8] = ExpectedObjects(8), [9] = ExpectedObjects(9), [10] = ExpectedObjects(10), [11] = ExpectedObjects(11), [12] = ExpectedObjects(12), [13] = ExpectedObjects(13) };
+    // Exact canonical derived objects of each supported shape: schemas 8, 9, 10, 11, 12 and 13 (delivered earlier, verified as is with the recipient rules they
+    // were written with) and the current schema 14.
+    private static readonly Dictionary<int, Dictionary<string, string?>> Shapes = new() { [8] = ExpectedObjects(8), [9] = ExpectedObjects(9), [10] = ExpectedObjects(10), [11] = ExpectedObjects(11), [12] = ExpectedObjects(12), [13] = ExpectedObjects(13), [14] = ExpectedObjects(14) };
     // A schema-12 database written before the covering indexes and the span bounds: accepted as a copy SOURCE only (the copy migrates it with
     // --migrate, or keeps that shape); a staged migrated copy must have the final shape.
     private static readonly Dictionary<string, string?> PreRelease12 = ExpectedObjects(12, preRelease: true);
@@ -28,9 +28,9 @@ internal static class StorageRollupVerification
     // A schema-12 database written with rollup indexes that end with events_count and kind, but without direction and servers, the mail flow per hour
     // and the indexes ix_msg_noid_flow, ix_event_resolution and ix_usage_day_success: a copy SOURCE only, as PreRelease12.
     private static readonly Dictionary<string, string?> Tracked12 = ExpectedObjects(12, tracked12: true);
-    // Names introduced by schemas 8 to 13, whichever shape: a schema 6/7 source must not already own any of them. ix_session_time exists since the
+    // Names introduced by schemas 8 to 14, whichever shape: a schema 6/7 source must not already own any of them. ix_session_time exists since the
     // first schema (client_session is not a derived table); only its definition changed with schema 12.
-    private static readonly HashSet<string> ReservedNames = new(Shapes[8].Keys.Concat(Shapes[9].Keys).Concat(Shapes[10].Keys).Concat(Shapes[11].Keys).Concat(Shapes[12].Keys).Concat(Shapes[13].Keys)
+    private static readonly HashSet<string> ReservedNames = new(Shapes[8].Keys.Concat(Shapes[9].Keys).Concat(Shapes[10].Keys).Concat(Shapes[11].Keys).Concat(Shapes[12].Keys).Concat(Shapes[13].Keys).Concat(Shapes[14].Keys)
         .Where(name => name != "ix_session_time"), StringComparer.Ordinal);
     // Schema 9 dropped these; a schema-9 or -10 database must not carry them (schema 8 and 7 databases legitimately do and are not inspected for them).
     private static readonly string[] ObsoleteIndexes = ["ix_msg_hash", "ix_smtp_hash", "ix_session_latest"];
@@ -41,7 +41,7 @@ internal static class StorageRollupVerification
     public static readonly string[] SmtpClientTables = ["smtp_client_value", "smtp_client", "smtp_client_hour", "smtp_client_pending", "smtp_client_dirty"];
     // Every table whose objects a schema-11 database must not carry in any other shape.
     private static readonly string[] DerivedTables11 = ["message_rollup", "message_rollup_dirty", RollupValueTable, "smtp_client_value", "smtp_client", "smtp_client_hour", "smtp_client_pending", "smtp_client_dirty",
-        "mail_flow_hour", "mail_flow_dirty"];
+        "mail_flow_hour", "mail_flow_dirty", .. Store.Schema14Tables.Select(table => table[0])];
     // Schema 12: the mail flow per hour (derived from the tracking events and the SMTP transactions), added by the migration or the shape upgrade.
     public static readonly string[] MailFlowTables = ["mail_flow_hour", "mail_flow_dirty"];
     // Schema 10: the '#Fields' text dictionary of source_file (a table that is added by the migration, not a derived rollup table).
@@ -87,7 +87,7 @@ internal static class StorageRollupVerification
     {
         bool covering = version >= 12 && !preRelease;
         var result = new Dictionary<string, string?>(StringComparer.Ordinal) {
-            ["message_rollup"] = version >= 11 ? Store.ServeRollupTableSql : """
+            ["message_rollup"] = version >= 14 ? Store.Schema14RollupTableSql : version >= 11 ? Store.ServeRollupTableSql : """
 CREATE TABLE message_rollup(
  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, identity TEXT COLLATE BINARY NOT NULL,
  msg_hash INTEGER, first_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL,
@@ -126,6 +126,13 @@ CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINAR
                 foreach (var table in Store.MailFlowTables) result[table[0]] = table[1];
                 foreach (var trigger in Store.MailFlowTriggers) result[trigger[0]] = trigger[2];
             }
+        }
+        if (version >= 14)
+        {
+            // Schema 14: the hourly statistics, the queue history and the Discover snapshots, and the triggers that queue the rollup rows to count.
+            foreach (var table in Store.Schema14Tables) result[table[0]] = table[1];
+            foreach (var index in Store.Schema14AutoIndexes) result[index[0]] = null;
+            foreach (var trigger in Store.Schema14Triggers) result[trigger[0]] = trigger[2];
         }
         if (version >= 10)
         {
@@ -194,11 +201,11 @@ CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINAR
         return text.ToString().TrimEnd(';');
     }
 
-    private static StorageFailure Failure(int version = 13) => new("Schema-" + version + " derived rollup verification failed; no destination was published.");
+    private static StorageFailure Failure(int version = 14) => new("Schema-" + version + " derived rollup verification failed; no destination was published.");
 
     public static void CheckSource(SqliteConnection db, int version)
     {
-        if (version is >= 8 and <= 13) { Verify(db, version, preRelease: version == 12 && !(HasShape12(db) && HasAuthShape(db))); return; }
+        if (version is >= 8 and <= 14) { Verify(db, version, preRelease: version == 12 && !(HasShape12(db) && HasAuthShape(db))); return; }
         using var command = db.CreateCommand();
         command.CommandText = "SELECT name,tbl_name FROM sqlite_schema;";
         using (var reader = command.ExecuteReader())
@@ -220,8 +227,8 @@ CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINAR
     }
 
     /// <param name="version">The exact derived-object shape and recipient rules to require: 8, 9, 10 or 11 (delivered schema sources, rows recomputed
-    /// with the rules they were written with), 12 (rows recomputed by the engine without the external status) or 13 (the current schema, rows
-    /// recomputed by the engine with the stored rules of the external status).</param>
+    /// with the rules they were written with), 12 (rows recomputed by the engine without the external status), 13 (rows recomputed by the engine
+    /// with the stored rules of the external status) or 14 (the current schema: the same rules, and the objects of Store.Schema14Tables).</param>
     /// <summary>
     /// True when a schema-12 database has the covering indexes and both span-bound metadata rows (one query); false for a schema-12 database written
     /// before them. The rest of the shape is checked by Verify.
@@ -276,7 +283,7 @@ CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINAR
     /// (a copy source; the span-bound checks are then skipped) or with covering rollup indexes without events_count and kind (Covering12). The rows of
     /// such a database give a sent SMTP-only transaction the status 'Not completed (SMTP)' (ReportBuilder.SmtpOnlyStatus). A Step3_12 database
     /// (IsStep3_12) is verified as the current shape without the authentication columns.</param>
-    public static void Verify(SqliteConnection db, int version = 13, bool preRelease = false)
+    public static void Verify(SqliteConnection db, int version = 14, bool preRelease = false)
     {
         if (preRelease && version != 12) throw new ArgumentOutOfRangeException(nameof(preRelease));
         bool step3 = preRelease && IsStep3_12(db);
@@ -331,6 +338,17 @@ CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINAR
                 column.CommandText = "SELECT count(*) FROM pragma_table_info('smtp_transaction') WHERE name='client_id' AND type='INTEGER';";
                 if (Convert.ToInt64(column.ExecuteScalar(), CultureInfo.InvariantCulture) != 1) throw Failure(version);
             }
+            if (version >= 14)
+            {
+                // The columns schema 14 added to the tables that are not derived (the derived message_rollup text is compared above).
+                foreach (var added in Store.Schema14Columns.Where(column => column[0] != "message_rollup"))
+                {
+                    using var column = db.CreateCommand();
+                    column.CommandText = "SELECT count(*) FROM pragma_table_info(@t) WHERE name=@n AND type=@y;";
+                    column.Parameters.AddWithValue("@t", added[0]); column.Parameters.AddWithValue("@n", added[1]); column.Parameters.AddWithValue("@y", added[2].Split(' ')[0]);
+                    if (Convert.ToInt64(column.ExecuteScalar(), CultureInfo.InvariantCulture) != 1) throw Failure(version);
+                }
+            }
             db.CreateFunction<string, long?>("exl_msg_hash", Store.MessageHash, isDeterministic: true);
             db.CreateFunction<string, string>("exl_remote_host", Identity.RemoteHost, isDeterministic: true);
             // The merge scan sorts the projection of the source tables: a larger cache merges fewer runs, and the sort files go next to the database.
@@ -340,6 +358,8 @@ CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINAR
                 limits.ExecuteNonQuery();
             }
             string? sortDirectory = PointReads ? null : SortDirectory(db, version);
+            // The rows derived by the lots of the version are verified by their own code, outside the snapshot transaction below.
+            if (version >= 14) VerifySchema14Derived(db);
             using var tx = db.BeginTransaction(deferred: true);
             SqliteCommand Command(string sql)
             {

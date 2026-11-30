@@ -1,0 +1,52 @@
+{
+  "Method": "Exchange Management Shell",
+  "ExchangeCount": 4,
+  "Servers": [
+    {
+      "Name": "EXCH01",
+      "Role": "Mailbox",
+      "Version": "15.2.2562.17",
+      "Site": "PARIS",
+      "DataPath": "D:\\Exchange\\Mailbox",
+      "ImapLogPath": "D:\\Exchange\\Logging\\Imap4",
+      "ImapProtocolLog": true,
+      "PopLogPath": "D:\\Exchange\\Logging\\Pop3",
+      "PopProtocolLog": true,
+      "FrontEndReceivePath": "D:\\Exchange\\Logs\\FrontEnd\\ProtocolLog\\SmtpReceive",
+      "FrontEndSendPath": "D:\\Exchange\\Logs\\FrontEnd\\ProtocolLog\\SmtpSend",
+      "HubReceivePath": "D:\\Exchange\\Logs\\Hub\\ProtocolLog\\SmtpReceive",
+      "HubSendPath": "D:\\Exchange\\Logs\\Hub\\ProtocolLog\\SmtpSend",
+      "MailboxReceivePath": "D:\\Exchange\\Logs\\Mailbox\\ProtocolLog\\SmtpReceive",
+      "MailboxSendPath": "D:\\Exchange\\Logs\\Mailbox\\ProtocolLog\\SmtpSend",
+      "MessageTrackingPath": "D:\\Exchange\\Logs\\MessageTracking",
+      "MessageTrackingEnabled": true,
+      "LoggingOff": [],
+      "Warnings": []
+    },
+    {
+      "Name": "EXCH02",
+      "Role": "Mailbox",
+      "Version": "15.2.2562.17",
+      "Site": "LYON",
+      "DataPath": "D:\\Exchange\\Mailbox",
+      "ImapLogPath": "D:\\Exchange\\Logging\\Imap4",
+      "ImapProtocolLog": true,
+      "PopLogPath": "D:\\Exchange\\Logging\\Pop3",
+      "PopProtocolLog": true,
+      "FrontEndReceivePath": "E:\\Logs\\FrontEnd\\ProtocolLog\\SmtpReceive",
+      "FrontEndSendPath": "E:\\Logs\\FrontEnd\\ProtocolLog\\SmtpSend",
+      "HubReceivePath": "E:\\Logs\\Hub\\ProtocolLog\\SmtpReceive",
+      "HubSendPath": "E:\\Logs\\Hub\\ProtocolLog\\SmtpSend",
+      "MailboxReceivePath": "E:\\Logs\\Mailbox\\ProtocolLog\\SmtpReceive",
+      "MailboxSendPath": "E:\\Logs\\Mailbox\\ProtocolLog\\SmtpSend",
+      "MessageTrackingPath": "E:\\Logs\\MessageTracking",
+      "MessageTrackingEnabled": true,
+      "LoggingOff": [],
+      "Warnings": []
+    }
+  ],
+  "EdgeServers": [
+    "EDGE01",
+    "EDGE02"
+  ]
+}

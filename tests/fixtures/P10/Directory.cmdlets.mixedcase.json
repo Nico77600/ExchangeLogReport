@@ -1,0 +1,30 @@
+{
+  "exchangeServers": [
+    { "Name": "Exch01", "IsMailboxServer": true, "IsEdgeServer": false, "ServerRole": "Mailbox", "AdminDisplayVersion": "Version 15.2 (Build 2562.17)", "Site": "Contoso.Example/Configuration/Sites/Paris", "DataPath": "D:\\Exchange\\Mailbox", "Fqdn": "Exch01.Contoso.Example" },
+    { "Name": "Edge01", "IsMailboxServer": false, "IsEdgeServer": true, "ServerRole": "Edge", "AdminDisplayVersion": "Version 15.2 (Build 2562.17)", "Site": "Contoso.Example/Configuration/Sites/Paris", "Fqdn": "Edge01.DMZ.Contoso.Example" }
+  ],
+  "transportService": [
+    { "Name": "Exch01", "ReceiveProtocolLogPath": "D:\\Exchange\\Logs\\Hub\\ProtocolLog\\SmtpReceive", "SendProtocolLogPath": "D:\\Exchange\\Logs\\Hub\\ProtocolLog\\SmtpSend", "MessageTrackingLogPath": "D:\\Exchange\\Logs\\MessageTracking", "MessageTrackingLogEnabled": true, "IntraOrgConnectorProtocolLoggingLevel": "Verbose" }
+  ],
+  "frontEnd": [ { "Name": "Exch01", "IntraOrgConnectorProtocolLoggingLevel": "Verbose" } ],
+  "mailbox": [ { "Name": "Exch01", "MailboxDeliveryConnectorProtocolLoggingLevel": "Verbose", "MailboxSubmissionConnectorProtocolLoggingLevel": "Verbose" } ],
+  "imap": { "LogFileLocation": "D:\\Exchange\\Logging\\Imap4", "ProtocolLogEnabled": true },
+  "pop": { "LogFileLocation": "D:\\Exchange\\Logging\\Pop3", "ProtocolLogEnabled": true },
+  "receiveConnectors": [],
+  "sendConnectors": [
+    { "Guid": "5B0B1C64-6D63-4A5E-9A64-0A1F6A2D1E01", "Name": "To The INTERNET", "Enabled": true, "DNSRoutingEnabled": false, "SmartHosts": [ "SmartHost.Contoso.Example", "SMARTHOST.contoso.example" ], "AddressSpaces": [ "SMTP:*;1" ], "SourceTransportServers": [ "Contoso.Example/Configuration/Servers/Exch01" ], "ProtocolLoggingLevel": "Verbose" }
+  ],
+  "transportRules": [
+    { "Guid": "0E5F4A10-3B6C-4D7E-8A9B-1C2D3E4F5A01", "Name": "Mixed CASE Rule", "State": "enabled", "Mode": "Enforce", "Priority": 3 }
+  ],
+  "edgeSubscriptions": [
+    { "Name": "EDGE01.dmz.contoso.example", "Site": "CONTOSO.EXAMPLE/Configuration/Sites/PARIS" },
+    { "Name": "edge03", "Site": "Contoso.Example/Configuration/Sites/Lyon" }
+  ],
+  "dns": {
+    "edge01.dmz.contoso.example": [ "192.0.2.10" ],
+    "edge03": [ "192.0.2.30" ]
+  },
+  "fail": {},
+  "absent": []
+}

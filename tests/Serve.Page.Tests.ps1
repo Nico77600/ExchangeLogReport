@@ -500,7 +500,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
   document.querySelector("#spacer .grid-row").click();
   const find = re => [...document.querySelectorAll("#detail-body h3")].find(h => re.test(h.textContent));
   for (let i = 0; i < 200 && !(dialog.open && find(/^Clients and devices/) && find(/^Client sessions \(/)); i++) await sleep(100);
-  const table = re => { const h = find(re); if (!h) return null; const rows = [...h.nextElementSibling.querySelectorAll("tr")]; const head = [...rows[0].children].map(c => c.textContent), k = head.indexOf("Authentication");
+  const table = re => { const h = find(re); if (!h) return null; const rows = [...h.nextElementSibling.querySelectorAll("tr")].filter(r => !r.classList.contains("exl-day") && !r.classList.contains("dx-day")); const head = [...rows[0].children].map(c => c.textContent), k = head.indexOf("Authentication");
     return { head, cells: rows.slice(1).map(r => k < 0 ? null : r.children[k].textContent) }; };
   const r = { devices: table(/^Clients and devices/), sessions: table(/^Client sessions \(/) };
   dialog.close(); return r;
@@ -546,7 +546,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         $state.dialogPill | Should -BeTrue
     }
 
-    It 'shows the mail accepted by a server outside the organization as sent to external, in green (<Status>)' -ForEach @(
+    It 'shows the mail accepted by a server outside the organization with a green result pill, the earlier status being searchable (<Status>)' -ForEach @(
         @{ Status = 'Sent to external'; Recipients = 'partner@fabrikam.example (Sent to external)' }, @{ Status = 'Delivered and sent to external'; Recipients = $null }) {
         $query = [Uri]::EscapeDataString("status:`"=$Status`"")
         Open-ExlPage $script:Edge 'about:blank'
@@ -556,11 +556,12 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         $state = Invoke-ExlJs $script:Edge @'
 (() => {
   const heads = [...document.querySelectorAll("#grid-head div")].map(h => h.textContent), row = document.querySelector("#spacer .grid-row");
-  const pill = row.children[heads.indexOf("Status")].querySelector(".pill");
-  return { text: pill ? pill.textContent : null, good: !!pill && pill.classList.contains("good"), recipients: row.children[heads.indexOf("Recipients")].textContent };
+  const pill = row.children[heads.indexOf("Result")].querySelector(".msg-pill");
+  return { status: heads.includes("Status"), text: pill ? pill.querySelector(".msg-label").textContent : null, good: !!pill && (pill.classList.contains("ok") || pill.classList.contains("out")), recipients: row.children[heads.indexOf("Recipients")].textContent };
 })()
 '@
-        $state.text | Should -BeExactly $Status
+        $state.status | Should -BeFalse
+        $state.text | Should -BeIn 'Delivered', 'Sent to next hop'
         $state.good | Should -BeTrue
         if ($Recipients) { $state.recipients | Should -BeExactly $Recipients }
     }
@@ -619,7 +620,8 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
     It 'stops the portal from its page, and the database is unchanged' {
         Open-ExlPage $script:Edge "$($script:Portal.Url)/"
         Wait-ExlJs $script:Edge 'document.getElementById("portal-stop")' 60 | Should -BeTrue
-        (Invoke-ExlJs $script:Edge '(async () => { document.getElementById("portal-stop").click(); for (let i = 0; i < 50 && !document.getElementById("portal-notice"); i++) await new Promise(r => setTimeout(r, 100)); return document.getElementById("portal-notice").textContent; })()') |
+        # The notice is read once the page has settled on one: stopped, or a failure to reach the portal.
+        (Invoke-ExlJs $script:Edge '(async () => { document.getElementById("portal-stop").click(); for (let i = 0; i < 150 && !(document.getElementById("portal-notice") && document.getElementById("portal-notice").textContent); i++) await new Promise(r => setTimeout(r, 100)); const box = document.getElementById("portal-notice"); return box ? box.textContent : ""; })()') |
             Should -Match 'The portal is stopped'
         $script:Portal.Task.Wait(15000) | Should -BeTrue
         $script:Portal.Task.GetAwaiter().GetResult()
@@ -921,7 +923,8 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
             $result = Invoke-ExlJs $script:Edge @'
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms)), heads = [...document.querySelectorAll("#grid-head div")].map(h => h.textContent);
-  const input = () => document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")].querySelector("input");
+  const input = () => { const cell = document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")]; return cell && cell.querySelector("input"); };
+  for (let i = 0; i < 100 && !input(); i++) await sleep(100);
   input().value = "user1"; input().dispatchEvent(new Event("input"));
   let progress = null;
   for (let i = 0; i < 500 && !progress; i++) { await sleep(20); const t = document.getElementById("result-state").textContent; if (/matches so far - searched \d+ of 2 days \(newest first\)/.test(t)) progress = t; }
@@ -1008,7 +1011,8 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
             $result = Invoke-ExlJs $script:Edge @'
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms)), heads = [...document.querySelectorAll("#grid-head div")].map(h => h.textContent);
-  const input = () => document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")].querySelector("input");
+  const input = () => { const cell = document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")]; return cell && cell.querySelector("input"); };
+  for (let i = 0; i < 100 && !input(); i++) await sleep(100);
   const typedEarly = __exlBusyCounts.facets > 0;
   input().value = "user1"; input().dispatchEvent(new Event("input"));
   for (let i = 0; i < 600 && !/narrowed on the server/.test(document.getElementById("result-state").textContent); i++) await sleep(100);
@@ -1032,7 +1036,8 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
         $result = Invoke-ExlJs $script:Edge @'
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms)), heads = [...document.querySelectorAll("#grid-head div")].map(h => h.textContent);
-  const input = () => document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")].querySelector("input");
+  const input = () => { const cell = document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")]; return cell && cell.querySelector("input"); };
+  for (let i = 0; i < 100 && !input(); i++) await sleep(100);
   for (const v of ["user1", "user12", "user"]) { input().value = v; input().dispatchEvent(new Event("input")); await sleep(300); }
   for (let i = 0; i < 600 && !/^[\d,]+ of 12,000 rows - User user$/.test(document.getElementById("result-state").textContent); i++) await sleep(100);
   await sleep(1500);
@@ -1092,7 +1097,7 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
   [...document.querySelectorAll("#spacer .grid-row")].find(r => r.children[0].textContent === "user3").click();
   for (let i = 0; i < 200 && !(dialog.open && [...document.querySelectorAll("#detail-body h3")].some(h => /^Client sessions \(/.test(h.textContent))); i++) await sleep(100);
   const h = [...document.querySelectorAll("#detail-body h3")].find(x => /^Client sessions/.test(x.textContent));
-  return { heading: h ? h.textContent : null, rows: h ? h.nextElementSibling.querySelectorAll("tr").length - 1 : -1 };
+  return { heading: h ? h.textContent : null, rows: h ? h.nextElementSibling.querySelectorAll("tr:not(.dx-day)").length - 1 : -1 };
 })()
 '@
         $result.heading | Should -BeExactly "Client sessions (first 200 of $(Grouped (Remote-Count 'sessions' @{ 'm.User' = 'user3' })), newest first)"
@@ -1134,7 +1139,9 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
         $result = Invoke-ExlJs $script:Edge @'
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms)), heads = [...document.querySelectorAll("#grid-head div")].map(h => h.textContent);
-  const input = document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")].querySelector("input");
+  const field = () => { const cell = document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")]; return cell && cell.querySelector("input"); };
+  for (let i = 0; i < 100 && !field(); i++) await sleep(100);
+  const input = field();
   input.value = "!user12"; input.dispatchEvent(new Event("input"));
   for (let i = 0; i < 600 && !/^[\d,]+ of 12,000 rows - User !user12$/.test(document.getElementById("result-state").textContent); i++) await sleep(100);
   document.getElementById("export").click();
@@ -1188,15 +1195,24 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
             Clear-ExlRequests $script:Edge
             $state = Invoke-ExlJs $script:Edge @'
 (async () => {
-  const sleep = ms => new Promise(r => setTimeout(r, ms)), began = performance.now();
-  document.getElementById("export").click();
-  for (let i = 0; i < 100 && !/^The export could not start/.test(document.getElementById("result-state").textContent); i++) await sleep(50);
-  return { result: document.getElementById("result-state").textContent, ms: performance.now() - began };
+  const sleep = ms => new Promise(r => setTimeout(r, ms)), text = () => document.getElementById("result-state").textContent;
+  // The server may still be answering the requests of the page that came before this one: a refusal for its concurrency limit is not the answer
+  // under test, and the click is repeated once those requests are done. The page itself never repeats a ticket request.
+  let attempts = 0, began = 0;
+  while (attempts < 30) {
+    attempts++; began = performance.now();
+    document.getElementById("export").click();
+    await sleep(300);
+    for (let i = 0; i < 100 && !/^The export could not start/.test(text()); i++) await sleep(50);
+    if (!/Concurrency limit/.test(text())) break;
+    await sleep(1000);
+  }
+  return { result: text(), ms: performance.now() - began, attempts };
 })()
 '@
             $state.result | Should -BeExactly 'The export could not start: 16 exports are waiting to be downloaded: export the view again in a minute.'
             $state.ms | Should -BeLessThan 900 -Because 'the page does not retry a ticket refused for this reason'
-            @(Get-ExlRequests $script:Edge | Where-Object { $_ -match '/api/export/ticket$' }).Count | Should -Be 1
+            @(Get-ExlRequests $script:Edge | Where-Object { $_ -match '/api/export/ticket$' }).Count | Should -Be $state.attempts
         } finally {
             foreach ($url in $waiting) { Invoke-WebRequest -Uri ($script:Remote.Url + $url) -SkipHttpErrorCheck | Out-Null }
         }
@@ -1228,9 +1244,84 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
         [void](Invoke-ExlCdp $script:Edge 'Page.removeScriptToEvaluateOnNewDocument' @{ identifier = $hook })
     }
 
-    It 'leaves the store unchanged' {
+    It 'draws the result of the messages as a pill in place of the status, and filters on it on the server' {
+        Open-Remote 'tab=messages' $script:Settled
+        $heads = @(Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#grid-head > div")].map(d => d.textContent.trim())')
+        $heads | Should -Contain 'Result'
+        $heads | Should -Not -Contain 'Status'
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll(".grid-row .msg-pill").length') | Should -BeGreaterThan 0
+        # The list above the grid is the one of the results; the words of the earlier rules (3.1) are not offered.
+        $labels = Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#filters label")].map(l => l.firstChild.textContent).join(",")'
+        $labels | Should -Match '(^|,)Result(,|$)'
+        $labels | Should -Not -Match 'Status'
+        Open-Remote 'tab=messages&q=result%3A%22not%20delivered%22' $script:Settled
+        $text = Invoke-ExlJs $script:Edge 'document.getElementById("result-state").textContent'
+        $shown = [long](([regex]::Match($text, '^([\d,]+) of ')).Groups[1].Value -replace ',', '')
+        $shown | Should -BeGreaterThan 0
+        $shown | Should -Be (Remote-Count 'messages' @{ 'f.Result' = 'not delivered' }) -Because $text
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll(".grid-row .msg-pill .msg-label")].every(l => l.textContent === "Not delivered")') | Should -BeTrue
+    }
+
+    It 'offers the fixed vocabulary of the result above the grid, without a count, and filters on the stored code on the server' {
+        Open-Remote 'tab=messages' $script:Settled
+        Clear-ExlRequests $script:Edge
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#filters label")].find(l => l.firstChild.textContent === "Result").querySelector("button").click(), true' | Out-Null
+        $words = @(Invoke-ExlJs $script:Edge '[...document.querySelectorAll(".multi-panel > div:not(.bar) > label")].map(l => l.querySelector("span").textContent)')
+        $words | Should -Be @('Delivered', 'Sent to next hop', 'Sent to Edge', 'No later event', 'Pending', 'Not delivered', 'Not sent, by design', 'Refused (SMTP)')
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll(".multi-panel .n").length') | Should -Be 0 -Because 'the words of the result are never counted over the rows'
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll(".multi-panel > div:not(.bar) > label")].find(l => l.querySelector("span").textContent === "Not delivered").querySelector("input").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge "$script:Settled && /Result in Not delivered/.test(document.getElementById('result-state').textContent)" 120 | Should -BeTrue
+        $text = Invoke-ExlJs $script:Edge 'document.getElementById("result-state").textContent'
+        $shown = [long](([regex]::Match($text, '^([\d,]+) of ')).Groups[1].Value -replace ',', '')
+        $shown | Should -BeGreaterThan 0
+        $shown | Should -Be (Remote-Count 'messages' @{ 'm.Result' = 'Not delivered' }) -Because $text
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll(".grid-row .msg-pill .msg-label")].every(l => l.textContent === "Not delivered")') | Should -BeTrue
+        Wait-ExlJs $script:Edge '/m\.Result=Not(%20|\+)delivered/.test(location.hash)' 10 | Should -BeTrue -Because 'the address keeps the selection'
+        @(Get-ExlRequests $script:Edge | Where-Object { $_ -match '/facets' -and $_ -match 'Result' }).Count | Should -Be 0 -Because 'the page asks the server for no list of the results'
+    }
+
+    It 'takes the selection of the result list from the address, whatever the case of its words, and filters on it' {
+        Open-Remote 'tab=messages&m.Result=not%20delivered' "$script:Settled && /Result in Not delivered/.test(document.getElementById('result-state').textContent)"
+        # The selection narrows the list to its rows: the server selection says what it is made of, once.
+        (Invoke-ExlJs $script:Edge 'document.getElementById("server-chip").textContent') | Should -Match '^Server selection: Result in Not delivered.$'
+        $text = Invoke-ExlJs $script:Edge 'document.getElementById("result-state").textContent'
+        $shown = [long](([regex]::Match($text, '^([\d,]+) of ')).Groups[1].Value -replace ',', '')
+        $shown | Should -Be (Remote-Count 'messages' @{ 'm.Result' = 'Not delivered' }) -Because $text
+    }
+
+    It 'still filters on the stored status of an address (m.Status), without a list for it' {
+        Open-Remote 'tab=messages&m.Status=Partially%20failed' "$script:Settled && /Status in Partially failed/.test(document.getElementById('result-state').textContent)"
+        $labels = Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#filters label")].map(l => l.firstChild.textContent).join(",")'
+        $labels | Should -Not -Match 'Status'
+        $text = Invoke-ExlJs $script:Edge 'document.getElementById("result-state").textContent'
+        $shown = [long](([regex]::Match($text, '^([\d,]+) of ')).Groups[1].Value -replace ',', '')
+        $shown | Should -BeGreaterThan 0
+        $shown | Should -Be (Remote-Count 'messages' @{ 'm.Status' = 'Partially failed' }) -Because $text
+        Wait-ExlJs $script:Edge '/m\.Status=Partially(%20|\+)failed/.test(location.hash)' 10 | Should -BeTrue -Because 'the address keeps the selection'
+        # The selection is a server selection, with the chip that removes it as for every other list.
+        (Invoke-ExlJs $script:Edge 'document.getElementById("server-chip").textContent') | Should -Match '^Server selection: Status in Partially failed.$'
+        Invoke-ExlJs $script:Edge 'document.querySelector("#server-chip button").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge "$script:Settled && document.getElementById('server-chip').hidden && !/Status in/.test(document.getElementById('result-state').textContent)" 120 | Should -BeTrue
+    }
+
+    It 'shows the portal as stopped when the connection closes after the stop was asked, and as not answering while the portal still answers' {
         $script:Remote.Task.IsCompleted | Should -BeFalse
-        Invoke-WebRequest -Uri "$($script:Remote.Url)/api/shutdown" -Method Post -Headers @{ 'X-Portal-Token' = $script:Remote.Token } -SkipHttpErrorCheck | Out-Null
+        Open-Remote 'tab=sessions'
+        # The notice of the page once it holds a text that the pattern accepts, after a click on the stop button.
+        $click = '(async (pattern) => { document.getElementById("portal-stop").click(); for (let i = 0; i < 150; i++) { const box = document.getElementById("portal-notice"); if (box && new RegExp(pattern).test(box.textContent)) return box.textContent; await new Promise(r => setTimeout(r, 100)); } const last = document.getElementById("portal-notice"); return last ? last.textContent : ""; })'
+        # The stop request fails before it reaches the portal, which goes on answering: the page does not claim the portal is stopped.
+        [void](Invoke-ExlJs $script:Edge '(() => { window.__realFetch = window.fetch; window.fetch = async (input, init) => { if (String(input).includes("/api/shutdown")) throw new TypeError("Failed to fetch"); return window.__realFetch(input, init); }; return true; })()')
+        (Invoke-ExlJs $script:Edge "$click('does not answer')") | Should -Match 'The portal does not answer'
+        $script:Remote.Task.IsCompleted | Should -BeFalse
+        (Invoke-ExlJs $script:Edge 'document.getElementById("portal-stop").disabled') | Should -BeFalse
+        # The portal receives the request and stops, but its answer never reaches the page: the fetch fails as a closed connection does.
+        [void](Invoke-ExlJs $script:Edge '(() => { window.fetch = async (input, init) => { const answer = await window.__realFetch(input, init); if (String(input).includes("/api/shutdown")) { await answer.arrayBuffer(); throw new TypeError("Failed to fetch"); } return answer; }; return true; })()')
+        (Invoke-ExlJs $script:Edge "$click('is stopped')") | Should -Match 'The portal is stopped'
+        $script:Remote.Task.Wait(15000) | Should -BeTrue
+        (Invoke-ExlJs $script:Edge 'document.getElementById("portal-stop").textContent') | Should -BeExactly 'Portal stopped'
+    }
+
+    It 'leaves the store unchanged' {
         $script:Remote.Task.Wait(15000) | Should -BeTrue
         (Get-FileHash -LiteralPath $script:RemoteDb).Hash | Should -Be $script:RemoteHash
     }

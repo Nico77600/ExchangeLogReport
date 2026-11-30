@@ -8,6 +8,11 @@ param(
 BeforeAll {
     $ErrorActionPreference = 'Stop'
     $script:Package = [IO.Path]::GetFullPath($PackageRoot)
+    if (-not ('ExchangeLogReport.ReportBuilder' -as [type])) {
+        $repositoryPackage = Join-Path (Split-Path $PSScriptRoot -Parent) 'package'
+        Import-Module (Join-Path $repositoryPackage 'ExchangeLogReport.psd1') -Force
+        Initialize-ExlEngine -Root $repositoryPackage
+    }
     $script:Database = [IO.Path]::GetFullPath($Database)
     $script:SourceHash = (Get-FileHash -LiteralPath $script:Database).Hash
     $script:ReadyPath = Join-Path $TestDrive 'ready.json'
@@ -18,7 +23,7 @@ BeforeAll {
         $env:DOTNET_ROOT = Join-Path $TestDrive 'no-installed-runtime'
         $env:DOTNET_MULTILEVEL_LOOKUP = '0'
         $arguments = @('-NoLogo', '-NoProfile', '-File', "`"$(Join-Path $script:Package 'Invoke-ExchangeLogReport.ps1')`"",
-            '-Mode', 'Serve', '-DatabasePath', "`"$script:Database`"",
+            '-Mode', 'Portal', '-DatabasePath', "`"$script:Database`"",
             '-Port', '0', '-NoBrowser', '-ReadyFile', "`"$script:ReadyPath`"", '-ReadyFileWithToken')
         if ($DevelopmentMode) { $arguments += '-DevelopmentMode' }
         $script:Process = Start-Process -FilePath (Join-Path $script:Package 'powershell\pwsh.exe') -ArgumentList $arguments -WindowStyle Hidden `
@@ -71,11 +76,12 @@ Describe 'Packaged HttpListener Serve' {
         $html.Headers['Content-Security-Policy'][0] | Should -Match "script-src 'self' 'sha256-[^']+' 'sha256-[^']+';"
         $script = Serve-Request '/report.js'
         $script.StatusCode | Should -Be 200
-        $script.Content | Should -BeExactly ([IO.File]::ReadAllText((Join-Path $script:Package 'templates\Report.template.js')))
+        $script.Content | Should -BeExactly ([ExchangeLogReport.ReportBuilder].GetMethod('TemplateScript', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, @([string](Join-Path $script:Package 'templates\Report.template.html'))))
+        $script.Content.EndsWith([IO.File]::ReadAllText((Join-Path $script:Package 'templates\Report.template.js'))) | Should -BeTrue
         $meta = (Serve-Request '/api/meta').Content | ConvertFrom-Json
         $meta.mode | Should -Be 'Serve'
-        $meta.version | Should -Be '3.1.0'
-        $meta.schemaVersion | Should -Be 13
+        $meta.version | Should -Be '3.2.0'
+        $meta.schemaVersion | Should -Be 14
         $meta.requiresMigration | Should -BeFalse
         @(Get-ChildItem -LiteralPath (Join-Path $script:Package 'lib') -Filter '*.dll' -Recurse -File |
             Where-Object FullName -Match '\\bin\\').Count | Should -Be 0

@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "id": "r-moderation-expired",
+  "kind": "result",
+  "source": "documented",
+  "description": "Nobody answered the approval request in time.",
+  "covers": [
+    "ModerationExpired"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111710-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<r-moderation-expired.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "NotDelivered",
+      "familyValue": 5,
+      "code": "ModerationExpired",
+      "codeValue": 507,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "sales-list@contoso.com",
+          "code": "ModerationExpired",
+          "codeValue": 507,
+          "family": "NotDelivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:AwaitingModerator",
+        "EXCH01:ModerationExpired"
+      ],
+      "links": []
+    }
+  ],
+  "smtpSessions": []
+}

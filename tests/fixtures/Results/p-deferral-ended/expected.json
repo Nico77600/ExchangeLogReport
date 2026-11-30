@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "id": "p-deferral-ended",
+  "kind": "precedence",
+  "source": "documented",
+  "description": "A deferral that ended is not a result: the message is delivered after a delay, three retries.",
+  "covers": [
+    "Deferred"
+  ],
+  "context": {
+    "endOfLogsUtc": "2026-11-19T16:00:00Z",
+    "expiryHours": 48,
+    "internalDomains": [
+      "contoso.com"
+    ],
+    "collectedServers": [
+      "EXCH01"
+    ],
+    "edgeServers": []
+  },
+  "files": [
+    "EXCH01/MSGTRK2026111910-1.LOG"
+  ],
+  "messages": [
+    {
+      "messageId": "<p-deferral-ended.1@mail.fabrikam.example>",
+      "rows": 1,
+      "family": "Delivered",
+      "familyValue": 1,
+      "code": "DeliveredToMailbox",
+      "codeValue": 100,
+      "sendings": 1,
+      "marks": [],
+      "marksValue": 0,
+      "recipients": [
+        {
+          "address": "bob@contoso.com",
+          "code": "DeliveredToMailbox",
+          "codeValue": 100,
+          "family": "Delivered",
+          "memberOf": null,
+          "counted": true
+        }
+      ],
+      "chronology": [
+        "EXCH01:ReceivedFromOutside",
+        "EXCH01:Deferred",
+        "EXCH01:Delivered"
+      ],
+      "links": [],
+      "delay": {
+        "deferrals": 3,
+        "firstUtc": "2026-11-19T10:05:00Z",
+        "lastUtc": "2026-11-19T10:35:00Z",
+        "ended": true
+      }
+    }
+  ],
+  "smtpSessions": []
+}

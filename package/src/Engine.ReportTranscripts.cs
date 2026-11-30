@@ -110,12 +110,37 @@ namespace ExchangeLogReport
                 return text;
             }
 
+            // A value that holds no reference is returned as it is; a copy is made only along the path to a reference.
             object Resolve(object value)
             {
+                if (value == null || value is string || value is long) return value;
                 var reference = value as TranscriptRef;
                 if (reference != null) return Get(reference.Id);
                 var array = value as object[];
-                if (array != null) return array.Select(x => Resolve(x)).ToArray();
+                if (array != null)
+                {
+                    if (array is string[]) return value;
+                    object[] copy = null;
+                    for (int i = 0; i < array.Length; i++)
+                    {
+                        var item = Resolve(array[i]);
+                        if (copy == null && !ReferenceEquals(item, array[i])) { copy = new object[array.Length]; Array.Copy(array, copy, i); }
+                        if (copy != null) copy[i] = item;
+                    }
+                    return copy ?? array;
+                }
+                var list = value as List<object[]>;
+                if (list != null)
+                {
+                    List<object[]> copy = null;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var item = (object[])Resolve(list[i]);
+                        if (copy == null && !ReferenceEquals(item, list[i])) { copy = new List<object[]>(list.Count); for (int k = 0; k < i; k++) copy.Add(list[k]); }
+                        if (copy != null) copy.Add(item);
+                    }
+                    return copy ?? list;
+                }
                 var rows = value as IEnumerable<object[]>;
                 if (rows != null) return rows.Select(x => (object[])Resolve(x)).ToList();
                 return value;
