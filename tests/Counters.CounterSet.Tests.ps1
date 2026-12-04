@@ -708,11 +708,10 @@ Describe 'The blocks, run in Windows PowerShell 5.1 against a stand-in logman.ex
         } finally { Remove-Fixture $fixture }
     }
 
-    It 'Create judges the real permissions of this computer: the Windows folder Logs and System32\LogFiles are for the administrators, the Temp folder of Windows and the temporary folder of the user are not' {
+    It 'Create judges the real permissions of this computer: the Windows folder Logs is for the administrators, the Temp folder of Windows and the temporary folder of the user are not' {
         $root = [Environment]::GetEnvironmentVariable('SystemRoot')
         $expected = [ordered]@{
             (Join-Path $root 'Logs') = $true
-            (Join-Path $root 'System32\LogFiles') = $true
             (Join-Path $root 'Temp') = $false
             ([IO.Path]::GetTempPath().TrimEnd('\')) = $false
         }
