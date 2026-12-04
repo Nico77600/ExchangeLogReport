@@ -90,7 +90,7 @@ Describe 'Packaged lossless SQLite maintenance' {
         $result = Run-Storage @('--storage-copy', '--database', $script:Source, '--destination', $script:OptimizedCopy,
             '--output', (Join-Path $TestDrive 'optimized.json'), '--confirm-copy', '--migrate', '--repack', '--vacuum')
         $result.ExitCode | Should -Be 0 -Because $result.Error
-        Read-Scalar $script:OptimizedCopy "SELECT value FROM metadata WHERE key='schema_version';" | Should -Be '14'
+        Read-Scalar $script:OptimizedCopy "SELECT value FROM metadata WHERE key='schema_version';" | Should -Be '15'
         Read-Scalar $script:OptimizedCopy 'PRAGMA integrity_check;' | Should -Be 'ok'
         $afterCounts = Read-Scalar $script:OptimizedCopy @'
 SELECT (SELECT count(*) FROM message_event)||'|'||

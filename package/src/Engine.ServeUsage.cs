@@ -284,7 +284,7 @@ namespace ExchangeLogReport
             var dailyRows = d0 == null ? new List<object[]>() : ReportBuilder.DailyRows(daily, d0, d1);
             return new { cached = false, from = Iso(f.From), to = Iso(f.To), firstDay = d0, lastDay = d1,
                 servers = window ? null : new { columns = ServeColumn.Parse(ReportBuilder.ServerColumns),
-                    rows = Numbered(ReportBuilder.ServerRows(servers, byServer, SourceServers().ToArray(), f.Server == null ? null : new[] { f.Server }, LocalIso)) },
+                    rows = Numbered(ReportBuilder.ServerRows(servers, byServer, SourceServers().ToArray(), f.Server == null ? null : new[] { f.Server }, LocalIso, ServerProfiles.FunctionsOrNone(Command, f.To))) },
                 daily = new { columns = ServeColumn.Parse(ReportBuilder.DailyColumns), rows = Numbered(dailyRows) } };
         }
         // The spellings of the servers of the mail flow of a request: the smallest (BINARY) one of each server.
@@ -733,9 +733,14 @@ namespace ExchangeLogReport
             var zone = _options.Zone;
             var days = Days(f, zone);
             string d0 = TimeUtil.Day(f.From, zone), d1 = TimeUtil.Day(f.To - 1, zone);
-            long users, operations;
-            users = Long(Read(UsersCountSql(f), f, d0, d1).Select(r => r[0]).FirstOrDefault());
-            operations = Long(Read(OperationsCountSql(f), f, d0, d1).Select(r => r[0]).FirstOrDefault());
+            // A database of Edge Transport servers only has no client access: its description has no list of users, operations, authentication, sessions or requests.
+            var scope = Edges(f.To);
+            long users = 0, operations = 0;
+            if (!scope.Only)
+            {
+                users = Long(Read(UsersCountSql(f), f, d0, d1).Select(r => r[0]).FirstOrDefault());
+                operations = Long(Read(OperationsCountSql(f), f, d0, d1).Select(r => r[0]).FirstOrDefault());
+            }
             bool withOperations = f.User == null;
             var notes = new List<string>();
             if (TimeUtil.ToLocal(f.From, zone).TimeOfDay != TimeSpan.Zero || TimeUtil.ToLocal(f.To, zone).TimeOfDay != TimeSpan.Zero)
@@ -749,13 +754,13 @@ namespace ExchangeLogReport
             {
                 Tuple.Create("servers", ServeColumn.Parse(ReportBuilder.ServerColumns), "/api/overview/servers", (string)null, ServeColumn.Parse(ReportBuilder.ServerColumns), (long?)null),
                 Tuple.Create("daily", ServeColumn.Parse(ReportBuilder.DailyColumns), "/api/overview/servers", (string)null, ServeColumn.Parse(ReportBuilder.DailyColumns), (long?)null),
-                Tuple.Create("users", UserDetailColumns, "/api/users", "/api/users/{id}", UserListColumns, (long?)users),
             };
-            if (withOperations) sets.Add(Tuple.Create("operations", ServeColumn.Parse(ReportBuilder.OperationColumns), "/api/operations", (string)null, ServeColumn.Parse(ReportBuilder.OperationColumns), (long?)operations));
-            sets.Add(Tuple.Create("authentication", AuthenticationColumns, "/api/authentication", "/api/authentication/{id}", AuthenticationListColumns, (long?)null));
+            if (!scope.Only) sets.Add(Tuple.Create("users", UserDetailColumns, "/api/users", "/api/users/{id}", UserListColumns, (long?)users));
+            if (withOperations && !scope.Only) sets.Add(Tuple.Create("operations", ServeColumn.Parse(ReportBuilder.OperationColumns), "/api/operations", (string)null, ServeColumn.Parse(ReportBuilder.OperationColumns), (long?)operations));
+            if (!scope.Only) sets.Add(Tuple.Create("authentication", AuthenticationColumns, "/api/authentication", "/api/authentication/{id}", AuthenticationListColumns, (long?)null));
             sets.Add(Tuple.Create("smtpclients", SmtpClientColumns, "/api/smtp/clients", "/api/smtp/clients/{id}", SmtpClientColumns, (long?)null));
-            sets.Add(Tuple.Create("sessions", ListDataset("sessions"), "/api/sessions", "/api/sessions/{id}", SessionColumns, (long?)null));
-            sets.Add(Tuple.Create("issues", ListDataset("issues"), "/api/requests", (string)null, IssueColumns, (long?)null));
+            if (!scope.Only) sets.Add(Tuple.Create("sessions", ListDataset("sessions"), "/api/sessions", "/api/sessions/{id}", SessionColumns, (long?)null));
+            if (!scope.Only) sets.Add(Tuple.Create("issues", ListDataset("issues"), "/api/requests", (string)null, IssueColumns, (long?)null));
             // The recipients' results and the chronology of a message are read with its detail only: no list column, no export column.
             sets.Add(Tuple.Create("messages", ListDataset("messages"), "/api/messages", "/api/messages/{id}", MessageColumns, (long?)null));
             sets.Add(Tuple.Create("smtp", SmtpColumns, "/api/smtp/transactions", "/api/smtp/transactions/{id}", SmtpColumns, (long?)null));
@@ -798,14 +803,22 @@ namespace ExchangeLogReport
             var ext = new Dictionary<string, object>(StringComparer.Ordinal);
             ExtendReportMeta(f, ext);
             // slowRequestMs: the default threshold of a report request (the collector classified the slow requests with its own setting).
-            return new { served = true, title = "Exchange Server usage and troubleshooting", toolVersion = ProductVersion, generated = Iso(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
-                timeZone = zone.Id, timeZoneIana = IanaZone(zone), periodStart = TimeUtil.Format(f.From, zone, "yyyy-MM-dd HH:mm"), periodEnd = TimeUtil.Format(f.To, zone, "yyyy-MM-dd HH:mm"),
-                from = Iso(f.From), to = Iso(f.To), firstDay = d0, lastDay = d1, detailed = true, edge = false, includeRouting = true, includeSessions = true,
-                slowRequestMs = new ReportRequest().SlowRequestMs, users = f.User == null ? new string[0] : new[] { f.User }, servers = f.Server == null ? new string[0] : new[] { f.Server },
-                configuredServers = SourceServers(), notes, clientRowsMax = _options.ClientRowsMax, scanBudgetMs = Math.Min(_options.ScanBudgetMs, _options.RequestTimeoutSeconds * 1000), aggregateTimeoutSeconds = _options.AggregateTimeoutSeconds,
-                longRunningPatterns = (_options.LongRunningPatterns ?? new string[0]).Take(MaxLongRunningPatterns).ToArray(),
-                help = TemplateObject(ReportBuilder.HelpFileName), reasons = TemplateObject(ReportBuilder.ReasonsFileName),
-                datasets, ext, data = new { files } };
+            var meta = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                { "served", true }, { "title", "Exchange Server usage and troubleshooting" }, { "toolVersion", ProductVersion }, { "generated", Iso(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) },
+                { "timeZone", zone.Id }, { "timeZoneIana", IanaZone(zone) }, { "periodStart", TimeUtil.Format(f.From, zone, "yyyy-MM-dd HH:mm") }, { "periodEnd", TimeUtil.Format(f.To, zone, "yyyy-MM-dd HH:mm") },
+                { "from", Iso(f.From) }, { "to", Iso(f.To) }, { "firstDay", d0 }, { "lastDay", d1 }, { "detailed", true }, { "edge", scope.Only }, { "includeRouting", true }, { "includeSessions", true },
+                { "slowRequestMs", new ReportRequest().SlowRequestMs }, { "users", f.User == null ? new string[0] : new[] { f.User } }, { "servers", f.Server == null ? new string[0] : new[] { f.Server } },
+                { "configuredServers", SourceServers() }
+            };
+            // The Edge Transport servers of a database that holds other servers too: the page leaves them out of client access and usage.
+            if (!scope.Only && scope.Servers.Length > 0) meta["edgeServers"] = scope.Servers;
+            meta["notes"] = notes; meta["clientRowsMax"] = _options.ClientRowsMax; meta["scanBudgetMs"] = Math.Min(_options.ScanBudgetMs, _options.RequestTimeoutSeconds * 1000);
+            meta["aggregateTimeoutSeconds"] = _options.AggregateTimeoutSeconds;
+            meta["longRunningPatterns"] = (_options.LongRunningPatterns ?? new string[0]).Take(MaxLongRunningPatterns).ToArray();
+            meta["help"] = TemplateObject(ReportBuilder.HelpFileName, true); meta["reasons"] = TemplateObject(ReportBuilder.ReasonsFileName);
+            meta["datasets"] = datasets; meta["ext"] = ext; meta["data"] = new { files };
+            return meta;
         }
 
         // The summaries of the modules the report description carries ("ext"), from the portal calls of the modules.
@@ -818,6 +831,8 @@ namespace ExchangeLogReport
             Summarize(ext, "mailStatistics", () => MailStatisticsPresence(f));
             ext["queues"] = new Dictionary<string, object>(StringComparer.Ordinal) { { "available", true }, { "served", true } };
             Summarize(ext, "onboarding", Onboarding);
+            var decommission = DecommissionPresence();
+            if (decommission != null) ext["decommission"] = decommission;
         }
 
         /// <summary>
@@ -834,10 +849,11 @@ namespace ExchangeLogReport
         }
 
         /// <summary>A data file of the report template (help or reasons) as the object the description carries; null when the portal has no template folder.</summary>
-        object TemplateObject(string fileName)
+        object TemplateObject(string fileName, bool help = false)
         {
             if (string.IsNullOrEmpty(_options.WebRoot)) return null;
             string text = ReportBuilder.TemplateData(System.IO.Path.Combine(_options.WebRoot, ReportBuilder.TemplateName), fileName);
+            if (help) text = ReportBuilder.HelpData(text, (_options.DecommissionServers ?? new string[0]).Length > 0);
             using (var doc = System.Text.Json.JsonDocument.Parse(text)) return doc.RootElement.Clone();
         }
 

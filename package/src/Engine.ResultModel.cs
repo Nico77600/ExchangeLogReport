@@ -58,6 +58,8 @@ namespace ExchangeLogReport
     {
         public ResultFamily Family; public ResultCode Code; public string Headline;      // the sentence of the list
         public int Sendings = 1; public MessageMarks Marks; public List<Sending> SendingList = new List<Sending>();
+        /// <summary>The deferrals of the message: its DEFER events that carry its Message-ID, one for each event whatever the number of recipients it names (the events attached by server and internal number are not counted).</summary>
+        public int Defers;
         public string ReportOf, ReportedBy;                                               // linked Message-IDs, never merged
         /// <summary>Events the model does not know, by name: shown in the chronology and counted, never decisive.</summary>
         public Dictionary<string, int> UnknownEvents = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -380,13 +382,6 @@ namespace ExchangeLogReport
             try { return Convert.ToInt64(row[i], CultureInfo.InvariantCulture); } catch (FormatException) { return 0; } catch (InvalidCastException) { return 0; } catch (OverflowException) { return 0; }
         }
 
-        // The order of the steps of one instant, as the route reads it: the receipt, the routing, the hand-over, the delivery.
-        static readonly Dictionary<string, double> Ranks = new Dictionary<string, double>(StringComparer.Ordinal) {
-            { "RECEIVE", 0 }, { "SUBMIT", 1 }, { "INITMESSAGECREATED", 1 }, { "RESUBMIT", 1.5 }, { "RESOLVE", 2 }, { "REDIRECT", 2 }, { "EXPAND", 2 },
-            { "DUPLICATEEXPAND", 2 }, { "DUPLICATEREDIRECT", 2 }, { "AGENTINFO", 3 }, { "TRANSFER", 4 }, { "DROP", 5 }, { "FAIL", 5 }, { "DEFER", 5 },
-            { "POISONMESSAGE", 5 }, { "DELIVERFAIL", 5.5 }, { "SEND", 6 }, { "SENDEXTERNAL", 6 }, { "DELIVER", 7 }, { "DUPLICATEDELIVER", 7 },
-            { "PROCESSMEETINGMESSAGE", 7.5 }, { "DSN", 8 }, { "BADMAIL", 8 }, { "MODERATIONEXPIRE", 8 } };
-
         // Events the model knows. An event that is not here is shown under its own name, counted, and never changes a result.
         static readonly HashSet<string> Known = new HashSet<string>(StringComparer.Ordinal) {
             "RECEIVE", "SUBMIT", "SEND", "SENDEXTERNAL", "DELIVER", "DUPLICATEDELIVER", "FAIL", "DEFER", "DROP", "EXPAND", "RESOLVE", "REDIRECT", "TRANSFER",
@@ -459,8 +454,7 @@ namespace ExchangeLogReport
                 if (rc != null && rc.Length >= 8003 && rc.EndsWith("...", StringComparison.Ordinal) && v.Rcpts.Length > 0) { v.Cut = true; v.RcCut = true; v.Rcpts = v.Rcpts.Take(v.Rcpts.Length - 1).ToArray(); }
             }
             if (v.Status != null && v.Status.Length >= 2003 && v.Status.EndsWith("...", StringComparison.Ordinal)) v.Cut = true;
-            double rank;
-            v.Rank = Ranks.TryGetValue(v.Evt, out rank) ? rank : 5;
+            v.Rank = MessageEventOrder.RankOf(v.Evt);
             v.ServerKey = KeyOf(v.Server);
             return v;
         }
@@ -586,7 +580,12 @@ namespace ExchangeLogReport
             int attached = journey.Attached == null ? 0 : journey.Attached.Count;
             var evs = new List<Ev>(journey.Events.Count + attached);
             Ev before = null;
-            for (int i = 0; i < journey.Events.Count; i++) { before = Read(journey.Events[i], i, before); evs.Add(before); }
+            for (int i = 0; i < journey.Events.Count; i++)
+            {
+                before = Read(journey.Events[i], i, before);
+                evs.Add(before);
+                if (string.Equals(before.Evt, "DEFER", StringComparison.Ordinal)) result.Defers++;
+            }
             for (int i = 0; i < attached; i++) evs.Add(Read(journey.Attached[i], journey.Events.Count + i));
             bool ordered = true;
             for (int i = 1; i < evs.Count && ordered; i++)

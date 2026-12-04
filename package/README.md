@@ -3,9 +3,9 @@
 A modern Log Parser for Exchange Server SE on-premises that reads IIS, HTTP Proxy, MAPI, ActiveSync, POP/IMAP, SMTP and tracking logs, removes noise before storage and reports real usage and troubleshooting details: a Usage report, a Detailed report, and a local read-only portal.
 
 **Author:** Nicolas Fabert  
-**Version:** 3.2.0
+**Version:** 3.3.0
 
-This folder is the complete Windows x64 package (`ExchangeLogReport-3.2.0-win-x64.zip`): the launchers, the scripts, the C# engine, the configuration, the report template (also the page of the portal), the SQLite library, the guides and its own PowerShell 7. Nothing else is installed. Tests and build tools stay outside it, in the repository.
+This folder is the complete Windows x64 package (`ExchangeLogReport-3.3.0-win-x64.zip`): the launchers, the scripts, the C# engine, the configuration, the report template (also the page of the portal), the SQLite library, the guides and its own PowerShell 7. Nothing else is installed. Tests and build tools stay outside it, in the repository.
 
 > [!IMPORTANT]
 > Windows marks files downloaded from the Internet. Once the ZIP is extracted (Quick start below), check the publisher first (right-click a `.ps1`, for example `Invoke-ExchangeLogReport.ps1`, Properties, Digital Signatures: `Nicolas Fabert`), then unblock this folder once, from Windows PowerShell opened in it:
@@ -30,13 +30,13 @@ Check the download (publisher thumbprint `0F28E442889F17B5F4D251E8F96E7CC6E2C9C6
 
 | You want to | Run | You get |
 |---|---|---|
-| Set up once | `Run-Collector.cmd -Mode Discover`, then `Run-Collector.cmd -Mode Collect` by hand (the first collection reads 14 days), then the hourly collection task below, then `Run-Collector.cmd -Mode Status` | the log folders of every server, the first 14 days of history, a status line per server |
+| Set up once | `Start-Setup.cmd` (the setup console), then its last page, Next steps: the scheduled tasks and the first collection (it reads 14 days), then `Run-Collector.cmd -Mode Status` | the configuration file written for you, the first 14 days of history, a status line per server |
 | **Usage report** | `Run-Collector.cmd -Range Last30Days` (a report is the default mode, Usage the default type) | `reports\ExchangeLogs_Usage_<period>_<time>\ExchangeLogs.html` + CSV files |
 | **Detailed report** | `Run-Collector.cmd -ReportType Detailed -Range Last24Hours` | `reports\ExchangeLogs_Detailed_<period>_<time>\ExchangeLogs.html`; above 200 MB of data, also an `ExchangeLogs_data` folder that must stay next to the page |
-| **The portal** (`-Mode Portal`) | `Start-Portal.cmd` | the Detailed report page opens in your browser on `http://127.0.0.1:<port>`, on the newest collected day, with the day bar under the tiles; stop it with **Stop portal** or Ctrl+C |
+| **The portal** (`-Mode Portal`) | `Start-Portal.cmd` | the Detailed report page opens in your browser on `http://127.0.0.1:<port>`, on the newest collected day, with the day bar under the header; stop it with **Stop portal** or Ctrl+C |
 | Database maintenance (rare) | `Database-Storage.cmd` | the three usual commands; a read-only audit, or a **new** compacted or migrated copy |
 
-Edit `config\ExchangeLogReport.config.psd1` first: one `@{ Name = 'EXCH01' }` line per server in `Servers`. Run the first collection by hand in the administrator window; it reads the last 14 days of logs and shows its progress:
+Start the setup console from a window run as administrator, in this folder: `Start-Setup.cmd`. It writes `config\ExchangeLogReport.config.psd1` for you (the servers, what each one does, what is collected, how long, the schedule) and its last page lists the commands that make the collection run. It writes the configuration file and nothing else. To edit the file by hand instead, write one `@{ Name = 'EXCH01' }` line per server in `Servers`. Run the first collection by hand in the administrator window; it reads the last 14 days of logs and shows its progress:
 
 ```bat
 Run-Collector.cmd -Mode Collect
@@ -53,24 +53,27 @@ Always start the tool through `Run-Collector.cmd`, by hand and in the scheduled 
 What you get, and what to do:
 
 - **Reports** are written under `reports\`, one folder per run: `ExchangeLogs.html` and the CSV files. A large Detailed report also has an `ExchangeLogs_data` folder: keep it next to the page.
-- **The portal** shows the same history in your browser, as the Detailed report page: the same tiles and tabs, and a row opens its timeline, route or transcript. It never collects, never sends mail and never changes the database.
-- **Move by day** in the portal: it opens on the day of the newest data. In the day bar under the tiles, use **1 day**, **3 days**, **7 days**, **Previous day**, **Next day** or **Jump to day**; for any other period, set **From** and **To** and click **Apply**. A tab marked **Loaded** holds every row in the page; a tab marked **Remote** holds more than 50,000 rows and is read on the server. Either way, its filters, search and **Export view to CSV** cover the whole period.
+- **The portal** shows the same history in your browser, as the Detailed report page: the same five views (**Mail flow**, **Client access**, **Usage**, **Health**, and **Servers to decommission** when you list servers to remove), and a row opens its timeline, route or transcript. It never collects, never sends mail and never changes the database.
+- **Move by day** in the portal: it opens on the day of the newest data. In the day bar under the header, use **1 day**, **3 days**, **7 days**, **Previous day**, **Next day** or **Jump to day**; for any other period, set **From** and **To** and click **Apply**. A tab marked **Loaded** holds every row in the page; a tab marked **Remote** holds more than 50,000 rows and is read on the server. Either way, its filters, search and **Export view to CSV** cover the whole period.
 - **If a launcher says *The package could not be verified***: extract the release ZIP again, unblock it and start the launcher again. Every other message is in the user guide, chapter 7.
 
 ## Content
 
 | Item | Role |
 |---|---|
+| `Start-Setup.cmd` | The setup console: sets up the collection and edits the configuration file, and nothing else. |
 | `Run-Collector.cmd` | Discovery, collection, status and reports. |
 | `Start-Portal.cmd` | The local read-only portal. |
 | `Database-Storage.cmd` | Database audit and new-copy maintenance. |
 | `Invoke-ExchangeLogReport.ps1` | Entry script of the collector and of the portal. |
+| `Start-Setup.ps1` | Entry script of the setup console. |
 | `Database-Storage.ps1` | Entry script of the storage maintenance. |
 | `ExchangeLogReport.psd1`, `ExchangeLogReport.psm1` | Module manifest and loader. |
 | `config\` | Configuration file to edit and discover. |
 | `docs\` | User and developer guides, self-contained HTML. |
 | `lib\`, `sqlite-tools\` | Bundled SQLite libraries and command-line tool. |
-| `src\` | Integrity verifier, Exchange PowerShell helper, and the C# sources of the engine and of the storage tool, compiled in memory at each start. |
+| `engine\` | The engine of the tool as one signed assembly (`ExchangeLogReport.Engine.dll`) and its build record. |
+| `src\` | Integrity verifier, Exchange PowerShell helper, and the C# sources that the engine is built from. |
 | `templates\` | Report page template and its script: the HTML reports and the page of the portal. |
 | `powershell\` | PowerShell 7 for Windows x64. |
 | `src\Test-PackageIntegrity.ps1` | Verifier of the whole package (signatures and SHA256 of every protected file). |
@@ -81,8 +84,8 @@ What you get, and what to do:
 
 ## Documentation
 
-- [User guide](docs/ExchangeLogReport-UserGuide.html) - the guided path, step by step; the portal; the database maintenance
-- [Developer guide](docs/ExchangeLogReport-Guide.html) - the principles, configuration, correlation rules, data model, the portal, troubleshooting
+- [User guide](docs/ExchangeLogReport-UserGuide.html) - the guided path with the setup console, step by step; the five views and the portal; the optional performance counters; the database maintenance
+- [Developer guide](docs/ExchangeLogReport-Guide.html) - the principles, configuration, the setup console, how to read each view, correlation rules, data model, the portal, troubleshooting
 - Change log: `CHANGELOG.md` in this folder - what changed, with the upgrade steps from 2.1.1
 - Security policy: `SECURITY.md` in this folder
 
@@ -92,7 +95,7 @@ License: MIT (`LICENSE` in this folder). Third-party components: [THIRD-PARTY-NO
 
 ## Data handling
 
-The package includes PowerShell scripts, C# source compiled in memory at each start, and third-party binaries (SQLite, the PowerShell runtime); it is not a plain-text PowerShell-only tool. A signed manifest (`PackageIntegrity.psd1`, at the package root) and `src\Test-PackageIntegrity.ps1` verify the signatures and the hash of every protected file before anything runs, including all C# sources, all six SQLite DLLs, the report template, the PowerShell runtime and the SQLite tool. C# sources, libraries and binaries are protected by raw SHA256 entries in the owner-signed manifest, not individually Authenticode-signed. The configuration is not protected, and no compiled copy is loaded from `bin\`. It is read-only for Exchange, but writes its database, reports and execution logs locally.
+The package includes PowerShell scripts, the engine as a compiled and signed assembly (`engine\ExchangeLogReport.Engine.dll`) with the C# sources it is built from, and third-party binaries (SQLite, the PowerShell runtime); it is not a plain-text PowerShell-only tool. A signed manifest (`PackageIntegrity.psd1`, at the package root) and `src\Test-PackageIntegrity.ps1` verify the signatures and the hash of every protected file before anything runs, including the engine library, the C# sources, all six SQLite DLLs, the report template, the PowerShell runtime and the SQLite tool. The engine library is loaded from the bytes that were verified, and nothing is compiled when it is missing or changed. The C# sources, the SQLite libraries and the binaries are protected by raw SHA256 entries in the owner-signed manifest, not individually Authenticode-signed. The configuration is not protected, and nothing is loaded from `bin\`. It is read-only for Exchange, but writes its database, reports and execution logs locally.
 
 The portal runs on this computer only (`127.0.0.1`, port 8765 by default), with a private link for each start. It does not change firewall rules, URL reservations or services. Anyone who has the link reads everything the portal shows, and the link is on the command line of the browser at launch: never share it, start the portal in your own session; the filters in a copied address may contain account names. The portal is started from an elevated console, because `data\` belongs to the administrators and SYSTEM (and the collector account when it is neither): the tool announces any other access, then sets the permissions back after a notice of seven days (developer guide, 5.2). The browser it opens is not elevated.
 

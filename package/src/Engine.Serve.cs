@@ -50,6 +50,12 @@ namespace ExchangeLogReport
         public double IdleMinutes { get; set; }
         /// <summary>"Protocol|Action|Url" patterns of the long-polling requests (Collection.LongRunningPatterns), returned by /api/report-meta for the page to name them.</summary>
         public string[] LongRunningPatterns { get; set; } = new string[0];
+        /// <summary>Report.DecommissionServers of the configuration: the servers the Servers to decommission view judges (empty: the view does not exist).</summary>
+        public string[] DecommissionServers { get; set; } = new string[0];
+        /// <summary>Report.DatabaseLowFreeSpacePercent of the configuration (1..90): a database whose volume has less free space than this share of the volume is marked in the Databases of the Health view.</summary>
+        public int DatabaseLowFreeSpacePercent { get; set; } = 15;
+        /// <summary>The servers of the configuration (Servers), which the view tells apart from the clients of a server.</summary>
+        public string[] CollectedServers { get; set; } = new string[0];
         /// <summary>When set, the host reports what it does here and writes nothing to the console: the caller shows it in its own output. Null: the host writes its lines to the console.</summary>
         public ServeNotices Notices { get; set; }
     }
@@ -448,8 +454,33 @@ namespace ExchangeLogReport
         static bool AggregatePath(string path)
         {
             return path == "/api/overview" || path == "/api/overview/counts" || path == "/api/overview/servers" || path == "/api/users" || path == "/api/operations" ||
-                path == "/api/authentication" || AuthenticationDetailPath.IsMatch(path) || path == "/api/smtp/statistics" || path == "/api/queues";
+                path == "/api/authentication" || AuthenticationDetailPath.IsMatch(path) || path == "/api/smtp/statistics" || path == "/api/queues" ||
+                (ViewRoutes.TryGetValue(path, out var viewRoute) && viewRoute.Aggregate);
         }
+        // The routes of the views. Each handler, its parameters and its admission class live in the source file of its view (Engine.View*.cs); only the
+        // path is bound to them here. A route not listed is an unknown route.
+        sealed class ViewRoute
+        {
+            internal readonly string[] Parameters;
+            internal readonly bool Aggregate;
+            internal readonly Func<ServeRead, ServeFilter, object> Handler;
+            internal ViewRoute(string[] parameters, bool aggregate, Func<ServeRead, ServeFilter, object> handler) { Parameters = parameters; Aggregate = aggregate; Handler = handler; }
+        }
+        static readonly Dictionary<string, ViewRoute> ViewRoutes = new Dictionary<string, ViewRoute>(StringComparer.Ordinal)
+        {
+            { "/api/views/mail", new ViewRoute(ServeRead.ViewMailParameters, ServeRead.ViewMailAggregate, (db, f) => db.ViewMail(f)) },
+            { "/api/views/client", new ViewRoute(ServeRead.ViewClientParameters, ServeRead.ViewClientAggregate, (db, f) => db.ViewClient(f)) },
+            { "/api/views/usage", new ViewRoute(ServeRead.ViewUsageParameters, ServeRead.ViewUsageAggregate, (db, f) => db.ViewUsage(f)) },
+            { "/api/views/health", new ViewRoute(ServeRead.ViewHealthParameters, ServeRead.ViewHealthAggregate, (db, f) => db.ViewHealth(f)) },
+            { "/api/usage/trends", new ViewRoute(ServeRead.UsageTrendsParameters, ServeRead.UsageTrendsAggregate, (db, f) => db.UsageTrends(f)) },
+            { "/api/decommission", new ViewRoute(ServeRead.DecommissionParameters, ServeRead.DecommissionAggregate, (db, f) => db.Decommission(f)) },
+            { "/api/summary", new ViewRoute(ServeRead.SummaryParameters, ServeRead.SummaryAggregate, (db, f) => db.Summary(f)) },
+            { "/api/coverage", new ViewRoute(ServeRead.CoverageParameters, ServeRead.CoverageAggregate, (db, f) => db.Coverage(f)) },
+            { "/api/health/hours", new ViewRoute(ServeRead.HealthHoursParameters, ServeRead.HealthHoursAggregate, (db, f) => db.HealthHours(f)) },
+            { "/api/health/counters", new ViewRoute(ServeRead.HealthCountersParameters, ServeRead.HealthCountersAggregate, (db, f) => db.HealthCounters(f)) },
+            { "/api/health/databases", new ViewRoute(ServeRead.HealthDatabasesParameters, ServeRead.HealthDatabasesAggregate, (db, f) => db.HealthDatabases(f)) },
+            { "/api/queues/database", new ViewRoute(ServeRead.QueueDatabaseParameters, ServeRead.QueueDatabaseAggregate, (db, f) => db.QueueDatabase(f)) }
+        };
         static readonly Regex AuthenticationDetailPath = new Regex(@"^/api/authentication/(?<id>[A-Za-z0-9_-]+)$", RegexOptions.CultureInvariant);
         // The timeline of one account: a request of the list layer (it may scan the events of the period).
         static readonly Regex UserTimelinePath = new Regex(@"^/api/users/(?<id>[A-Za-z0-9_-]+)/timeline$", RegexOptions.CultureInvariant);
@@ -595,6 +626,8 @@ namespace ExchangeLogReport
                     if (request.HttpMethod != "GET") throw new ServeError(405, "Method", "GET required.");
                     if (request.HasEntityBody) throw new ServeError(400, "InvalidBody", "GET bodies are not accepted.");
                     bool meta = path == "/api/meta";
+                    ViewRoute route;
+                    ViewRoutes.TryGetValue(path, out route);
                     var keyset = KeysetPath.Match(path);
                     string part = keyset.Success ? keyset.Groups["part"].Value : null;
                     // A list without page is a keyset list; page selects the offset list, which takes no keyset parameter.
@@ -608,6 +641,7 @@ namespace ExchangeLogReport
                         path == "/api/authentication" || AuthenticationDetailPath.IsMatch(path) ? DailyParameters :
                         path == "/api/smtp/statistics" ? BaseParameters.Concat(new[]{"direction"}).ToArray() :
                         path == "/api/queues" ? BaseParameters :
+                        route != null ? route.Parameters :
                         path == "/api/operations" ? DailyParameters.Except(new[]{"user"}).ToArray() :
                         path == "/api/requests" ? KeysetListParameters :
                         path.StartsWith("/api/requests/", StringComparison.Ordinal) ? new[]{"from","to","user"} :
@@ -634,6 +668,14 @@ namespace ExchangeLogReport
                     {
                         if (meta) { var answer = db.Meta(options); submitted = true; Json(response, 200, answer, deadline.Token).GetAwaiter().GetResult(); return; }
                         db.Ready();
+                        // The summary reads the answers of the views for its selection: the ones that the page already asked for are in the cache.
+                        if (path == "/api/summary" && version.HasValue)
+                            db.KeptAnswer = (kept, sub) =>
+                            {
+                                var same = new System.Collections.Specialized.NameValueCollection(request.QueryString);
+                                if (sub != null) same["part"] = sub;
+                                return cache.Get(ServeCache.Key(kept, same), version.Value);
+                            };
                         object result;
                         if (keyset.Success)
                         {
@@ -648,6 +690,7 @@ namespace ExchangeLogReport
                         else if (path == "/api/overview/servers") result = db.OverviewServers(filter);
                         else if (path == "/api/smtp/statistics") result = db.MailStatistics(filter);
                         else if (path == "/api/queues") result = db.Queues(filter);
+                        else if (route != null) result = route.Handler(db, filter);
                         else if (UserTimelinePath.IsMatch(path)) { ServeRead.LimitSelection(filter); result = db.UserTimeline(UserTimelinePath.Match(path).Groups["id"].Value, filter); }
 
                         else if (path == "/api/users") result = db.Users(filter);
@@ -810,7 +853,7 @@ namespace ExchangeLogReport
             long now = ServeExportTicket.Clock();
             foreach (var old in tickets) if (now >= old.Value.Expires) tickets.TryRemove(old.Key, out _);
             if (tickets.Count >= ServeExportTicket.MaxTickets)
-                throw new ServeError(429, "Busy", ServeExportTicket.MaxTickets.ToString(CultureInfo.InvariantCulture) + " exports are waiting to be downloaded: export the view again in a minute.");
+                throw new ServeError(429, "ExportsWaiting", ServeExportTicket.MaxTickets.ToString(CultureInfo.InvariantCulture) + " exports are waiting to be downloaded: export the view again in a minute.");
             byte[] random = RandomNumberGenerator.GetBytes(32);
             string name = Convert.ToHexString(random).ToLowerInvariant();
             CryptographicOperations.ZeroMemory(random);
@@ -1183,7 +1226,8 @@ namespace ExchangeLogReport
 
         internal static bool Cached(string path)
         {
-            return path == "/api/overview/servers" || path == "/api/users" || path == "/api/operations" || path == "/api/authentication" || path == "/api/report-meta" || path == "/api/queues" || path == "/api/smtp/statistics" ||
+            return path == "/api/overview/servers" || path == "/api/users" || path == "/api/operations" || path == "/api/authentication" || path == "/api/report-meta" || path == "/api/queues" || path == "/api/smtp/statistics" || path == "/api/views/mail" || path == "/api/views/client" || path == "/api/views/usage" || path == "/api/views/health" || path == "/api/decommission" || path == "/api/summary" || path == "/api/coverage" || path == "/api/usage/trends" ||
+                path == "/api/health/hours" || path == "/api/health/counters" ||
                 Regex.IsMatch(path, @"^/api/(?:messages|sessions|requests)/(?:count|facets)$", RegexOptions.CultureInvariant);
         }
 

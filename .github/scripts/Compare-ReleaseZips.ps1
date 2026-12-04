@@ -6,7 +6,9 @@
 .DESCRIPTION
     Reads both ZIPs as data; nothing in them is extracted to disk or run. Every file entry is compared by its SHA-256. An entry that differs is
     classed SignatureOnly when both copies carry an Authenticode block ("# SIG # Begin signature block") and the bytes before that block are
-    identical: that is what a second seal of the same content changes (the signature and its timestamp). Any other difference is Different.
+    identical: that is what a second seal of the same content changes (the signature and its timestamp). A PE image (the engine assembly) is SignatureOnly when both
+    copies carry a certificate table and the images are the same bytes once that table, its entry and the check sum are removed (the function of the module that the
+    loader and the builder use). Any other difference is Different.
 
     Verdict
       Identical          the two ZIP files are the same bytes.
@@ -40,6 +42,16 @@ if ($OutputPath) {
 
 $signatureMarker = '# SIG # Begin signature block'
 $signedBodyLimit = 16MB
+$imageLimit = 64MB
+
+# The image without its Authenticode data is cut by the function of the module that judges the engine assembly, taken from it by name.
+$script:EngineLibraryFile = 'a PE image of the ZIP'
+$moduleTokens = $null; $moduleErrors = $null
+$moduleAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\..\package\ExchangeLogReport.psm1'), [ref]$moduleTokens, [ref]$moduleErrors)
+if ($moduleErrors.Count) { throw "ExchangeLogReport.psm1 does not parse: $($moduleErrors[0].Message)" }
+$imageFunction = @($moduleAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-ExlImageWithoutSignature' }, $false))
+if ($imageFunction.Count -ne 1) { throw 'ExchangeLogReport.psm1 must define Get-ExlImageWithoutSignature exactly once.' }
+. ([scriptblock]::Create($imageFunction[0].Extent.Text))
 
 function Read-ZipEntries([string]$Path, $Directories) {
     $entries = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
@@ -77,6 +89,23 @@ function Get-SignedBodyHash([string]$Path, [string]$Name) {
     } finally { $archive.Dispose() }
 }
 
+# SHA-256 of a PE image without its certificate table, or $null when the entry is not a signed, well-formed PE image (or is too large to be the engine assembly).
+function Get-UnsignedImageHash([string]$Path, [string]$Name) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $entry = $archive.GetEntry($Name)
+        if ($entry.Length -gt $imageLimit -or $entry.Length -lt 2) { return $null }
+        $memory = [IO.MemoryStream]::new()
+        $stream = $entry.Open()
+        try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
+        $bytes = $memory.ToArray()
+        if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { return $null }
+        try { $image = Get-ExlImageWithoutSignature -Image $bytes } catch { return $null }
+        if (-not $image.Signed) { return $null }
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image.Image)).ToLowerInvariant()
+    } finally { $archive.Dispose() }
+}
+
 $referenceDirectories = @{}
 $otherDirectories = @{}
 $reference = Read-ZipEntries $ReferenceZip $referenceDirectories
@@ -94,6 +123,10 @@ foreach ($name in @($reference.Keys | Where-Object { $other.ContainsKey($_) } | 
     if ($left.Sha256 -ceq $right.Sha256) { continue }
     $leftBody = Get-SignedBodyHash $ReferenceZip $name
     $rightBody = Get-SignedBodyHash $DifferenceZip $name
+    if (-not $leftBody -and -not $rightBody) {
+        $leftBody = Get-UnsignedImageHash $ReferenceZip $name
+        $rightBody = Get-UnsignedImageHash $DifferenceZip $name
+    }
     if ($leftBody -and $rightBody -and $leftBody -ceq $rightBody) { $signatureOnly.Add($name) } else { $different.Add($name) }
 }
 $orderReference = @($reference.Values | Sort-Object Position | ForEach-Object Name)

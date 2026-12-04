@@ -17,5 +17,7 @@ logs/
 package/powershell/
 package/sqlite-tools/
 package/host/
+package/engine/
+package/config/backup/
 *.user
 __pycache__/

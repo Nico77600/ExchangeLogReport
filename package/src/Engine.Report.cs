@@ -106,6 +106,10 @@ namespace ExchangeLogReport
     public sealed class ReportResult
     {
         public string Folder, HtmlPath, Title;
+        /// <summary>Every server of the report is an Edge Transport server (the report is an Edge report).</summary>
+        public bool Edge;
+        /// <summary>The Edge Transport servers of the report (all of them in an Edge report; some of them in a report of both roles).</summary>
+        public string[] EdgeServers = new string[0];
         public List<ReportFile> Files = new List<ReportFile>();
         public Dictionary<string, long> Counts = new Dictionary<string, long>();
         public List<string> Notes = new List<string>();
@@ -414,8 +418,12 @@ namespace ExchangeLogReport
                 kv.Value.Days = daily.Count(d => d.Key.EndsWith("|" + kv.Key, StringComparison.OrdinalIgnoreCase) && d.Value.SmtpIn + d.Value.SmtpOut + d.Value.Messages > 0);
         }
 
-        /// <summary>Rows of the servers dataset: every configured server (within the server filter) first, used or not, then the other servers seen.</summary>
-        internal static List<object[]> ServerRows(Dictionary<string, ServerStats> servers, Dictionary<string, long> unresolvedByServer, string[] configured, string[] filterServers, Func<long, object> local)
+        /// <summary>
+        /// Rows of the servers dataset: every configured server (within the server filter) first, used or not, then the other servers seen. functions (server_profile at the end of the
+        /// period) tells which servers are not read for client access or for transport; a server that has none, or that does both, is judged on both.
+        /// </summary>
+        internal static List<object[]> ServerRows(Dictionary<string, ServerStats> servers, Dictionary<string, long> unresolvedByServer, string[] configured, string[] filterServers, Func<long, object> local, Dictionary<string, string> functions = null,
+            ICollection<string> edgeServers = null)
         {
             var rows = new List<object[]>();
             var names = new List<string>();
@@ -429,6 +437,10 @@ namespace ExchangeLogReport
                 long unresolved; unresolvedByServer.TryGetValue(n, out unresolved);
                 bool access = s.Users > 0, mail = s.SmtpIn + s.SmtpOut + s.Messages > 0;
                 string verdict = access && mail ? "In use" : access ? "Client access only" : mail ? "Mail flow only" : "No real usage";
+                // A server that is not read for one of the two jobs is judged on the other one only: "No real usage" says it did neither.
+                // An Edge Transport server in a report of both roles has no client access: it cannot be "No real usage", it is judged on its mail flow.
+                if (edgeServers != null && edgeServers.Contains(n, StringComparer.OrdinalIgnoreCase)) verdict = mail ? "Mail flow only" : "No mail flow";
+                else if (verdict == "No real usage") verdict = !ServerProfiles.Does(functions, n, "ClientAccess") ? "No mail flow" : !ServerProfiles.Does(functions, n, "Transport") ? "No client access" : verdict;
                 rows.Add(new object[] { n, verdict, s.Users, s.Requests, s.Failed, unresolved,
                     string.Join(", ", s.Protocols.Select(p => p[0] + " " + L(p[1]).ToString("N0", CultureInfo.InvariantCulture))),
                     local(s.FirstMs), local(s.LastMs), s.Days, s.SmtpIn, s.SmtpOut, s.SmtpRejected, s.Messages, s.Deliveries, s.MessageFailures, s.Protocols });
@@ -634,26 +646,6 @@ namespace ExchangeLogReport
             public SortedSet<string> Servers = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// The authentication figures of the e-mail from the Authentication cell of the users rows: users with a recorded type (other than Unknown),
-        /// users that used OAuth, Basic, or Windows authentication (Negotiate, NTLM, Kerberos) at least once. A user of two modes counts in both.
-        /// </summary>
-        static void CountAuthentication(Dataset users, Dictionary<string, long> counts)
-        {
-            int column = users.Columns.FindIndex(x => x.Name == "Authentication");
-            long known = 0, oauth = 0, basic = 0, integrated = 0;
-            foreach (var r in users.Rows)
-            {
-                var modes = (S(r[column]) ?? "").Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries);
-                if (!modes.Any(m => m != "Unknown")) continue;
-                known++;
-                if (modes.Any(AuthMode.IsOAuth)) oauth++;
-                if (modes.Any(AuthMode.IsBasic)) basic++;
-                if (modes.Any(AuthMode.IsIntegrated)) integrated++;
-            }
-            counts["usersWithAuth"] = known; counts["usersOnOAuth"] = oauth; counts["usersOnBasic"] = basic; counts["usersOnIntegrated"] = integrated;
-        }
-
         // ------------------------------------------------------------------ build
 
         /// <summary>Name of the file that marks a report folder written by this tool.</summary>
@@ -674,6 +666,14 @@ namespace ExchangeLogReport
         static partial void ContributeQueues(ReportContext x);
         static partial void ContributeOnboarding(ReportContext x);
         static partial void ContributeHealth(ReportContext x);
+        // The figures of the views of the page (ext.views): each view writes its own key and reports its own failure.
+        static partial void ContributeViewMail(ReportContext x);
+        static partial void ContributeViewClient(ReportContext x);
+        static partial void ContributeViewUsage(ReportContext x);
+        static partial void ContributeViewHealth(ReportContext x);
+        static partial void ContributeDecommission(ReportContext x);
+        // The summary of the views, from the answers above.
+        static partial void ContributeSummary(ReportContext x);
         // Last, on the finished datasets. Not guarded: an export that cannot be anonymised must not be written.
         static partial void ApplyAnonymisation(ReportContext x);
 
@@ -692,6 +692,15 @@ namespace ExchangeLogReport
             }
         }
 
+        /// <summary>The "views" entry of the description: one entry per view, each written by the module of its view.</summary>
+        internal static Dictionary<string, object> ViewsExt(ReportContext x)
+        {
+            object existing;
+            var views = x.Ext.TryGetValue("views", out existing) ? existing as Dictionary<string, object> : null;
+            if (views == null) x.Ext["views"] = views = new Dictionary<string, object>(StringComparer.Ordinal);
+            return views;
+        }
+
         public static ReportResult Build(Store store, ReportRequest q)
         {
             if (q.MemoryBudgetMB < 64 || q.MemoryBudgetMB > 16384) throw new ArgumentOutOfRangeException("MemoryBudgetMB", "Report memory budget must be 64 to 16384 MB.");
@@ -700,7 +709,7 @@ namespace ExchangeLogReport
             if (q.SingleFileMaxMB < 1 || q.SingleFileMaxMB > 4096) throw new ArgumentOutOfRangeException("SingleFileMaxMB", "Report.SingleFileMaxMB must be 1 to 4096.");
             if (q.HtmlPackBytes < 1024) throw new ArgumentOutOfRangeException("HtmlPackBytes", "The HTML data file size must be at least 1 KB.");
             if (!new[] { "Auto", "SingleFile", "Folder" }.Contains(q.HtmlLayout ?? "", StringComparer.OrdinalIgnoreCase)) throw new ArgumentOutOfRangeException("HtmlLayout", "Report.HtmlLayout must be 'Auto', 'SingleFile' or 'Folder'.");
-            var result = new ReportResult { Folder = q.OutputFolder, Title = q.Title };
+            var result = new ReportResult { Folder = q.OutputFolder, Title = q.Title, Edge = q.Edge, EdgeServers = q.EdgeServers ?? new string[0] };
             Directory.CreateDirectory(q.OutputFolder);
             // The mark of a folder this tool created: Report.RetentionDays removes no other folder.
             string mark = Path.Combine(q.OutputFolder, ReportMark);
@@ -741,6 +750,12 @@ namespace ExchangeLogReport
                 _steps = null;
                 errors.Run(scratch.Dispose);
                 result.ScratchPeakBytes = scratch.PeakFileBytes;
+                // A complete report does not fail for a work file that another program still holds: a later run removes it.
+                if (scratch.Leftover != null)
+                {
+                    if (errors.Count > 0) errors.Add(scratch.Leftover);
+                    else result.Warnings.Add("The work file of the report could not be removed because another program holds it: " + scratch.WorkFile + ". A later run removes it once it is more than two hours old.");
+                }
             }
             errors.ThrowIfAny();
             return result;
@@ -851,7 +866,7 @@ namespace ExchangeLogReport
             var serverSet = new Dataset("servers", "Servers");
             foreach (var n in ServerColumns) { var p = n.Split(':'); serverSet.Add(p[0], p[1]); }
             serverSet.Columns[16].Grid = false; serverSet.Columns[16].Csv = false;
-            foreach (var row in ServerRows(servers, unresolvedByServer, q.ConfiguredServers, q.Servers, local)) serverSet.Rows.Add(row);
+            foreach (var row in ServerRows(servers, unresolvedByServer, q.ConfiguredServers, q.Servers, local, ServerProfiles.FunctionsOrNone(sql => store.Command(sql), q.EndMs), q.Edge ? null : q.EdgeServers)) serverSet.Rows.Add(row);
             // Summary of the e-mail (columns as above, before the Edge report drops the client access ones).
             result.ServerRows = serverSet.Rows.Select(r => (object[])r.Clone()).ToList();
 
@@ -883,7 +898,6 @@ namespace ExchangeLogReport
                 foreach (var n in AuthenticationColumns) { var p = n.Split(':'); authenticationSet.Add(p[0], p[1]); }
                 authenticationSet.Columns[12].Grid = false; authenticationSet.Columns[12].Csv = false;
                 foreach (var row in AuthenticationRows(sql => Rows(store, sql, a.P), clientsWhere, local)) authenticationSet.Rows.Add(row);
-                CountAuthentication(userSet, result.Counts);
             }
 
             // ---- detailed datasets ------------------------------------------------------------------------
@@ -905,7 +919,9 @@ namespace ExchangeLogReport
             var detailWatch = System.Diagnostics.Stopwatch.StartNew();
             if (q.Progress != null) q.Progress("SMTP client/destination details");
             var smtpClientSet = BuildSmtpClients(store, q, su, ss, m.P, local);
-            var smtpDestinationSet = q.Edge ? BuildSmtpDestinations(store, q, su, ss, m.P, local) : null;
+            // A report of both roles lists the destinations of its Edge servers only: the Mailbox servers send through the connectors of their own.
+            string edgeScope = q.Edge ? ss : (q.EdgeServers ?? new string[0]).Length == 0 ? null : m.Servers((q.EdgeServers ?? new string[0]).Where(e => q.Servers.Length == 0 || q.Servers.Contains(e, StringComparer.OrdinalIgnoreCase)).ToArray(), "server");
+            var smtpDestinationSet = edgeScope == null || (!q.Edge && edgeScope.Length == 0) ? null : BuildSmtpDestinations(store, q, su, edgeScope, m.P, local);
             Timed(detailWatch, smtpClientSet.Rows.Count + (smtpDestinationSet == null ? 0 : smtpDestinationSet.Rows.Count), "SMTP client/destination details");
             var operationSet = q.Users.Any(u => !string.IsNullOrWhiteSpace(u)) ? null : BuildOperations(store, q, d0, d1);
 
@@ -939,6 +955,7 @@ namespace ExchangeLogReport
                 if (operationSet != null) sets.Add(operationSet);
                 sets.Add(authenticationSet);
                 sets.Add(smtpClientSet);
+                if (smtpDestinationSet != null) sets.Add(smtpDestinationSet);
                 if (q.Detailed) { sets.Add(sessionSet); sets.Add(issues); sets.Add(messageSet); sets.Add(smtpSet); }
             }
             var context = new ReportContext { Store = store, Request = q, Result = result, Sets = sets, Ext = result.Ext, Local = local, Day0 = d0, Day1 = d1 };
@@ -952,6 +969,12 @@ namespace ExchangeLogReport
                 RunContribution(context, "queues", () => ContributeQueues(context));
                 RunContribution(context, "onboarding", () => ContributeOnboarding(context));
                 RunContribution(context, "health", () => ContributeHealth(context));
+                ContributeViewMail(context);
+                ContributeViewClient(context);
+                ContributeViewUsage(context);
+                ContributeViewHealth(context);
+                RunContribution(context, "decommission", () => ContributeDecommission(context));
+                ContributeSummary(context);
             }
             finally { store.Exec("PRAGMA cache_size=-" + (q.DatabaseCacheMB * 1024).ToString(CultureInfo.InvariantCulture) + ";"); }
             ApplyAnonymisation(context);
@@ -1149,7 +1172,7 @@ namespace ExchangeLogReport
                 "Delivered:num", "Failed:num", "Subject:text", "Size (KB):num", "Direction:text", "Servers:text", "Events:text", "SMTP sessions:num",
                 "Message ID:text", "Route:steps", "SMTP transcripts:steps",
                 "Result:text", "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Status (3.1):text", "Recipient results:text", "Report of:text", "Reported by:text",
-                "Chronology:steps" })
+                "Chronology:steps", "Deferrals:num" })
             { var x = n.Split(':'); set.Add(x[0], x[1]); }
             set.Columns[16].Grid = false; set.Columns[16].Csv = q.IncludeRoutingDetails;
             set.Columns[17].Grid = false; set.Columns[17].Csv = false;
@@ -1197,7 +1220,7 @@ namespace ExchangeLogReport
             // Events without a Message-ID (a deferral, an agent step) belong to the message whose server and internal number they carry: read once, up to a limit,
             // and attached to the journey that names the same pair.
             var unnumbered = new Dictionary<string, List<object[]>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var r in Rows(store, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id IS NULL AND internal_id IS NOT NULL" + serverFilter + " ORDER BY id LIMIT 100000;", p))
+            foreach (var r in Rows(store, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id IS NULL AND internal_id IS NOT NULL" + serverFilter + " ORDER BY " + MessageEventOrder.SqlOrder + " LIMIT 100000;", p))
             {
                 string key = S(r[2]) + "|" + S(r[5]);
                 List<object[]> list;
@@ -1243,7 +1266,7 @@ namespace ExchangeLogReport
                 // The row, with the route and the chronology that read the result, when the batch is full (batches are classified in parallel).
                 pending.Add(new PendingMessage { J = j, Sessions = sessions, Linked = linked });
                 if (pending.Count >= ClassifyBatch) complete();            };
-            foreach (var r in Rows(store, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE (msg_hash,message_id) IN (" + selection + ") ORDER BY message_id,time_ms,id;", p))
+            foreach (var r in Rows(store, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE (msg_hash,message_id) IN (" + selection + ") ORDER BY message_id," + MessageEventOrder.SqlOrder + ";", p))
             {
                 string id = S(r[0]);
                 if (j == null || !string.Equals(j.MessageId, id, StringComparison.Ordinal))
@@ -1294,7 +1317,7 @@ namespace ExchangeLogReport
                     local(t), local(end), TimeUtil.Duration((end - t) / 1000.0), ResultModel.Label(refused.Code), S(r[9]), rcpts.Select(x => x + " (" + S(r[11]) + ")").ToArray(),
                     (long)rcpts.Length, 0L, status == "Rejected (SMTP)" ? (long)rcpts.Length : 0L, null, null, "Incoming (SMTP)", S(r[2]), "SMTP " + S(r[11]), 1L,
                     null, q.IncludeRoutingDetails ? route : new List<object[]>(), transcripts,
-                    refused.Headline, ResultModel.FamilyLabel(refused.Family), (long)(int)refused.Code, 1L, "", status, "[]", null, null, null }, t, 0);
+                    refused.Headline, ResultModel.FamilyLabel(refused.Family), (long)(int)refused.Code, 1L, "", status, "[]", null, null, null, 0L }, t, 0);
             }
             set.Rows.SortByTime();
             return set;
@@ -1346,13 +1369,13 @@ namespace ExchangeLogReport
 
         /// <summary>
         /// The row of a message with its result: Status becomes the final result as a pill, Recipients carries the pill of each recipient, and the cells
-        /// Result (the sentence), Family, Result code, Sendings, Marks, Status (3.1), Recipient results, Report of, Reported by and Chronology follow the 3.1 cells.
+        /// Result (the sentence), Family, Result code, Sendings, Marks, Status (3.1), Recipient results, Report of, Reported by, Chronology and Deferrals follow the 3.1 cells.
         /// The counts of the 3.1 cells (Delivered, Failed...) are those of the earlier rules.
         /// </summary>
         static object[] WithResult(object[] row, MessageResult result, MessageMarks extraMarks, bool details, Func<long, object> local, string chronology)
         {
             result.Marks |= extraMarks;
-            var all = new object[row.Length + 10];
+            var all = new object[row.Length + 11];
             Array.Copy(row, all, row.Length);
             int c = row.Length;
             all[c + 5] = row[3];                                                                  // Status (3.1)
@@ -1379,6 +1402,7 @@ namespace ExchangeLogReport
             all[c + 7] = result.ReportOf;
             all[c + 8] = result.ReportedBy;
             all[c + 9] = chronology;
+            all[c + 10] = (long)result.Defers;
             return all;
         }
 
@@ -1424,7 +1448,7 @@ namespace ExchangeLogReport
 
         /// <summary>The columns of the portal's detail of a message that the result adds after the evidence: the cells of the result of the report's row, in its order.</summary>
         internal static readonly string[] ServeResultColumns = {
-            "Result:text", "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Status (3.1):text", "Recipient results:text", "Report of:text", "Reported by:text", "Chronology:steps" };
+            "Result:text", "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Status (3.1):text", "Recipient results:text", "Report of:text", "Reported by:text", "Chronology:steps", "Deferrals:num" };
 
         // The messages of a batch: their journeys and sessions, the result to come.
         const int ClassifyBatch = 128;
@@ -1583,6 +1607,10 @@ namespace ExchangeLogReport
                 "Authenticated users:text", "Identity evidence:text", "Transactions without authenticated user:num" })
             { var x = n.Split(':'); set.Add(x[0], x[1]); }
             set.Columns[16].Grid = false; set.Columns[16].Csv = false;
+            // A report that has an Edge Transport server says on which side each client is (the Internet, or your organization); the column is in the page only, the CSV file keeps its columns.
+            var edgeServers = new HashSet<string>(q.EdgeServers ?? new string[0], StringComparer.OrdinalIgnoreCase);
+            MailFlowRules sides = edgeServers.Count > 0 ? MailFlowRules.Read(sql => store.Command(sql)) : null;
+            if (sides != null) set.Add("Side", "text").Csv = false;
             var exchange = new HashSet<string>((q.ConfiguredServers ?? new string[0]).Select(x => x.ToUpperInvariant()), StringComparer.OrdinalIgnoreCase);
             var clients = new Dictionary<string, SmtpClient>(StringComparer.OrdinalIgnoreCase);
             var transactions = q.Detailed && q.WriteHtml ? new ReportRows(q.Scratch) : null;
@@ -1629,13 +1657,19 @@ namespace ExchangeLogReport
                 foreach (var item in batch)
                 {
                     var c = item.Client; var detail = item.Detail;
-                    set.Rows.Add(new object[] { c.Ip, c.Helo, string.Join(", ", c.Servers.OrderBy(x => x)), string.Join(", ", c.Connectors.OrderBy(x => x)), c.Count, c.Accepted,
+                    var cells = new object[] { c.Ip, c.Helo, string.Join(", ", c.Servers.OrderBy(x => x)), string.Join(", ", c.Connectors.OrderBy(x => x)), c.Count, c.Accepted,
                         c.Rejected, c.Deferred, c.Incomplete, c.Recipients,
                         string.Join(", ", c.Senders.OrderByDescending(x => x.Value).Take(3).Select(x => x.Key + " x" + x.Value.ToString(CultureInfo.InvariantCulture))) + (c.Senders.Count > 3 ? " (+" + (c.Senders.Count - 3) + ")" : ""),
                         c.Tls.Count == 0 ? "No" : string.Join(", ", c.Tls.OrderBy(x => x)), c.Auth.Count == 0 ? "Anonymous" : string.Join(", ", c.Auth.OrderBy(x => x)),
                         local(c.First), local(c.Last), c.LastError, detail,
                         string.Join(", ", c.AuthMechanism), string.Join(", ", c.AuthResult), string.Join(", ", c.AuthAttempt),
-                        accounts.List(c.Id), string.Join(", ", c.AuthEvidence), c.WithoutUser });
+                        accounts.List(c.Id), string.Join(", ", c.AuthEvidence), c.WithoutUser };
+                    if (sides != null)
+                    {
+                        Array.Resize(ref cells, cells.Length + 1);
+                        cells[cells.Length - 1] = c.Servers.Any(edgeServers.Contains) ? PerimeterSide.OfClient(sides, c.Ip, c.Helo) : null;
+                    }
+                    set.Rows.Add(cells);
                 }
             }
             accounts.Dispose();
@@ -1681,6 +1715,9 @@ namespace ExchangeLogReport
                 "Not completed:num", "Recipients:num", "Senders:text", "TLS:text", "First seen:time", "Last seen:time", "Last error:text", "Transactions detail:steps" })
             { var x = n.Split(':'); set.Add(x[0], x[1]); }
             set.Columns[15].Grid = false; set.Columns[15].Csv = false;
+            // The side of each destination (the Internet, or your organization) is in the page only: the CSV file keeps its columns.
+            var sides = MailFlowRules.Read(sql => store.Command(sql));
+            set.Add("Side", "text").Csv = false;
             var targets = new Dictionary<string, SmtpTarget>(StringComparer.OrdinalIgnoreCase);
             var transactions = q.Detailed && q.WriteHtml ? new ReportRows(q.Scratch) : null;
             foreach (var r in Rows(store, "SELECT time_ms,server,connector,remote_ep,tls,mail_from,rcpt_count,status,response,message_id,id,transcript IS NOT NULL FROM smtp_transaction " +
@@ -1730,7 +1767,7 @@ namespace ExchangeLogReport
                     var c = item.Target; var detail = item.Detail;
                     set.Rows.Add(new object[] { c.Ip, c.Host, c.Connector, string.Join(", ", c.Servers), c.Count, c.Sent, c.Deferred, c.Failed, c.Incomplete, c.Recipients,
                         string.Join(", ", c.Senders.OrderByDescending(x => x.Value).Take(3).Select(x => x.Key + " x" + x.Value.ToString(CultureInfo.InvariantCulture))) + (c.Senders.Count > 3 ? " (+" + (c.Senders.Count - 3) + ")" : ""),
-                        c.Tls.Count == 0 ? "No" : string.Join(", ", c.Tls), local(c.First), local(c.Last), c.LastError, detail });
+                        c.Tls.Count == 0 ? "No" : string.Join(", ", c.Tls), local(c.First), local(c.Last), c.LastError, detail, PerimeterSide.OfDestination(sides, c.Ip, c.Connector) });
                 }
             }
             if (transactions != null) transactions.Dispose();
@@ -1889,7 +1926,7 @@ namespace ExchangeLogReport
             public ReportFile Finish()
             {
                 _writer.Dispose(); _writer = null;
-                File.Move(_partial, _path, true);
+                WorkFiles.Retry(() => File.Move(_partial, _path, true));
                 return new ReportFile { Path = _path, Dataset = _dataset.Name, Rows = _dataset.Rows.Count, Bytes = new FileInfo(_path).Length };
             }
 
@@ -1928,7 +1965,7 @@ namespace ExchangeLogReport
                     rows++;
                 }
             }
-            File.Move(partial, path, true);
+            WorkFiles.Retry(() => File.Move(partial, path, true));
             return new ReportFile { Path = path, Dataset = "access", Rows = rows, Bytes = new FileInfo(path).Length };
         }
     }

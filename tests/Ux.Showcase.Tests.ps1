@@ -21,7 +21,9 @@ BeforeAll {
     $script:Entry = Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'
     $script:Edge = $null; $script:Portal = $null
 
-    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') | ConvertFrom-Json
+    . (Join-Path $PSScriptRoot 'support\DemoEnd.ps1')
+    $demoEndMs = [DateTimeOffset]::new((Get-DemoEnd), [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') -End (Get-DemoEnd) -Days 3 | ConvertFrom-Json
     $script:Database = $demo.Database
     $script:BaseConfig = [IO.File]::ReadAllText($demo.Config)
 
@@ -72,8 +74,8 @@ BeforeAll {
         $collect.EndRun($run, 'Completed', $collection.Files, $collection.Bytes, $collection.Lines, $collection.Kept, $collection.Noise, $null)
     } finally { $collect.Dispose() }
     $q = [ExchangeLogReport.ReportRequest]::new()
-    $q.EndMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 86400000; $q.StartMs = $q.EndMs - 5 * 86400000
-    $q.DetailCutoffMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 14 * 86400000L
+    $q.EndMs = $demoEndMs + 86400000; $q.StartMs = $q.EndMs - 5 * 86400000
+    $q.DetailCutoffMs = $demoEndMs - 14 * 86400000L
     $q.Detailed = $true; $q.WriteHtml = $true; $q.WriteCsv = $true; $q.MemoryBudgetMB = 64; $q.Parallelism = 1; $q.HtmlLayout = 'SingleFile'
     $q.ConfiguredServers = [string[]]@($script:Settings.Servers.Name); $q.Zone = $script:Settings.Zone; $q.TimeZoneName = $script:Settings.Report.TimeZone
     $q.TemplatePath = Join-Path $script:Root 'templates\Report.template.html'
@@ -103,8 +105,12 @@ BeforeAll {
         Wait-ExlJs $script:Edge 'location.href === "about:blank"' 30 | Should -BeTrue
         Open-ExlPage $script:Edge $Url
     }
+    $script:ViewOf = @{ 'Messages' = 'Mail flow'; 'SMTP clients' = 'Mail flow'; 'Queues over time' = 'Mail flow'; 'Client sessions' = 'Client access'; 'Users' = 'Client access' }
     function Open-TabNamed([string]$Title) {
-        Invoke-ExlJs $script:Edge "[...document.querySelectorAll('#tabs button')].find(b => b.textContent.startsWith('$Title')).click(), true" | Out-Null
+        Invoke-ExlJs $script:Edge "[...document.querySelectorAll('#views .vbtn')].find(b => b.textContent === '$($script:ViewOf[$Title])').click(), true" | Out-Null
+        Wait-ExlJs $script:Edge "[...document.querySelectorAll('#tabs button')].some(b => !b.hidden && !b.disabled && b.textContent.startsWith('$Title'))" 60 | Should -BeTrue -Because "the tab $Title is enabled"
+        Invoke-ExlJs $script:Edge "[...document.querySelectorAll('#tabs button')].find(b => !b.hidden && b.textContent.startsWith('$Title')).click(), true" | Out-Null
+        Wait-ExlJs $script:Edge "(() => { const a = document.querySelector('#tabs button.active'); return !!a && a.textContent.startsWith('$Title') && (!!document.querySelector('#filters input[type=search]') || !!document.querySelector('.tab-panel:not([hidden])')); })()" 60 | Should -BeTrue -Because "the tab $Title is open"
         Start-Sleep -Milliseconds 800
     }
     # Opens the first row of the grid whose text matches, and returns the text of the dialog (empty when there is none).
@@ -121,7 +127,7 @@ BeforeAll {
         Invoke-ExlJs $script:Edge 'document.getElementById("detail-body").innerText'
     }
     function Close-Dialog { Invoke-ExlJs $script:Edge 'document.getElementById("detail").close(), true' | Out-Null }
-    $script:Ready = 'window.__exlStats && __exlStats.seq > 0 && document.querySelectorAll("#tabs button:not([disabled])").length > 5'
+    $script:Ready = 'window.__exlStats && document.querySelectorAll("#views .vbtn").length > 1 && document.querySelectorAll("#tabs button:not([disabled])").length > 5'
 }
 
 AfterAll {
@@ -159,14 +165,14 @@ Describe 'Messages counted in the console and in the summary' {
         $config = New-MailConfig 'counts' 'Mail = @{ Enabled = $false }'
         $run = Invoke-Entry @('-Mode', 'Report', '-ReportType', 'Detailed', '-Range', 'Last7Days', '-NoCollect', '-ConfigPath', $config, '-OutputPath', (Join-Path $script:Work 'counted'))
         $run.Code | Should -BeIn 0, 2
-        $line = @($run.Text -split "`r?`n" | Where-Object { $_ -match '^\s+\S+\s+Messages\s' })
+        $line = @($run.Text -split "`r?`n" | Where-Object { $_ -match '^\s+\S+\s+Mail flow\s' })
         $line.Count | Should -Be 1
         $csv = @(Get-ChildItem -LiteralPath (Join-Path $script:Work 'counted') -Recurse -Filter '*-Messages.csv' | Select-Object -First 1)
         $csv.Count | Should -Be 1
         $rows = @(Import-Csv -LiteralPath $csv[0].FullName -Delimiter ';')
         $refused = @($rows | Where-Object { -not $_.'Message ID' }).Count
         $messages = $rows.Count - $refused
-        $line[0] | Should -Match ('Messages\s+{0:N0} message' -f $messages).Replace('.', '\.').Replace(' ', '\s')
+        $line[0] | Should -Match ('Mail flow\s+{0:N0} message' -f $messages).Replace('.', '\.').Replace(' ', '\s')
         if ($refused -gt 0) { $line[0] | Should -Match "$refused refused during SMTP" }
         else { $line[0] | Should -Not -Match 'refused during SMTP' }
     }
@@ -245,7 +251,11 @@ Describe 'Portal console' {
         $run.Text | Should -Match 'Address\s+http://127\.0\.0\.1:\d+/'
         $run.Text | Should -Match 'Access\s+read-only'
         $run.Text | Should -Match 'Idle stop\s+after 0\.05 minute\(s\) without a request'
-        $run.Text | Should -Match 'Stop\s+press Ctrl\+C'
+        $run.Text | Should -Match '(?m)^\s+\S+\s+Data\s+collected until \d{4}-\d\d-\d\d \d\d:\d\d \(.+ ago\)\r?$'
+        $run.Text.IndexOf('collected until') | Should -BeLessThan $run.Text.IndexOf('1/2')
+        ([regex]::Matches($run.Text, 'collected until')).Count | Should -Be 1
+        $run.Text | Should -Match '(?m)Address\s+http://127\.0\.0\.1:\d+/  \(private address: do not share it\)\r?$'
+        $run.Text | Should -Match '(?m)Stop\s+the button Stop portal, Ctrl\+C in this window, or wait for the idle stop\r?$'
         $run.Text | Should -Match 'Portal stopped: idle for'
         $run.Text | Should -Not -Match '[0-9a-f]{64}'
         $run.Text | Should -Not -Match '#token'
@@ -260,6 +270,43 @@ Describe 'Portal console' {
         $run.Text | Should -Match 'There is no database at this path\.'
         $run.Text | Should -Match 'Next steps\s+1\. Collect first'
         $run.Text | Should -Not -Match '(?m)^\s*ERROR:'
+        $run.Text | Should -Not -Match 'collected until'
+    }
+
+    It 'says without a time that nothing was collected, and says nothing of the data when the database cannot be read' {
+        $zone = [TimeZoneInfo]::Utc
+        $empty = Join-Path $script:Work 'empty-portal.sqlite'
+        $emptyConfig = Join-Path $script:Work 'empty-portal.config.psd1'
+        [IO.File]::WriteAllText($emptyConfig, $script:BaseConfig.Replace($script:Database, $empty), [Text.UTF8Encoding]::new($false))
+        $store = Open-ExlStore -Settings (Import-ExlConfiguration -Path $emptyConfig -Root $script:Root)
+        $store.Dispose()
+        $none = & (Get-Module ExchangeLogReport) { param($d, $z) Get-ExlCollectedUntil -DatabasePath $d -Zone $z } $empty $zone
+        $none.Ms | Should -BeNullOrEmpty
+        $none.Text | Should -Be 'no collection recorded yet'
+        $bad = Join-Path $script:Work 'not-a-database.sqlite'
+        [IO.File]::WriteAllText($bad, 'this is not a database')
+        $unread = & (Get-Module ExchangeLogReport) { param($d, $z) Get-ExlCollectedUntil -DatabasePath $d -Zone $z } $bad $zone
+        $unread.Text | Should -BeNullOrEmpty
+        $now = [DateTimeOffset]::new(2026, 12, 2, 12, 0, 0, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+        $read = & (Get-Module ExchangeLogReport) { param($d, $z, $n) Get-ExlCollectedUntil -DatabasePath $d -Zone $z -NowMs $n } $script:Database $zone $now
+        $read.Ms | Should -BeGreaterThan 0
+        $read.Text | Should -Be ('collected until {0} ({1} ago)' -f ([DateTimeOffset]::FromUnixTimeMilliseconds($read.Ms).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)), (Format-ExlDuration (($now - $read.Ms) / 1000.0)))
+    }
+
+    It 'opens the database once before the portal starts: one read-only connection for the line of the data, none in the entry script or in the start of the server' {
+        $entry = [IO.File]::ReadAllText($script:Entry)
+        $branch = $entry.Substring($entry.IndexOf('if ($Mode -eq ''Portal'') {'))
+        $branch = $branch.Substring(0, $branch.IndexOf('# ---- configuration, then command-line overrides'))
+        ([regex]::Matches($branch, 'Get-ExlCollectedUntil')).Count | Should -Be 1
+        $branch | Should -Not -Match 'Open-ExlStore|SqliteConnection'
+        $module = [IO.File]::ReadAllText((Join-Path $script:Root 'ExchangeLogReport.psm1'))
+        $function = [regex]::Match($module, '(?ms)^function Get-ExlCollectedUntil \{.*?^\}').Value
+        $function | Should -Not -BeNullOrEmpty
+        ([regex]::Matches($function, '\.Open\(\)')).Count | Should -Be 1
+        ([regex]::Matches($function, 'SqliteConnection\]::new')).Count | Should -Be 1
+        $function | Should -Not -Match 'Open-ExlStore'
+        $serve = [regex]::Match($module, '(?ms)^function Start-ExlServe \{.*?^\}').Value
+        $serve | Should -Not -Match 'Get-ExlCollectedUntil|Open-ExlStore|SqliteConnection'
     }
 }
 
@@ -436,7 +483,8 @@ Describe 'Queues over time in a real browser' -Tag 'Browser' -Skip:$script:NoEdg
 Describe 'Header of the portal in a real browser' -Tag 'Browser' -Skip:$script:NoEdge {
     BeforeAll {
         Set-StrictMode -Version Latest
-        Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)"
+        # The last three days of the data: the last day alone holds only the hours of the data that fall in it, whatever the hour of the run.
+        Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&days=3"
         Wait-ExlJs $script:Edge 'document.querySelectorAll("#tabs button:not([disabled])").length > 3' 120 | Should -BeTrue
     }
 
@@ -467,7 +515,8 @@ Describe 'Header of the portal in a real browser' -Tag 'Browser' -Skip:$script:N
 Describe 'Period wording' {
     It 'says calendar days, and that the first and the last day may be partial' {
         $help = [IO.File]::ReadAllText((Join-Path $script:Root 'templates\Report.help.json')) | ConvertFrom-Json -AsHashtable -Depth 30
-        $help.summary.read.gaps | Should -Match 'calendar days of the period \(the first and the last may be partial\)'
+        $help.coverage.gaps | Should -Match 'calendar days of the period'
+        $help.coverage.gaps | Should -Not -Match '-day period'
         $help.summary.read.gaps | Should -Not -Match '-day period'
         $help.coverage.requested | Should -Match 'calendar days, the first and the last may be partial'
     }

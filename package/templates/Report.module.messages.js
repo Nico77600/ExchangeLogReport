@@ -345,6 +345,7 @@
 
     const table = recipientsTable(refused ? refusedRecipients(row, result) : cell(row, "Recipient results"));
     if (table) { root.append(api.make("h3", null, "Final result for each recipient"), table); }
+    const around = api.make("div"); around.dataset.around = "message"; root.append(around);
 
     root.append(api.make("h3", null, "What happened, step by step"));
     root.append(api.make("p", "msg-note", "Grouped by server, in the order the message travelled. Times are those of the server logs."));
@@ -365,7 +366,7 @@
     technical.append(api.make("h3", null, "Technical details"), kv([
       ["Result code", cell(row, "Result code") != null ? cell(row, "Result code") : result && result.code], ["Family", cell(row, "Family") || (result && result.info.label)], ["Status (3.1)", cell(row, "Status (3.1)") || (!data ? cell(row, "Status") : "")],
       ["Counts of the earlier rules", counts[0] == null ? "" : `${api.number(counts[0])} ${Number(counts[0]) === 1 ? "recipient" : "recipients"}, ${api.number(counts[1] || 0)} delivered, ${api.number(counts[2] || 0)} failed`],
-      ["Events", cell(row, "Events")], ["SMTP sessions", cell(row, "SMTP sessions")], ["Last event", cell(row, "Last event") != null ? api.stamp(cell(row, "Last event")) : ""]
+      ["Events", cell(row, "Events")], ["SMTP sessions", cell(row, "SMTP sessions")], ["Last event", cell(row, "Last event") != null ? api.stamp(cell(row, "Last event")) : ""], ["Duration", cell(row, "Duration")]
     ]));
     root.append(technical);
     apply(button);

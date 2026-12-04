@@ -263,7 +263,8 @@ CREATE TRIGGER tr_${table}_hash_update AFTER UPDATE OF message_id ON $table BEGI
 
     It 'rejects newer schemas and incompatible hash metadata without overwriting either' {
         $s = New-SyntheticStore 'newer'
-        try { $s.Exec("UPDATE metadata SET value='15' WHERE key='schema_version';") } finally { $s.Dispose() }
+        $newer = [string]([int][ExchangeLogReport.Store]::SchemaVersion + 1)
+        try { $s.Exec("UPDATE metadata SET value='$newer' WHERE key='schema_version';") } finally { $s.Dispose() }
         foreach ($ro in $true, $false) {
             { [ExchangeLogReport.Store]::new((Join-Path $TestDrive 'newer.db'), $ro, 'test') } | Should -Throw '*newer schema*'
         }
@@ -271,7 +272,7 @@ CREATE TRIGGER tr_${table}_hash_update AFTER UPDATE OF message_id ON $table BEGI
         $db.Open()
         try {
             $c = $db.CreateCommand(); $c.CommandText = "SELECT value FROM metadata WHERE key='schema_version';"
-            $c.ExecuteScalar() | Should -Be '15'
+            $c.ExecuteScalar() | Should -Be $newer
             $c.CommandText = "UPDATE metadata SET value='7' WHERE key='schema_version'; UPDATE metadata SET value='other' WHERE key='message_hash_algorithm';"
             [void]$c.ExecuteNonQuery(); $c.Dispose()
         } finally { $db.Dispose() }

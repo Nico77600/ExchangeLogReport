@@ -173,149 +173,37 @@ namespace ExchangeLogReport
         public string[] Reading = new string[0];
     }
 
-    /// <summary>
-    /// A statement prepared once for the whole collection and run directly on the SQLite handle: binding by index,
-    /// without the per-row parameter lookups of Microsoft.Data.Sqlite (a third of the write time on large collections).
-    /// It runs in the transaction open on the connection.
-    /// </summary>
-    sealed class Prepared : IDisposable
-    {
-        readonly SQLitePCL.sqlite3 _db;
-        readonly SQLitePCL.sqlite3_stmt _stmt;
-        readonly int[] _index;
-
-        public Prepared(Store store, string sql, int parameters)
-        {
-            _db = store.Connection.Handle;
-            int rc = SQLitePCL.raw.sqlite3_prepare_v2(_db, sql, out _stmt);
-            if (rc != SQLitePCL.raw.SQLITE_OK) throw new SqliteException("SQLite: " + SQLitePCL.raw.sqlite3_errmsg(_db).utf8_to_string() + " (" + sql + ")", rc);
-            _index = new int[parameters];
-            for (int i = 0; i < parameters; i++) _index[i] = SQLitePCL.raw.sqlite3_bind_parameter_index(_stmt, "@p" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-
-        public void Use(SqliteTransaction tx) { }
-
-        /// <summary>Rowid of the row the last successful INSERT of the connection created (read right after Run() returned a change).</summary>
-        public long LastRowId { get { return SQLitePCL.raw.sqlite3_last_insert_rowid(_db); } }
-
-        byte[] _utf8 = new byte[4096];
-
-        public void Set(int i, object value)
-        {
-            int k = _index[i];
-            if (value == null || value is DBNull) SQLitePCL.raw.sqlite3_bind_null(_stmt, k);
-            else if (value is string) BindText(k, (string)value);
-            else if (value is byte[]) SQLitePCL.raw.sqlite3_bind_blob(_stmt, k, (byte[])value);
-            else if (value is long) SQLitePCL.raw.sqlite3_bind_int64(_stmt, k, (long)value);
-            else if (value is int) SQLitePCL.raw.sqlite3_bind_int64(_stmt, k, (int)value);
-            else if (value is double) SQLitePCL.raw.sqlite3_bind_double(_stmt, k, (double)value);
-            else if (value is bool) SQLitePCL.raw.sqlite3_bind_int64(_stmt, k, (bool)value ? 1 : 0);
-            else BindText(k, Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture));
-        }
-
-        /// <summary>Text through a reused UTF-8 buffer (SQLite copies it): no array per value.</summary>
-        void BindText(int k, string s)
-        {
-            int max = System.Text.Encoding.UTF8.GetMaxByteCount(s.Length);
-            if (max > _utf8.Length) _utf8 = new byte[Math.Max(max, _utf8.Length * 2)];
-            int n = System.Text.Encoding.UTF8.GetBytes(s, 0, s.Length, _utf8, 0);
-            SQLitePCL.raw.sqlite3_bind_text(_stmt, k, new ReadOnlySpan<byte>(_utf8, 0, n));
-        }
-
-        public void Set(int i, long value) { SQLitePCL.raw.sqlite3_bind_int64(_stmt, _index[i], value); }
-
-        /// <summary>Text already encoded in UTF-8 (SQLite copies it): the same binding as BindText of the string those bytes decode to.</summary>
-        public void SetUtf8(int i, ReadOnlySpan<byte> utf8) { SQLitePCL.raw.sqlite3_bind_text(_stmt, _index[i], utf8); }
-
-        void Check(int rc)
-        {
-            if (rc == SQLitePCL.raw.SQLITE_ROW || rc == SQLitePCL.raw.SQLITE_DONE) return;
-            string message = SQLitePCL.raw.sqlite3_errmsg(_db).utf8_to_string();
-            SQLitePCL.raw.sqlite3_reset(_stmt);
-            throw new SqliteException("SQLite: " + message, rc);
-        }
-
-        /// <summary>Runs the statement; returns the number of rows changed.</summary>
-        public int Run()
-        {
-            int rc = SQLitePCL.raw.sqlite3_step(_stmt);
-            while (rc == SQLitePCL.raw.SQLITE_ROW) rc = SQLitePCL.raw.sqlite3_step(_stmt);
-            Check(rc);
-            int changes = SQLitePCL.raw.sqlite3_changes(_db);
-            SQLitePCL.raw.sqlite3_reset(_stmt);
-            return changes;
-        }
-
-        /// <summary>Runs the statement and returns the integer of the first row (RETURNING id), null without row.</summary>
-        public object Scalar()
-        {
-            int rc = SQLitePCL.raw.sqlite3_step(_stmt);
-            object value = null;
-            if (rc == SQLitePCL.raw.SQLITE_ROW)
-            {
-                if (SQLitePCL.raw.sqlite3_column_type(_stmt, 0) != SQLitePCL.raw.SQLITE_NULL) value = SQLitePCL.raw.sqlite3_column_int64(_stmt, 0);
-                while (rc == SQLitePCL.raw.SQLITE_ROW) rc = SQLitePCL.raw.sqlite3_step(_stmt);
-            }
-            Check(rc);
-            SQLitePCL.raw.sqlite3_reset(_stmt);
-            return value;
-        }
-
-        /// <summary>Steps a query: true with a row to read (Type, Int64, Text, Value), false after the last row (the statement is then reset).</summary>
-        public bool Step()
-        {
-            int rc = SQLitePCL.raw.sqlite3_step(_stmt);
-            if (rc == SQLitePCL.raw.SQLITE_ROW) return true;
-            Check(rc);
-            SQLitePCL.raw.sqlite3_reset(_stmt);
-            return false;
-        }
-
-        /// <summary>Ends a query before its last row (or after a failure while reading it).</summary>
-        public void Reset() { SQLitePCL.raw.sqlite3_reset(_stmt); }
-
-        public int Type(int column) { return SQLitePCL.raw.sqlite3_column_type(_stmt, column); }
-        public long Int64(int column) { return SQLitePCL.raw.sqlite3_column_int64(_stmt, column); }
-        /// <summary>A TEXT column, decoded as Microsoft.Data.Sqlite's GetString does.</summary>
-        public string Text(int column) { return SQLitePCL.raw.sqlite3_column_text(_stmt, column).utf8_to_string(); }
-
-        /// <summary>The value as Microsoft.Data.Sqlite's GetValue gives it, by storage class: long, double, string, byte[], or null for NULL.</summary>
-        public object Value(int column)
-        {
-            switch (Type(column))
-            {
-                case SQLitePCL.raw.SQLITE_INTEGER: return Int64(column);
-                case SQLitePCL.raw.SQLITE_FLOAT: return SQLitePCL.raw.sqlite3_column_double(_stmt, column);
-                case SQLitePCL.raw.SQLITE_TEXT: return Text(column);
-                case SQLitePCL.raw.SQLITE_BLOB: return SQLitePCL.raw.sqlite3_column_blob(_stmt, column).ToArray();
-                default: return null;
-            }
-        }
-
-        public void Dispose() { _stmt.Dispose(); }
-    }
-
     /// <summary>Every statement written by a collection, prepared once.</summary>
     sealed class Writer : IDisposable
     {
         public Prepared InsertEvent, InsertIis, InsertSmtp, InsertFragment, LookupFragment, UpdateAuth, InsertMessage, Usage, Action, Client, SaveFile, Noise;
         public Prepared DirtyMessage, DirtySmtp, LookupFields, InsertFields, ConnectionHour;
         public Prepared SessionInsert, SessionUpdate, SessionStep, SessionRepoint, SessionDelete, IdentityUpsert;
-        public const string UsageColumns = "day,server,user,protocol,mailbox,requests,successes,client_errors,server_errors,bytes_in,bytes_out,total_ms,max_ms,first_ms,last_ms,last_success_ms,last_failure_ms,client_ip,user_agent,slow";
-        /// <summary>The merge of a daily usage row into the stored one (sums, minimum, maximum, the address and client of the later row): every batch, and the SID pass.</summary>
+        public const string UsageColumns = "day,server,user,protocol,mailbox,requests,successes,client_errors,server_errors,bytes_in,bytes_out,total_ms,max_ms,first_ms,last_ms,last_success_ms,last_failure_ms,client_ip,user_agent,slow,client_ms,mailbox_ms";
+        // The address and client (client_ms is the time of their request) and the mailbox (mailbox_ms) of a row are those of its latest request; a row of
+        // an earlier version has no time for them: the last time of the row stands for it. At the same time the smaller ordinal text wins (a missing address
+        // or client last), whatever the order the batches are written. Every assignment reads the values of the row before the update.
+        const string TakeClient = "((excluded.client_ip IS NOT NULL OR excluded.user_agent IS NOT NULL) AND ((client_ip IS NULL AND user_agent IS NULL) OR COALESCE(excluded.client_ms,excluded.last_ms)>COALESCE(client_ms,last_ms) OR " +
+            "(COALESCE(excluded.client_ms,excluded.last_ms)=COALESCE(client_ms,last_ms) AND (COALESCE(excluded.client_ip,x'00'),COALESCE(excluded.user_agent,x'00'))<(COALESCE(client_ip,x'00'),COALESCE(user_agent,x'00')))))";
+        const string TakeMailbox = "(excluded.mailbox IS NOT NULL AND (mailbox IS NULL OR COALESCE(excluded.mailbox_ms,excluded.last_ms)>COALESCE(mailbox_ms,last_ms) OR " +
+            "(COALESCE(excluded.mailbox_ms,excluded.last_ms)=COALESCE(mailbox_ms,last_ms) AND excluded.mailbox<mailbox)))";
+        /// <summary>The merge of a daily usage row into the stored one (sums, minimum, maximum, the address, client and mailbox of the later request): every batch, and the SID pass.</summary>
         public const string UsageMerge = @"
 ON CONFLICT(day,server,user,protocol) DO UPDATE SET
- mailbox=COALESCE(excluded.mailbox,mailbox), requests=requests+excluded.requests, successes=successes+excluded.successes,
+ mailbox=CASE WHEN " + TakeMailbox + @" THEN excluded.mailbox ELSE mailbox END,
+ mailbox_ms=CASE WHEN " + TakeMailbox + @" THEN COALESCE(excluded.mailbox_ms,excluded.last_ms) WHEN mailbox IS NOT NULL AND mailbox_ms IS NULL THEN last_ms ELSE mailbox_ms END,
+ requests=requests+excluded.requests, successes=successes+excluded.successes,
  client_errors=client_errors+excluded.client_errors, server_errors=server_errors+excluded.server_errors, slow=slow+excluded.slow,
  bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out, total_ms=total_ms+excluded.total_ms,
  max_ms=MAX(max_ms,excluded.max_ms), first_ms=MIN(first_ms,excluded.first_ms),
- client_ip=CASE WHEN excluded.client_ip IS NULL THEN client_ip WHEN client_ip IS NULL OR excluded.last_ms>=last_ms THEN excluded.client_ip ELSE client_ip END,
- user_agent=CASE WHEN excluded.user_agent IS NULL THEN user_agent WHEN user_agent IS NULL OR excluded.last_ms>=last_ms THEN excluded.user_agent ELSE user_agent END,
+ client_ip=CASE WHEN " + TakeClient + @" THEN excluded.client_ip ELSE client_ip END,
+ user_agent=CASE WHEN " + TakeClient + @" THEN excluded.user_agent ELSE user_agent END,
+ client_ms=CASE WHEN " + TakeClient + @" THEN COALESCE(excluded.client_ms,excluded.last_ms) WHEN (client_ip IS NOT NULL OR user_agent IS NOT NULL) AND client_ms IS NULL THEN last_ms ELSE client_ms END,
  last_ms=MAX(last_ms,excluded.last_ms), last_success_ms=MAX(last_success_ms,excluded.last_success_ms),
  last_failure_ms=MAX(last_failure_ms,excluded.last_failure_ms);";
         public const string SessionColumns = "skey,day,start_ms,end_ms,user,protocol,mailbox,client_ip,user_agent,device_id,device_type,software,client_mode,front_ends,back_ends," +
             "requests,successes,failures,slow,first_success_ms,last_success_ms,first_failure_ms,last_failure_ms,total_ms,max_ms,bytes_in,bytes_out,actions,statuses," +
-            "first_error,last_error,backend,connections,updated_ms,auth_modes";
+            "first_error,last_error,backend,connections,updated_ms,auth_modes,field_ms";
         readonly List<Prepared> _all = new List<Prepared>();
 
         static string Values(int n) { return string.Join(",", Enumerable.Range(0, n).Select(i => "@p" + i.ToString(System.Globalization.CultureInfo.InvariantCulture))); }
@@ -338,14 +226,14 @@ ON CONFLICT(day,server,user,protocol) DO UPDATE SET
             DirtySmtp = Add(store, "INSERT OR IGNORE INTO message_rollup_dirty(kind,identity,msg_hash) VALUES('smtp',CAST(@p0 AS TEXT),NULL);", 1);
             ConnectionHour = Add(store, "INSERT INTO smtp_connection_hour(hour_ms,server,direction,role,connector,tls,outcome,n) VALUES(" + Values(8) + ") ON CONFLICT(hour_ms,server,direction,role,connector,tls,outcome) DO UPDATE SET n=n+excluded.n;", 8);
             Usage = Add(store, @"INSERT INTO access_usage(" + UsageColumns + @")
-VALUES(" + Values(20) + ")" + UsageMerge, 20);
+VALUES(" + Values(22) + ")" + UsageMerge, 22);
             Action = Add(store, @"INSERT INTO access_action(day,server,protocol,action,requests,failures,slow,total_ms,max_ms) VALUES(" + Values(9) + @")
 ON CONFLICT(day,server,protocol,action) DO UPDATE SET requests=requests+excluded.requests, failures=failures+excluded.failures, slow=slow+excluded.slow,
  total_ms=total_ms+excluded.total_ms, max_ms=MAX(max_ms,excluded.max_ms);", 9);
             Client = Add(store, @"INSERT INTO access_client(day,user,protocol,client_ip,user_agent,device_id,device_type,requests,failures,first_ms,last_ms,servers,auth_type) VALUES(" + Values(13) + @")
 ON CONFLICT(day,user,protocol,client_ip,user_agent,device_id,auth_type) DO UPDATE SET requests=requests+excluded.requests, failures=failures+excluded.failures,
  device_type=COALESCE(excluded.device_type,device_type), first_ms=MIN(first_ms,excluded.first_ms), last_ms=MAX(last_ms,excluded.last_ms),
- servers=CASE WHEN servers IS NULL THEN excluded.servers WHEN instr(','||servers||',', ','||excluded.servers||',') > 0 THEN servers ELSE servers||','||excluded.servers END;", 13);
+ servers=CASE WHEN servers IS NULL THEN excluded.servers WHEN instr(','||servers||',', ','||excluded.servers||',') > 0 THEN servers ELSE exl_server_list(servers,excluded.servers) END;", 13);
             // Schema 10: the '#Fields' text lives once in source_fields; the row keeps its id (the old fields column stays NULL).
             LookupFields = Add(store, "SELECT id FROM source_fields WHERE text=@p0;", 1);
             InsertFields = Add(store, "INSERT INTO source_fields(text) VALUES(@p0) ON CONFLICT(text) DO UPDATE SET text=excluded.text RETURNING id;", 1);
@@ -1060,6 +948,7 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
                 c = new ParseContext(w.Job.Kind, length - start, _lists)
                 {
                     Work = w, Result = result, Server = w.Job.Server, Role = w.Job.Role, Path = w.Path, Fields = fields, StartOffset = start,
+                    Straddle = !result.Reset && w.State.Straddle != null ? new HashSet<string>(w.State.Straddle, StringComparer.Ordinal) : null,
                     LastWriteMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(), Split = memo.Split, Memo = memo, Days = memo.Days, ConnectionsCountedTo = counted, ConnectionsCountedToMs = countedMs,
                     SpoolFolder = System.IO.Path.GetDirectoryName(_store.FilePath)
                 };
@@ -1582,6 +1471,14 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
             }
         }
 
+        static bool StraddleSame(string[] a, string[] b)
+        {
+            if (a == null || b == null) return a == null && b == null;
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
+            return true;
+        }
+
         void ApplyFileRecords(ParsedFile p, CollectionRun run)
         {
             var w = p.Work;
@@ -1663,6 +1560,10 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
             state.CountedTo = c.ConnectionsCountedTo > p.NewOffset ? c.ConnectionsCountedTo : 0;
             state.CountedToMs = state.CountedTo > 0 ? c.ConnectionsCountedToMs : 0;
             if (state.CountedTo != w.State.CountedTo || state.CountedToMs != w.State.CountedToMs) _store.SaveCountedTo(state.Id, state.CountedTo, state.CountedToMs, _batch.Tx);
+            state.Straddle = c.StraddleOut;
+            if (!StraddleSame(state.Straddle, w.State.Straddle)) _store.SaveStraddle(state.Id, state.Straddle, _batch.Tx);
+            if (c.StraddleDropped > 0)
+                lock (run.Lock) run.LogLines.Add("WARN|" + job.Server + " " + w.Path + ": " + c.StraddleDropped.ToString(System.Globalization.CultureInfo.InvariantCulture) + " session(s) that end after a session that is still open were not remembered (the limit is " + SmtpStraddleCap.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): their last lines may be counted again by the next read.");
             state.LastWriteMs = new DateTimeOffset(w.LastWriteUtc).ToUnixTimeMilliseconds();
             state.Lines += r.Lines; state.Kept += r.Kept; state.Noise += r.Noise;
             if (r.FirstMs > 0 && (state.FirstMs == 0 || r.FirstMs < state.FirstMs)) state.FirstMs = r.FirstMs;
@@ -1778,7 +1679,7 @@ WHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_
             foreach (var pair in _batch.PendingFiles)
             {
                 var state = pair.Key; var saved = pair.Value;
-                state.Id = saved.Id; state.Offset = saved.Offset; state.Size = saved.Size; state.Fields = saved.Fields; state.CountedTo = saved.CountedTo; state.CountedToMs = saved.CountedToMs;
+                state.Id = saved.Id; state.Offset = saved.Offset; state.Size = saved.Size; state.Fields = saved.Fields; state.CountedTo = saved.CountedTo; state.CountedToMs = saved.CountedToMs; state.Straddle = saved.Straddle;
                 state.LastWriteMs = saved.LastWriteMs; state.FirstMs = saved.FirstMs; state.LastMs = saved.LastMs;
                 state.Lines = saved.Lines; state.Kept = saved.Kept; state.Noise = saved.Noise;
             }

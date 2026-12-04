@@ -93,7 +93,7 @@ Describe 'Public workflow contracts' {
         $product.visibility | Should -BeExactly 'public'
         $product.status | Should -BeExactly 'release'
         $product.name | Should -BeExactly 'ExchangeLogReport'
-        $product.version | Should -BeExactly '3.2.0'
+        $product.version | Should -BeExactly '3.3.0'
     }
 
     It 'declares the actual package runtime and existing validation paths without inventing required checks' {
@@ -337,6 +337,7 @@ Describe 'Public workflow contracts' {
         }
         $python = Get-Command python -ErrorAction Stop
         $test = @'
+import base64
 import hashlib
 import io
 import json
@@ -358,10 +359,18 @@ verify = namespace["verify_bundle"]
 
 signature = b"\r\n# SIG # Begin signature block\r\n# synthetic\r\n# SIG # End signature block\r\n"
 SCRIPTS = ["Invoke-ExchangeLogReport.ps1", "Database-Storage.ps1", "ExchangeLogReport.psm1", "ExchangeLogReport.psd1",
-           "src/Test-PackageIntegrity.ps1", "src/Get-ExlExchangeSettings.ps1"]
+           "src/Test-PackageIntegrity.ps1", "src/Get-ExlExchangeSettings.ps1", "Start-Setup.ps1", "src/Setup.Config.ps1", "src/Setup.Model.ps1", "src/Setup.Gui.ps1"]
 PAGE = "templates/Report.template.html"
 MAIN = "templates/Report.template.js"
+ENGINE = "engine/ExchangeLogReport.Engine.dll"
+RECORD = "engine/ExchangeLogReport.Engine.json"
+# A signed image and the same image unsigned: the vectors that the two implementations of the strip share.
+images = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["vectors"][0]
+SIGNED_IMAGE = base64.b64decode(images["image"])
+UNSIGNED_IMAGE = base64.b64decode(images["unsigned"])
 base = {
+    ENGINE: SIGNED_IMAGE,
+    RECORD: b"{}",
     PAGE: b'<script>var t;</script>%%CHUNKS%%<script id="report-meta" type="application/json">%%META%%</script><script>\n%%SCRIPT%%</script>',
     MAIN: b"console.log('synthetic');",
     "src/Engine.Serve.cs": b"// synthetic source placeholder",
@@ -442,6 +451,12 @@ unbound_page = dict(base, **{PAGE: b"<script>var t;</script>%%CHUNKS%%%%META%%"}
 closing_script = dict(base, **{MAIN: b"document.write('</SCRIPT>');"})
 other_attribute = dict(base, **{PAGE: b'<script>var t;</script>%%CHUNKS%%<script id="report-meta" type="application/json">%%META%%</script><script defer>\n%%SCRIPT%%</script>'})
 generated_cache = dict(base, **{"bin/poisoned.dll": b"synthetic cache"})
+no_engine = {name: data for name, data in base.items() if name != ENGINE}
+no_record = {name: data for name, data in base.items() if name != RECORD}
+unsigned_engine = dict(base, **{ENGINE: UNSIGNED_IMAGE})
+text_engine = dict(base, **{ENGINE: b"MZ not an image"})
+truncated_table = dict(base, **{ENGINE: SIGNED_IMAGE[:-8]})
+trailing_data = dict(base, **{ENGINE: SIGNED_IMAGE + bytes(8)})
 old_host = dict(base, **{"host/ExchangeLogReportAngular.exe": b"removed host"})
 retired_web = dict(base, **{"web/index.html": b"<app-root></app-root>"})
 cases = [
@@ -450,6 +465,7 @@ cases = [
     make_zip(missing_script), make_zip(missing_page), make_zip(unbound_page), make_zip(closing_script), make_zip(other_attribute),
     make_zip(unsigned_manifest=True), make_zip(wrong_signer=True), make_zip(unix_inventory=True),
     make_zip(generated_cache), make_zip(unsigned_script=True), make_zip(wrong_version=True), make_zip(old_host), make_zip(retired_web),
+    make_zip(no_engine), make_zip(no_record), make_zip(unsigned_engine), make_zip(text_engine), make_zip(truncated_table), make_zip(trailing_data),
 ]
 for number, fixture in enumerate(cases):
     try:
@@ -463,9 +479,9 @@ except SystemExit:
     pass
 else:
     raise AssertionError("Wrong release version was accepted")
-print("3 complete bundles accepted; 20 incomplete, tampered, unsigned, unsafe, noncanonical, state-polluted, retired-folder or wrong-version bundles rejected; no network or disk fixtures")
+print("3 complete bundles accepted; 26 incomplete, tampered, unsigned, unsafe, noncanonical, state-polluted, retired-folder, engine-less or wrong-version bundles rejected; no network or disk fixtures")
 '@
-        $output = & $python.Source -c $test (Join-Path $script:Workflows 'attest-release.yml') 2>&1
+        $output = & $python.Source -c $test (Join-Path $script:Workflows 'attest-release.yml') (Join-Path $script:Root 'tests\support\PeStripVectors.json') 2>&1
         $LASTEXITCODE | Should -Be 0 -Because ($output -join "`n")
     }
 }

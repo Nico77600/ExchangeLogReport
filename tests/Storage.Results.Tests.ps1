@@ -25,7 +25,7 @@ BeforeAll {
 
     # One message of each family: delivered, delivered and failed, delayed, received at the end of the logs, an SMTP-only message that was sent, one that was
     # refused, and the mail refused without a Message-ID.
-    function New-Fixture([string]$Name, [ValidateSet(13, 14)][int]$Schema = 14) {
+    function New-Fixture([string]$Name, [ValidateSet(13, 15)][int]$Schema = 15) {
         $path = Join-Path $work ($Name + '.sqlite')
         $store = [ExchangeLogReport.Store]::new($path, $false, 'synthetic-preserved-tool')
         try {
@@ -82,7 +82,7 @@ INSERT INTO smtp_transaction(id,time_ms,end_ms,server,direction,session_id,messa
         $map
     }
     $script:Source13 = New-Fixture 'source13' -Schema 13
-    $script:Source14 = New-Fixture 'source14'
+    $script:Source15 = New-Fixture 'source14'
 }
 
 AfterAll {
@@ -107,9 +107,9 @@ Describe 'Storage tool and message results' {
         $m['<ok@example.invalid>'].Marks | Should -Be 0
     }
 
-    It 'gives the copy of a schema-13 database the same results as the schema-14 database of the same logs' {
+    It 'gives the copy of a schema-13 database the same results as the schema-15 database of the same logs' {
         $a = Read-Results (Copy-Storage $script:Source13 'migrated13b' @('--migrate')).Destination
-        $b = Read-Results $script:Source14
+        $b = Read-Results $script:Source15
         $a.Count | Should -Be $b.Count
         foreach ($k in $b.Keys) {
             $a[$k].Family | Should -Be $b[$k].Family -Because $k
@@ -128,7 +128,7 @@ Describe 'Storage tool and message results' {
         @{ Case = 'the refused mail given another code'; Sql = "UPDATE message_rollup SET result=701 WHERE kind=1" }
     ) {
         $source = Join-Path $script:Work ('tampered-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.sqlite')
-        Copy-Item -LiteralPath $script:Source14 -Destination $source
+        Copy-Item -LiteralPath $script:Source15 -Destination $source
         $store = [ExchangeLogReport.Store]::new($source, $false, 'synthetic')
         try { $store.Exec($Sql); $store.Exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;') } finally { $store.Dispose() }
         $r = Copy-Storage $source 'tampered' @()
@@ -137,8 +137,8 @@ Describe 'Storage tool and message results' {
         Test-Path -LiteralPath $r.Destination | Should -BeFalse
     }
 
-    It 'copies a schema-14 database whose results are right' {
-        $r = Copy-Storage $script:Source14 'plain14' @()
+    It 'copies a schema-15 database whose results are right' {
+        $r = Copy-Storage $script:Source15 'plain15' @()
         $r.Code | Should -Be 0 -Because $r.Error
         $r.Json.verification.derivedRollups.validated | Should -BeTrue
     }

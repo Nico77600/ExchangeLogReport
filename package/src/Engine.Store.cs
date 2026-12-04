@@ -21,7 +21,7 @@
 //    smtp_auth_fragment typed evidence of SMTP sessions (AUTH, identity, proxy), kept with the transactions that use it
 //    message_event    message tracking events of real messages
 //  The derived and history tables of schema 14 (hourly SMTP connection, TLS and mail statistics, queue and connectivity history, Discover
-//  snapshots) are described in Engine.Schema14.cs.
+//  snapshots) are described in Engine.Schema14.cs, those of schema 15 (sizes, performance counters, client requests per hour, server profile) in Engine.Schema15.cs.
 //  Raw log lines are never stored: only the normalised fields above.
 // =============================================================================
 using System;
@@ -41,6 +41,8 @@ namespace ExchangeLogReport
         public long Offset, Size, LastWriteMs, FirstMs, LastMs, Lines, Kept, Noise;
         /// <summary>SMTP files: the sessions that start before this offset of the file and no later than this time were counted by an earlier read (the file shrank or was replaced and is read again); 0: none.</summary>
         public long CountedTo, CountedToMs;
+        /// <summary>SMTP files: the ids of the sessions that the last read counted whole and whose last lines the next read reads again (it starts at the first session still open); null: none.</summary>
+        public string[] Straddle;
 
         /// <summary>Copy of a known state for the path used now (its stored path is kept in the database).</summary>
         public FileState CopyFor(string path)
@@ -61,7 +63,7 @@ namespace ExchangeLogReport
     public sealed class PurgeResult
     {
         public long Usage, Events, IisStatus, Smtp, Transcripts, AuthFragments, Messages, Runs, Files, Sessions, Actions, Clients, Identities;
-        /// <summary>Rows removed from the hourly statistics, the queue history and the transport episodes (PurgeSchema14).</summary>
+        /// <summary>Rows removed from the hourly statistics, the queue history, the transport episodes, the counters and the sizes (PurgeSchema14, PurgeSchema15).</summary>
         public long Statistics;
         public double DeleteSeconds, VacuumSeconds, OptimizeSeconds;
         public long Total { get { return Usage + Events + IisStatus + Smtp + Messages + Sessions + Actions + Clients + Statistics; } }
@@ -77,7 +79,7 @@ namespace ExchangeLogReport
 
     public sealed partial class Store : IDisposable
     {
-        public const string SchemaVersion = "14";
+        public const string SchemaVersion = "15";
         public const string MessageHashAlgorithm = "fnv1a64-utf8-v1";
         /// <summary>SQLite page cache of a collection, in KB (set before opening the store; 256 MB by default).</summary>
         public static int CacheKilobytes = 262144;
@@ -231,6 +233,17 @@ namespace ExchangeLogReport
             // Schema 11: the SMTP client key (peer) of a transaction, a pure function of its remote_ep. Used by the migration and the verification;
             // the collector computes the same value in C# (Identity.RemoteHost).
             _db.CreateFunction<string, string>("exl_remote_host", Identity.RemoteHost, isDeterministic: true);
+            // The servers of an access_client row: the union of two comma lists, in ordinal order.
+            _db.CreateFunction<string, string, string>("exl_server_list", ServerList, isDeterministic: true);
+        }
+
+        /// <summary>The servers of two comma lists, each once, in ordinal order (the stored order of access_client.servers).</summary>
+        internal static string ServerList(string a, string b)
+        {
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var list in new[] { a, b })
+                if (list != null) foreach (var name in list.Split(',')) if (name.Length > 0) names.Add(name);
+            return names.Count == 0 ? null : string.Join(",", names);
         }
 
         void VerifyHashMetadata()
@@ -408,6 +421,7 @@ CREATE INDEX IF NOT EXISTS ix_identity_user ON identity_map(user);
             EnsureServeShape12();
             MigrateSchema13();
             MigrateSchema14();
+            MigrateSchema15();
         }
 
         static readonly string[][] SmtpAuthColumns = {
@@ -784,6 +798,15 @@ CREATE INDEX IF NOT EXISTS ix_identity_user ON identity_map(user);
                     if (parts.Length == 2 && long.TryParse(r.GetString(0).Substring(13), nr, inv, out id) && long.TryParse(parts[0], nr, inv, out to) && long.TryParse(parts[1], nr, inv, out ms)) counted[id] = new[] { to, ms };
                 }
             if (counted.Count > 0) foreach (var f in d.Values) { long[] to; if (counted.TryGetValue(f.Id, out to)) { f.CountedTo = to[0]; f.CountedToMs = to[1]; } }
+            var straddle = new Dictionary<long, string[]>();
+            using (var c = Command("SELECT key,value FROM metadata WHERE key LIKE 'smtp_straddle:%';"))
+            using (var r = c.ExecuteReader())
+                while (r.Read())
+                {
+                    long id;
+                    if (long.TryParse(r.GetString(0).Substring(14), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out id)) straddle[id] = r.GetString(1).Split('\n');
+                }
+            if (straddle.Count > 0) foreach (var f in d.Values) { string[] ids; if (straddle.TryGetValue(f.Id, out ids)) f.Straddle = ids; }
             return d;
         }
 
@@ -816,6 +839,18 @@ SELECT id FROM source_file WHERE server=@s AND kind=@k AND file_key=@fk;", tx))
             {
                 c.Parameters.AddWithValue("@k", key);
                 if (offset > 0) c.Parameters.AddWithValue("@v", offset.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";" + ms.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                c.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>Keeps (ids given) or forgets (null) the sessions that an SMTP file read counted whole and whose last lines the next read reads again.</summary>
+        public void SaveStraddle(long fileId, string[] ids, SqliteTransaction tx)
+        {
+            string key = "smtp_straddle:" + fileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using (var c = Command(ids != null ? "INSERT INTO metadata(key,value) VALUES(@k,@v) ON CONFLICT(key) DO UPDATE SET value=excluded.value;" : "DELETE FROM metadata WHERE key=@k;", tx))
+            {
+                c.Parameters.AddWithValue("@k", key);
+                if (ids != null) c.Parameters.AddWithValue("@v", string.Join("\n", ids));
                 c.ExecuteNonQuery();
             }
         }
@@ -914,7 +949,8 @@ ON CONFLICT(run_id,server,kind,reason) DO UPDATE SET lines=lines+excluded.lines;
                 // The whole hours before the cutoff hold no row any more; the hour cut by the cutoff was queued by the delete triggers.
                 Delete("DELETE FROM mail_flow_hour WHERE hour_ms < @h;", "@h", FloorHour(retentionCutoffMs), tx);
                 PurgeSchema14(retentionCutoffMs, queueDetailCutoffMs, queueCutoffMs, tx);
-                p.Statistics = LastSchema14Purged;
+                PurgeSchema15(retentionCutoffMs, queueDetailCutoffMs, queueCutoffMs, tx);
+                p.Statistics = LastSchema14Purged + LastSchema15Purged;
                 // The delete triggers queued the buckets of the removed transactions (a bucket cut by the cutoff is recomputed from what remains).
                 ReconcileSmtpClients(tx);
                 ReconcileMailFlow(tx);

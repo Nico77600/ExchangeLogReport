@@ -1,0 +1,3441 @@
+{
+  "recordVersion": 1,
+  "sqliteVersion": "3.54.1",
+  "fixture": {
+    "rows": {
+      "access_event": 189,
+      "access_usage": 656,
+      "client_session": 2187,
+      "message_event": 5218,
+      "message_rollup": 2304,
+      "queue_stat_5m": 4416,
+      "smtp_client_hour": 349,
+      "smtp_transaction": 807
+    }
+  },
+  "window": {
+    "server": "PLAN01",
+    "user": "contoso\\user00001"
+  },
+  "diagnostics": [
+    {
+      "name": "smtp-clients",
+      "plan": [
+        "[discover hour] SEARCH h USING COVERING INDEX ix_smtp_client_hour (hour_ms=?)",
+        "[discover edge] SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "[discover unknown] SEARCH e USING INDEX ix_smtp_unknown_peer (time_ms>? AND time_ms<?)",
+        "[aggregate hours] SEARCH h USING PRIMARY KEY (client_id=? AND hour_ms>? AND hour_ms<?)",
+        "[aggregate edges] SEARCH e USING INDEX ix_smtp_client (client_id=?)",
+        "[rows] MULTI-INDEX OR | INDEX 1 | SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | INDEX 2 | SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "[hours] SEARCH h USING INDEX ix_smtp_client_hour (hour_ms>? AND hour_ms<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT)"
+      ]
+    },
+    {
+      "name": "smtp-clients-server",
+      "plan": [
+        "[discover hour] SEARCH h USING COVERING INDEX ix_smtp_client_hour (hour_ms=?) | SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+        "[discover edge] SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "[discover unknown] SEARCH e USING INDEX ix_smtp_unknown_peer (time_ms>? AND time_ms<?)",
+        "[aggregate hours] SEARCH h USING PRIMARY KEY (client_id=? AND hour_ms>? AND hour_ms<?)",
+        "[aggregate edges] SEARCH e USING INDEX ix_smtp_client (client_id=?)",
+        "[rows] MULTI-INDEX OR | INDEX 1 | SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | INDEX 2 | SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "[hours] SEARCH h USING INDEX ix_smtp_client_hour (hour_ms>? AND hour_ms<?) | SEARCH c USING INTEGER PRIMARY KEY (rowid=?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT) | USE TEMP B-TREE FOR sum(DISTINCT)"
+      ]
+    },
+    {
+      "name": "smtp-clients-user",
+      "plan": [
+        "[newest] SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR LAST TERM OF ORDER BY",
+        "[complete] SEARCH e USING INDEX ix_smtp_client (client_id=? AND time_ms>? AND time_ms<?)",
+        "[rows] SCAN e"
+      ]
+    },
+    {
+      "name": "overview",
+      "plan": [
+        "CO-ROUTINE (subquery-3)",
+        "COMPOUND QUERY",
+        "LEFT-MOST SUBQUERY",
+        "SEARCH e USING COVERING INDEX ix_msg_flow (time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "USE TEMP B-TREE FOR count(DISTINCT)",
+        "UNION ALL",
+        "SEARCH e USING COVERING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "UNION ALL",
+        "SEARCH e USING COVERING INDEX ix_event_resolution (time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "SCAN (subquery-3)",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "name": "overview-server-user",
+      "plan": [
+        "CO-ROUTINE (subquery-3)",
+        "COMPOUND QUERY",
+        "LEFT-MOST SUBQUERY",
+        "SEARCH e USING INDEX ix_msg_flow (time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "USE TEMP B-TREE FOR count(DISTINCT)",
+        "UNION ALL",
+        "SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "UNION ALL",
+        "SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "SCAN (subquery-3)",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "name": "message-list",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "SEARCH e USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 2",
+        "SEARCH e USING INDEX ix_smtp_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 3",
+        "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
+        "USE TEMP B-TREE FOR LAST TERM OF ORDER BY"
+      ]
+    },
+    {
+      "name": "message-list-delivered",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_status_last (status=? AND member_last_ms>? AND member_last_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "SEARCH e USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 2",
+        "SEARCH e USING INDEX ix_smtp_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 3",
+        "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
+        "USE TEMP B-TREE FOR LAST TERM OF ORDER BY"
+      ]
+    },
+    {
+      "name": "message-list-server-user",
+      "plan": [
+        "Bounded latest-candidate probe: 256",
+        "MATERIALIZE candidates",
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "USE TEMP B-TREE FOR LAST TERM OF ORDER BY",
+        "SCAN r",
+        "CORRELATED SCALAR SUBQUERY 2",
+        "SEARCH e USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 3",
+        "SEARCH e USING INDEX ix_smtp_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 4",
+        "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
+        "Exact source-membership set when the bounded probe is insufficient",
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "LIST SUBQUERY 2",
+        "COMPOUND QUERY",
+        "LEFT-MOST SUBQUERY",
+        "SEARCH e USING INDEX ix_msg_flow (time_ms>? AND time_ms<?)",
+        "CREATE BLOOM FILTER",
+        "UNION ALL",
+        "SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "CREATE BLOOM FILTER",
+        "LIST SUBQUERY 3",
+        "SEARCH e USING INDEX ix_smtp_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "CREATE BLOOM FILTER",
+        "USE TEMP B-TREE FOR LAST TERM OF ORDER BY"
+      ]
+    },
+    {
+      "name": "report-datasets",
+      "plan": [
+        "SELECT COUNT(DISTINCT user) FROM access_usage WHERE day >= @d0 AND day <= @d1; => USE TEMP B-TREE FOR count(DISTINCT) | SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)",
+        "SELECT COUNT(*) FROM (SELECT 1 FROM access_action WHERE day >= @d0 AND day <= @d1 GROUP BY protocol, action); => CO-ROUTINE (subquery-1) | SEARCH access_action USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | SCAN (subquery-1)",
+        "SELECT e.time_ms,e.server,e.protocol,e.user,e.outcome,e.recovered_ms FROM access_event e INDEXED BY ix_event_resolution WHERE e.time_ms>=@a AND e.time_ms<@b AND e.outcome NOT IN('Success','Slow') AND COALESCE(e.recovered_ms,0)<=0; => SEARCH e USING COVERING INDEX ix_event_resolution (time_ms>? AND time_ms<?)",
+        "SELECT user, protocol, day, last_success_ms FROM access_usage INDEXED BY ix_usage_day_success WHERE day >= @d0 AND day <= @d1 AND last_success_ms > 0; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)",
+        "SELECT server, COUNT(DISTINCT user), SUM(requests), SUM(client_errors+server_errors), MIN(first_ms), MAX(last_ms), COUNT(DISTINCT day) FROM access_usage WHERE day >= @d0 AND day <= @d1 GROUP BY server; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT server, protocol, SUM(requests), SUM(client_errors+server_errors) FROM access_usage WHERE day >= @d0 AND day <= @d1 GROUP BY server, protocol ORDER BY 3 DESC; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT day, server, COUNT(DISTINCT user), SUM(requests), SUM(client_errors+server_errors) FROM access_usage WHERE day >= @d0 AND day <= @d1 GROUP BY day, server; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT MIN(server COLLATE BINARY), SUM(deliveries), SUM(failures), MIN(tracking_first_ms), MAX(tracking_last_ms), SUM(smtp_in), SUM(smtp_out), SUM(smtp_rejected), MIN(smtp_first_ms), MAX(smtp_last_ms) FROM mail_flow_hour WHERE hour_ms>=@a AND hour_ms<@b GROUP BY server; => SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT hour_ms, server, messages, smtp_in, smtp_out FROM mail_flow_hour WHERE hour_ms>=@a AND hour_ms<@b; => SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)",
+        "SELECT e.server, e.direction, e.status, COUNT(*) FROM smtp_transaction e INDEXED BY ix_smtp_flow WHERE e.time_ms>=@a AND e.time_ms<@b GROUP BY e.server, e.direction, e.status; => SEARCH e USING COVERING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.time_ms/3600000, e.server, e.direction, COUNT(*) FROM smtp_transaction e INDEXED BY ix_smtp_flow WHERE e.time_ms>=@a AND e.time_ms<@b GROUP BY 1, 2, 3; => SEARCH e USING COVERING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.server, SUM(e.event_id='DELIVER'), SUM(e.event_id IN('FAIL','DSN')), MIN(e.time_ms), MAX(e.time_ms) FROM message_event e INDEXED BY ix_msg_flow WHERE e.time_ms>=@a AND e.time_ms<@b GROUP BY e.server COLLATE NOCASE; => SEARCH e USING COVERING INDEX ix_msg_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.time_ms/3600000, e.server, COUNT(DISTINCT COALESCE(e.message_id, e.internal_id)) FROM message_event e INDEXED BY ix_msg_flow WHERE e.time_ms>=@a AND e.time_ms<@b GROUP BY 1, e.server COLLATE NOCASE; => SEARCH e USING COVERING INDEX ix_msg_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT e.server, MIN(e.time_ms), MAX(e.time_ms) FROM smtp_transaction e INDEXED BY ix_smtp_flow WHERE e.time_ms>=@a AND e.time_ms<@b GROUP BY e.server; => SEARCH e USING COVERING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT r.servers, COUNT(*) FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@a AND r.member_last_ms<@b AND r.member_first_ms>=@a AND r.kind=0 AND r.events_count>0 GROUP BY r.servers; => SEARCH r USING COVERING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT r.identity, r.msg_hash FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@a AND r.member_last_ms<@ab AND r.member_first_ms<@a AND r.kind=0 AND r.events_count>0; => SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "SELECT r.identity, r.msg_hash FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@b AND r.member_last_ms<@bb AND r.member_first_ms<@b AND r.kind=0 AND r.events_count>0; => SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "SELECT DISTINCT e.server FROM message_event e INDEXED BY ix_msg_identity_time WHERE e.msg_hash=@h AND e.time_ms>=@a AND e.time_ms<@b AND e.message_id=@m COLLATE BINARY; => SEARCH e USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR DISTINCT",
+        "SELECT MIN(e.server), COUNT(DISTINCT e.internal_id) FROM message_event e INDEXED BY ix_msg_noid_flow WHERE e.message_id IS NULL AND e.time_ms>=@a AND e.time_ms<@b AND NOT EXISTS(SELECT 1 FROM message_event x INDEXED BY ix_msg_identity_time WHERE x.msg_hash=exl_msg_hash(e.internal_id) AND x.time_ms>=@a AND x.time_ms<@b AND x.message_id=e.internal_id COLLATE BINARY AND x.server=e.server COLLATE NOCASE) GROUP BY e.server COLLATE NOCASE; => SEARCH e USING INDEX ix_msg_noid_flow (time_ms>? AND time_ms<?) | CORRELATED SCALAR SUBQUERY 1 | SEARCH x USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT e.time_ms,e.server,e.protocol,e.user,e.outcome,e.recovered_ms FROM access_event e INDEXED BY ix_event_resolution WHERE e.time_ms>=@a AND e.time_ms<@b AND e.outcome NOT IN('Success','Slow') AND COALESCE(e.recovered_ms,0)<=0; => SEARCH e USING COVERING INDEX ix_event_resolution (time_ms>? AND time_ms<?)",
+        "SELECT user, protocol, day, last_success_ms FROM access_usage INDEXED BY ix_usage_day_success WHERE day >= @d0 AND day <= @d1 AND last_success_ms > 0; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)",
+        "SELECT user, group_concat(DISTINCT auth_type) FROM access_client WHERE day >= @d0 AND day <= @d1 GROUP BY user; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT user, client_ip, user_agent FROM (SELECT user, client_ip, user_agent, ROW_NUMBER() OVER (PARTITION BY user ORDER BY last_ms DESC) AS rn FROM access_usage WHERE day >= @d0 AND day <= @d1) WHERE rn = 1; => CO-ROUTINE (subquery-1) | CO-ROUTINE (subquery-3) | SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR ORDER BY | SCAN (subquery-3) | SCAN (subquery-1)",
+        "SELECT user, protocol, user_agent, device_type, SUM(requests) FROM access_client WHERE day >= @d0 AND day <= @d1 GROUP BY user, protocol, user_agent, device_type; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, user_agent, SUM(requests) FROM access_usage WHERE day >= @d0 AND day <= @d1 GROUP BY user, user_agent; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, MAX(mailbox), SUM(requests), SUM(client_errors+server_errors), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT server), group_concat(DISTINCT protocol), COUNT(DISTINCT day) FROM access_usage WHERE day >= @d0 AND day <= @d1 GROUP BY user ORDER BY SUM(requests) DESC; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT e.time_ms,e.server,e.protocol,e.user,e.outcome,e.recovered_ms FROM access_event e INDEXED BY ix_event_user WHERE e.user=@eu AND e.time_ms>=@a AND e.time_ms<@b AND e.outcome NOT IN('Success','Slow') AND COALESCE(e.recovered_ms,0)<=0; => SEARCH e USING INDEX ix_event_user (user=? AND time_ms>? AND time_ms<?)",
+        "SELECT user, protocol, day, last_success_ms FROM access_usage INDEXED BY ix_usage_day_success WHERE day >= @d0 AND day <= @d1 AND last_success_ms > 0; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)",
+        "SELECT user, protocol, user_agent, device_id, MAX(device_type), group_concat(DISTINCT client_ip), group_concat(DISTINCT servers), SUM(requests), SUM(failures), COUNT(DISTINCT day), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT auth_type), MAX(software) FROM access_client INDEXED BY ix_client_user WHERE user=@eu AND day >= @d0 AND day <= @d1 GROUP BY user, protocol, user_agent, device_id, CASE WHEN device_id<>'' THEN '' ELSE client_ip END ORDER BY user, SUM(requests) DESC, protocol, user_agent, device_id, client_ip; => SEARCH access_client USING INDEX ix_client_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT sid,user,status,names,hints,lines,first_ms,last_ms FROM identity_map WHERE user=@eu ORDER BY sid; => SEARCH identity_map USING INDEX ix_identity_user (user=?)",
+        "SELECT sid,user,status,names,hints,lines,first_ms,last_ms FROM identity_map WHERE sid=@eu; => SEARCH identity_map USING PRIMARY KEY (sid=?)",
+        "SELECT user, group_concat(DISTINCT auth_type) FROM access_client INDEXED BY ix_client_user WHERE user=@eu AND day >= @d0 AND day <= @d1 GROUP BY user; => SEARCH access_client USING COVERING INDEX ix_client_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT user, client_ip, user_agent FROM (SELECT user, client_ip, user_agent, ROW_NUMBER() OVER (PARTITION BY user ORDER BY last_ms DESC) AS rn FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1) WHERE rn = 1; => CO-ROUTINE (subquery-1) | CO-ROUTINE (subquery-3) | SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR LAST TERM OF ORDER BY | SCAN (subquery-3) | SCAN (subquery-1)",
+        "SELECT user, protocol, user_agent, device_type, SUM(requests) FROM access_client INDEXED BY ix_client_user WHERE user=@eu AND day >= @d0 AND day <= @d1 GROUP BY user, protocol, user_agent, device_type; => SEARCH access_client USING INDEX ix_client_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, user_agent, SUM(requests) FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1 GROUP BY user, user_agent; => SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, protocol, SUM(requests), SUM(client_errors+server_errors), MAX(last_ms), group_concat(DISTINCT server) FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1 GROUP BY user, protocol ORDER BY 3 DESC; => SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT user, MAX(mailbox), SUM(requests), SUM(client_errors+server_errors), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT server), group_concat(DISTINCT protocol), COUNT(DISTINCT day) FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1 GROUP BY user ORDER BY SUM(requests) DESC; => SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT protocol, SUM(requests) FROM access_action WHERE day >= @d0 AND day <= @d1 GROUP BY protocol; => SEARCH access_action USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT protocol, action, SUM(requests), SUM(failures), SUM(slow), SUM(total_ms), MAX(max_ms), group_concat(DISTINCT server) FROM access_action WHERE day >= @d0 AND day <= @d1 GROUP BY protocol, action ORDER BY protocol, SUM(requests) DESC, action; => SEARCH access_action USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT protocol, auth_type, COUNT(DISTINCT user), COUNT(DISTINCT user||char(10)||user_agent||char(10)||device_id), COUNT(DISTINCT nullif(device_id,'')), SUM(requests), SUM(failures), MIN(first_ms), MAX(last_ms), COUNT(DISTINCT day), group_concat(DISTINCT servers) FROM access_client WHERE day >= @d0 AND day <= @d1 GROUP BY protocol, auth_type ORDER BY protocol, auth_type; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT protocol, auth_type, user, user_agent, device_id, MAX(device_type), SUM(requests), SUM(failures), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT servers) FROM access_client WHERE day >= @d0 AND day <= @d1 AND protocol=@ap COLLATE NOCASE GROUP BY protocol, auth_type, user, user_agent, device_id ORDER BY protocol, auth_type, user, user_agent, device_id; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT protocol, auth_type, day FROM access_client WHERE day >= @d0 AND day <= @d1 AND protocol=@ap COLLATE NOCASE GROUP BY protocol, auth_type, day; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_time LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms>=@f AND e.time_ms<@t AND e.outcome<>'Success' ORDER BY e.time_ms DESC,e.id DESC LIMIT @limit; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_time LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms>=@f AND e.time_ms<@t AND e.time_ms>=@of AND e.time_ms<@ot AND (e.time_ms,e.id)<(@ck,@cid) AND e.outcome<>'Success' ORDER BY e.time_ms DESC,e.id DESC LIMIT @limit OFFSET @skip; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_user LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.user=@eu AND e.time_ms>=@f AND e.time_ms<@t AND e.request_id=@rid ORDER BY e.time_ms,e.id LIMIT 100; => SEARCH e USING INDEX ix_event_user (user=? AND time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_time LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms>=@f AND e.time_ms<@t AND e.request_id=@rid ORDER BY e.time_ms,e.id LIMIT 100; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT COALESCE(MAX(last_success_ms),0) FROM access_usage INDEXED BY ix_usage_day_success WHERE day=@ld AND user=@lu AND protocol=@lp; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day=? AND user=? AND protocol=?)"
+      ]
+    },
+    {
+      "name": "report-datasets-server-user",
+      "plan": [
+        "SELECT COUNT(DISTINCT user) FROM access_usage WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\'); => USE TEMP B-TREE FOR count(DISTINCT) | SEARCH access_usage USING PRIMARY KEY (day>? AND day<?)",
+        "SELECT COUNT(*) FROM (SELECT 1 FROM access_action WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE GROUP BY protocol, action); => CO-ROUTINE (subquery-1) | SEARCH access_action USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | SCAN (subquery-1)",
+        "SELECT e.time_ms,e.server,e.protocol,e.user,e.outcome,e.recovered_ms FROM access_event e INDEXED BY ix_event_resolution WHERE e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.user LIKE @u ESCAPE '\\' OR e.mailbox LIKE @u ESCAPE '\\') AND e.outcome NOT IN('Success','Slow') AND COALESCE(e.recovered_ms,0)<=0; => SEARCH e USING INDEX ix_event_resolution (time_ms>? AND time_ms<?)",
+        "SELECT user, protocol, day, last_success_ms FROM access_usage INDEXED BY ix_usage_day_success WHERE day >= @d0 AND day <= @d1 AND last_success_ms > 0; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)",
+        "SELECT server, COUNT(DISTINCT user), SUM(requests), SUM(client_errors+server_errors), MIN(first_ms), MAX(last_ms), COUNT(DISTINCT day) FROM access_usage WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY server; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT server, protocol, SUM(requests), SUM(client_errors+server_errors) FROM access_usage WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY server, protocol ORDER BY 3 DESC; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT day, server, COUNT(DISTINCT user), SUM(requests), SUM(client_errors+server_errors) FROM access_usage WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY day, server; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT e.server, e.direction, e.status, COUNT(*) FROM smtp_transaction e INDEXED BY ix_smtp_flow WHERE e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.mail_from LIKE @u ESCAPE '\\' OR e.rcpts LIKE @u ESCAPE '\\' OR e.auth_user LIKE @u ESCAPE '\\') GROUP BY e.server, e.direction, e.status; => SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.time_ms/3600000, e.server, e.direction, COUNT(*) FROM smtp_transaction e INDEXED BY ix_smtp_flow WHERE e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.mail_from LIKE @u ESCAPE '\\' OR e.rcpts LIKE @u ESCAPE '\\' OR e.auth_user LIKE @u ESCAPE '\\') GROUP BY 1, 2, 3; => SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.server, SUM(e.event_id='DELIVER'), SUM(e.event_id IN('FAIL','DSN')), MIN(e.time_ms), MAX(e.time_ms), COUNT(DISTINCT COALESCE(e.message_id, e.internal_id)) FROM message_event e INDEXED BY ix_msg_flow WHERE e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.sender LIKE @u ESCAPE '\\' OR e.recipients LIKE @u ESCAPE '\\') GROUP BY e.server COLLATE NOCASE; => SEARCH e USING INDEX ix_msg_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT e.time_ms/3600000, e.server, COUNT(DISTINCT COALESCE(e.message_id, e.internal_id)) FROM message_event e INDEXED BY ix_msg_flow WHERE e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.sender LIKE @u ESCAPE '\\' OR e.recipients LIKE @u ESCAPE '\\') GROUP BY 1, e.server COLLATE NOCASE; => SEARCH e USING INDEX ix_msg_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR count(DISTINCT)",
+        "SELECT e.server, MIN(e.time_ms), MAX(e.time_ms) FROM smtp_transaction e INDEXED BY ix_smtp_flow WHERE e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.mail_from LIKE @u ESCAPE '\\' OR e.rcpts LIKE @u ESCAPE '\\' OR e.auth_user LIKE @u ESCAPE '\\') GROUP BY e.server; => SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.time_ms,e.server,e.protocol,e.user,e.outcome,e.recovered_ms FROM access_event e INDEXED BY ix_event_resolution WHERE e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.user LIKE @u ESCAPE '\\' OR e.mailbox LIKE @u ESCAPE '\\') AND e.outcome NOT IN('Success','Slow') AND COALESCE(e.recovered_ms,0)<=0; => SEARCH e USING INDEX ix_event_resolution (time_ms>? AND time_ms<?)",
+        "SELECT user, protocol, day, last_success_ms FROM access_usage INDEXED BY ix_usage_day_success WHERE day >= @d0 AND day <= @d1 AND last_success_ms > 0; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)",
+        "SELECT user, group_concat(DISTINCT auth_type) FROM access_client WHERE day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 AND user LIKE @u ESCAPE '\\' GROUP BY user; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT user, client_ip, user_agent FROM (SELECT user, client_ip, user_agent, ROW_NUMBER() OVER (PARTITION BY user ORDER BY last_ms DESC) AS rn FROM access_usage WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\')) WHERE rn = 1; => CO-ROUTINE (subquery-1) | CO-ROUTINE (subquery-3) | SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR ORDER BY | SCAN (subquery-3) | SCAN (subquery-1)",
+        "SELECT user, protocol, user_agent, device_type, SUM(requests) FROM access_client WHERE day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 AND user LIKE @u ESCAPE '\\' GROUP BY user, protocol, user_agent, device_type; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, user_agent, SUM(requests) FROM access_usage WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY user, user_agent; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, MAX(mailbox), SUM(requests), SUM(client_errors+server_errors), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT server), group_concat(DISTINCT protocol), COUNT(DISTINCT day) FROM access_usage WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY user ORDER BY SUM(requests) DESC; => SEARCH access_usage USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT e.time_ms,e.server,e.protocol,e.user,e.outcome,e.recovered_ms FROM access_event e INDEXED BY ix_event_user WHERE e.user=@eu AND e.time_ms>=@a AND e.time_ms<@b AND e.server=@s COLLATE NOCASE AND (e.user LIKE @u ESCAPE '\\' OR e.mailbox LIKE @u ESCAPE '\\') AND e.outcome NOT IN('Success','Slow') AND COALESCE(e.recovered_ms,0)<=0; => SEARCH e USING INDEX ix_event_user (user=? AND time_ms>? AND time_ms<?)",
+        "SELECT user, protocol, day, last_success_ms FROM access_usage INDEXED BY ix_usage_day_success WHERE day >= @d0 AND day <= @d1 AND last_success_ms > 0; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)",
+        "SELECT user, protocol, user_agent, device_id, MAX(device_type), group_concat(DISTINCT client_ip), group_concat(DISTINCT servers), SUM(requests), SUM(failures), COUNT(DISTINCT day), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT auth_type), MAX(software) FROM access_client INDEXED BY ix_client_user WHERE user=@eu AND day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 GROUP BY user, protocol, user_agent, device_id, CASE WHEN device_id<>'' THEN '' ELSE client_ip END ORDER BY user, SUM(requests) DESC, protocol, user_agent, device_id, client_ip; => SEARCH access_client USING INDEX ix_client_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT sid,user,status,names,hints,lines,first_ms,last_ms FROM identity_map WHERE user=@eu ORDER BY sid; => SEARCH identity_map USING INDEX ix_identity_user (user=?)",
+        "SELECT sid,user,status,names,hints,lines,first_ms,last_ms FROM identity_map WHERE sid=@eu; => SEARCH identity_map USING PRIMARY KEY (sid=?)",
+        "SELECT user, group_concat(DISTINCT auth_type) FROM access_client INDEXED BY ix_client_user WHERE user=@eu AND day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 GROUP BY user; => SEARCH access_client USING INDEX ix_client_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT user, client_ip, user_agent FROM (SELECT user, client_ip, user_agent, ROW_NUMBER() OVER (PARTITION BY user ORDER BY last_ms DESC) AS rn FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\')) WHERE rn = 1; => CO-ROUTINE (subquery-1) | CO-ROUTINE (subquery-3) | SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR LAST TERM OF ORDER BY | SCAN (subquery-3) | SCAN (subquery-1)",
+        "SELECT user, protocol, user_agent, device_type, SUM(requests) FROM access_client INDEXED BY ix_client_user WHERE user=@eu AND day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 GROUP BY user, protocol, user_agent, device_type; => SEARCH access_client USING INDEX ix_client_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, user_agent, SUM(requests) FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY user, user_agent; => SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT user, protocol, SUM(requests), SUM(client_errors+server_errors), MAX(last_ms), group_concat(DISTINCT server) FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY user, protocol ORDER BY 3 DESC; => SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT user, MAX(mailbox), SUM(requests), SUM(client_errors+server_errors), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT server), group_concat(DISTINCT protocol), COUNT(DISTINCT day) FROM access_usage INDEXED BY ix_usage_user WHERE user=@eu AND day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE AND (user LIKE @u ESCAPE '\\' OR mailbox LIKE @u ESCAPE '\\') GROUP BY user ORDER BY SUM(requests) DESC; => SEARCH access_usage USING INDEX ix_usage_user (user=? AND day>? AND day<?) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT protocol, SUM(requests) FROM access_action WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE GROUP BY protocol; => SEARCH access_action USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT protocol, action, SUM(requests), SUM(failures), SUM(slow), SUM(total_ms), MAX(max_ms), group_concat(DISTINCT server) FROM access_action WHERE day >= @d0 AND day <= @d1 AND server=@s COLLATE NOCASE GROUP BY protocol, action ORDER BY protocol, SUM(requests) DESC, action; => SEARCH access_action USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT) | USE TEMP B-TREE FOR ORDER BY",
+        "SELECT protocol, auth_type, COUNT(DISTINCT user), COUNT(DISTINCT user||char(10)||user_agent||char(10)||device_id), COUNT(DISTINCT nullif(device_id,'')), SUM(requests), SUM(failures), MIN(first_ms), MAX(last_ms), COUNT(DISTINCT day), group_concat(DISTINCT servers) FROM access_client WHERE day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 AND user LIKE @u ESCAPE '\\' GROUP BY protocol, auth_type ORDER BY protocol, auth_type; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR count(DISTINCT) | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT protocol, auth_type, user, user_agent, device_id, MAX(device_type), SUM(requests), SUM(failures), MIN(first_ms), MAX(last_ms), group_concat(DISTINCT servers) FROM access_client WHERE day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 AND user LIKE @u ESCAPE '\\' AND protocol=@ap COLLATE NOCASE GROUP BY protocol, auth_type, user, user_agent, device_id ORDER BY protocol, auth_type, user, user_agent, device_id; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR group_concat(DISTINCT)",
+        "SELECT protocol, auth_type, day FROM access_client WHERE day >= @d0 AND day <= @d1 AND instr(','||lower(COALESCE(servers,''))||',',','||lower(@s)||',')>0 AND user LIKE @u ESCAPE '\\' AND protocol=@ap COLLATE NOCASE GROUP BY protocol, auth_type, day; => SEARCH access_client USING PRIMARY KEY (day>? AND day<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_time LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms>=@f AND e.time_ms<@t AND e.server=@s COLLATE NOCASE AND (e.user LIKE @u ESCAPE '\\' OR e.mailbox LIKE @u ESCAPE '\\') ORDER BY e.time_ms DESC,e.id DESC LIMIT @limit; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_time LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms>=@f AND e.time_ms<@t AND e.time_ms>=@of AND e.time_ms<@ot AND (e.time_ms,e.id)<(@ck,@cid) AND e.server=@s COLLATE NOCASE AND (e.user LIKE @u ESCAPE '\\' OR e.mailbox LIKE @u ESCAPE '\\') ORDER BY e.time_ms DESC,e.id DESC LIMIT @limit OFFSET @skip; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_user LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.user=@eu AND e.time_ms>=@f AND e.time_ms<@t AND e.request_id=@rid ORDER BY e.time_ms,e.id LIMIT 100; => SEARCH e USING INDEX ix_event_user (user=? AND time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_time LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms>=@f AND e.time_ms<@t AND e.request_id=@rid ORDER BY e.time_ms,e.id LIMIT 100; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT COALESCE(MAX(last_success_ms),0) FROM access_usage INDEXED BY ix_usage_day_success WHERE day=@ld AND user=@lu AND protocol=@lp; => SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day=? AND user=? AND protocol=?)"
+      ]
+    },
+    {
+      "name": "keyset-messages",
+      "plan": [
+        "SELECT r.member_last_ms,r.id,COALESCE(r.first_ms,r.member_first_ms),COALESCE(r.last_ms,r.member_last_ms),r.status,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,r.direction,r.servers,r.events,r.smtp_count,r.identity,r.kind,r.events_count,r.family,r.result,r.sendings,r.marks,r.defers FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms<=@ck AND (r.member_last_ms,r.id)<(@ck,@cid) AND r.member_last_ms>=@f AND r.member_last_ms<@tb AND r.member_first_ms<@t AND (r.kind=1 OR r.events_count>0) AND CASE WHEN r.member_first_ms>=@f AND r.member_last_ms<@t THEN 1 ELSE ((r.kind=0 AND (EXISTS(SELECT 1 FROM message_event e WHERE e.msg_hash=r.msg_hash AND e.message_id=r.identity COLLATE BINARY AND e.time_ms>=@f AND e.time_ms<@t) OR EXISTS(SELECT 1 FROM smtp_transaction e WHERE e.msg_hash=r.msg_hash AND e.message_id=r.identity COLLATE BINARY AND e.time_ms>=@f AND e.time_ms<@t))) OR (r.kind=1 AND EXISTS(SELECT 1 FROM smtp_transaction e WHERE e.id=CAST(r.identity AS INTEGER) AND e.time_ms>=@f AND e.time_ms<@t))) END ORDER BY r.member_last_ms DESC,r.id DESC LIMIT @limit; => SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?) | CORRELATED SCALAR SUBQUERY 1 | SEARCH e USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?) | CORRELATED SCALAR SUBQUERY 2 | SEARCH e USING INDEX ix_smtp_identity_time (msg_hash=? AND time_ms>? AND time_ms<?) | CORRELATED SCALAR SUBQUERY 3 | SEARCH e USING INTEGER PRIMARY KEY (rowid=?) | USE TEMP B-TREE FOR LAST TERM OF ORDER BY",
+        "SELECT (r.member_last_ms/@b)*@b,COUNT(*) FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms<=@ck AND (r.member_last_ms,r.id)<(@ck,@cid) AND r.member_last_ms>=@f AND r.member_last_ms<@tb AND r.member_first_ms<@t AND (r.kind=1 OR r.events_count>0) AND CASE WHEN r.member_first_ms>=@f AND r.member_last_ms<@t THEN 1 ELSE ((r.kind=0 AND (EXISTS(SELECT 1 FROM message_event e WHERE e.msg_hash=r.msg_hash AND e.message_id=r.identity COLLATE BINARY AND e.time_ms>=@f AND e.time_ms<@t) OR EXISTS(SELECT 1 FROM smtp_transaction e WHERE e.msg_hash=r.msg_hash AND e.message_id=r.identity COLLATE BINARY AND e.time_ms>=@f AND e.time_ms<@t))) OR (r.kind=1 AND EXISTS(SELECT 1 FROM smtp_transaction e WHERE e.id=CAST(r.identity AS INTEGER) AND e.time_ms>=@f AND e.time_ms<@t))) END GROUP BY 1; => SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?) | CORRELATED SCALAR SUBQUERY 1 | SEARCH e USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?) | CORRELATED SCALAR SUBQUERY 2 | SEARCH e USING INDEX ix_smtp_identity_time (msg_hash=? AND time_ms>? AND time_ms<?) | CORRELATED SCALAR SUBQUERY 3 | SEARCH e USING INTEGER PRIMARY KEY (rowid=?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT r.member_last_ms FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms<=@pk AND (r.member_last_ms,r.id)<(@pk,@pid) AND r.member_last_ms>=@f AND r.member_last_ms<@tb AND r.member_first_ms<@t AND (r.kind=1 OR r.events_count>0) ORDER BY r.member_last_ms DESC LIMIT 1 OFFSET 19999; => SEARCH r USING COVERING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)"
+      ]
+    },
+    {
+      "name": "keyset-sessions",
+      "plan": [
+        "SELECT c.start_ms,c.id,c.start_ms,c.end_ms,c.user,c.protocol,c.mailbox,c.client_ip,c.user_agent,c.device_id,c.device_type,c.software,c.client_mode,c.front_ends,c.back_ends,c.requests,c.successes,c.failures,c.slow,c.first_success_ms,c.last_success_ms,c.first_failure_ms,c.last_failure_ms,c.total_ms,c.max_ms,c.actions,c.first_error,c.last_error,c.backend,c.connections,c.auth_modes,(CASE WHEN (c.failures+COALESCE(CAST(CASE WHEN instr(c.backend,'|')>0 THEN substr(c.backend,1,instr(c.backend,'|')-1) ELSE c.backend END AS INTEGER),0))=0 THEN (CASE WHEN c.slow>0 THEN 'OK (slow)' ELSE 'OK' END) WHEN c.successes=0 THEN 'Failed' WHEN c.last_failure_ms>=c.last_success_ms THEN 'Failed at end' WHEN (c.failures+COALESCE(CAST(CASE WHEN instr(c.backend,'|')>0 THEN substr(c.backend,1,instr(c.backend,'|')-1) ELSE c.backend END AS INTEGER),0))>=3 AND c.last_failure_ms-c.first_failure_ms>1800000 AND c.first_failure_ms>c.first_success_ms THEN 'Intermittent errors' ELSE 'Recovered' END) FROM client_session c INDEXED BY ix_session_time WHERE c.start_ms<=@ck AND (c.start_ms,c.id)<(@ck,@cid) AND c.start_ms<@t AND c.start_ms>=@sf AND c.end_ms>=@f ORDER BY c.start_ms DESC,c.id DESC LIMIT @limit; => SEARCH c USING INDEX ix_session_time (start_ms>? AND start_ms<?) | USE TEMP B-TREE FOR LAST TERM OF ORDER BY",
+        "SELECT (c.start_ms/@b)*@b,COUNT(*) FROM client_session c INDEXED BY ix_session_time WHERE c.start_ms<=@ck AND (c.start_ms,c.id)<(@ck,@cid) AND c.start_ms<@t AND c.start_ms>=@sf AND c.end_ms>=@f GROUP BY 1; => SEARCH c USING COVERING INDEX ix_session_time (start_ms>? AND start_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT c.start_ms FROM client_session c INDEXED BY ix_session_time WHERE c.start_ms<=@pk AND (c.start_ms,c.id)<(@pk,@pid) AND c.start_ms<@t AND c.start_ms>=@sf AND c.end_ms>=@f ORDER BY c.start_ms DESC LIMIT 1 OFFSET 19999; => SEARCH c USING COVERING INDEX ix_session_time (start_ms>? AND start_ms<?)"
+      ]
+    },
+    {
+      "name": "keyset-issues",
+      "plan": [
+        "SELECT e.time_ms,e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_time LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms<=@ck AND (e.time_ms,e.id)<(@ck,@cid) AND e.time_ms>=@f AND e.time_ms<@t AND e.outcome<>'Success' ORDER BY e.time_ms DESC,e.id DESC LIMIT @limit; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT (e.time_ms/@b)*@b,COUNT(*) FROM access_event e INDEXED BY ix_event_time WHERE e.time_ms<=@ck AND (e.time_ms,e.id)<(@ck,@cid) AND e.time_ms>=@f AND e.time_ms<@t AND e.outcome<>'Success' GROUP BY 1; => SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.time_ms FROM access_event e INDEXED BY ix_event_time WHERE e.time_ms<=@pk AND (e.time_ms,e.id)<(@pk,@pid) AND e.time_ms>=@f AND e.time_ms<@t ORDER BY e.time_ms DESC LIMIT 1 OFFSET 19999; => SEARCH e USING COVERING INDEX ix_event_time (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "name": "keyset-sessions-user",
+      "plan": [
+        "SELECT c.start_ms,c.id,c.start_ms,c.end_ms,c.user,c.protocol,c.mailbox,c.client_ip,c.user_agent,c.device_id,c.device_type,c.software,c.client_mode,c.front_ends,c.back_ends,c.requests,c.successes,c.failures,c.slow,c.first_success_ms,c.last_success_ms,c.first_failure_ms,c.last_failure_ms,c.total_ms,c.max_ms,c.actions,c.first_error,c.last_error,c.backend,c.connections,c.auth_modes,(CASE WHEN (c.failures+COALESCE(CAST(CASE WHEN instr(c.backend,'|')>0 THEN substr(c.backend,1,instr(c.backend,'|')-1) ELSE c.backend END AS INTEGER),0))=0 THEN (CASE WHEN c.slow>0 THEN 'OK (slow)' ELSE 'OK' END) WHEN c.successes=0 THEN 'Failed' WHEN c.last_failure_ms>=c.last_success_ms THEN 'Failed at end' WHEN (c.failures+COALESCE(CAST(CASE WHEN instr(c.backend,'|')>0 THEN substr(c.backend,1,instr(c.backend,'|')-1) ELSE c.backend END AS INTEGER),0))>=3 AND c.last_failure_ms-c.first_failure_ms>1800000 AND c.first_failure_ms>c.first_success_ms THEN 'Intermittent errors' ELSE 'Recovered' END) FROM client_session c INDEXED BY ix_session_user WHERE c.start_ms<@t AND c.start_ms>=@sf AND c.end_ms>=@f AND c.user IN(@mu0) ORDER BY c.start_ms DESC,c.id DESC LIMIT @limit; => SEARCH c USING INDEX ix_session_user (user=? AND start_ms>? AND start_ms<?)",
+        "SELECT (c.start_ms/@b)*@b,COUNT(*) FROM client_session c INDEXED BY ix_session_user WHERE c.start_ms<@t AND c.start_ms>=@sf AND c.end_ms>=@f AND c.user IN(@mu0) GROUP BY 1; => SEARCH c USING INDEX ix_session_user (user=? AND start_ms>? AND start_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT c.start_ms FROM client_session c INDEXED BY ix_session_time WHERE c.start_ms<=@pk AND (c.start_ms,c.id)<(@pk,@pid) AND c.start_ms<@t AND c.start_ms>=@sf AND c.end_ms>=@f ORDER BY c.start_ms DESC LIMIT 1 OFFSET 19999; => SEARCH c USING COVERING INDEX ix_session_time (start_ms>? AND start_ms<?)"
+      ]
+    },
+    {
+      "name": "keyset-issues-user",
+      "plan": [
+        "SELECT e.time_ms,e.id,e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e INDEXED BY ix_event_user LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms>=@f AND e.time_ms<@t AND e.outcome<>'Success' AND e.user IN(@mu0) ORDER BY e.time_ms DESC,e.id DESC LIMIT @limit; => SEARCH e USING INDEX ix_event_user (user=? AND time_ms>? AND time_ms<?) | SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN",
+        "SELECT (e.time_ms/@b)*@b,COUNT(*) FROM access_event e INDEXED BY ix_event_user WHERE e.time_ms>=@f AND e.time_ms<@t AND e.outcome<>'Success' AND e.user IN(@mu0) GROUP BY 1; => SEARCH e USING INDEX ix_event_user (user=? AND time_ms>? AND time_ms<?) | USE TEMP B-TREE FOR GROUP BY",
+        "SELECT e.time_ms FROM access_event e INDEXED BY ix_event_time WHERE e.time_ms<=@pk AND (e.time_ms,e.id)<(@pk,@pid) AND e.time_ms>=@f AND e.time_ms<@t ORDER BY e.time_ms DESC LIMIT 1 OFFSET 19999; => SEARCH e USING COVERING INDEX ix_event_time (time_ms>? AND time_ms<?)"
+      ]
+    }
+  ],
+  "statements": [
+    {
+      "id": "007627e128f1",
+      "sql": "SELECT MIN(s COLLATE BINARY),SUM(t),SUM(d),SUM(fl),SUM(m),MIN(tf),MAX(tl),SUM(si),SUM(so),SUM(sr),MIN(sf),MAX(sl) FROM (SELECT MIN(e.server) s,COUNT(*) t,COALESCE(SUM(e.event_id='DELIVER'),0) d,COALESCE(SUM(e.event_id IN('FAIL','DSN')),0) fl,COUNT(DISTINCT COALESCE(e.message_id,e.internal_id)) m,MIN(e.time_ms) tf,MAX(e.time_ms) tl,0 si,0 so,0 sr,NULL sf,NULL sl FROM message_event e INDEXED BY ix_msg_flow WHERE e.time_ms>=@h AND e.time_ms<@h+3600000 AND (e.time_ms-((e.time_ms%3600000+3600000)%3600000))=@h AND e.server=@s COLLATE NOCASE UNION ALL SELECT MIN(e.server) s,0 t,0 d,0 fl,0 m,NULL tf,NULL tl,COALESCE(SUM(e.direction='Receive'),0) si,COALESCE(SUM(e.direction<>'Receive'),0) so,COALESCE(SUM(e.status='Rejected'),0) sr,MIN(e.time_ms) sf,MAX(e.time_ms) sl FROM smtp_transaction e INDEXED BY ix_smtp_flow WHERE e.time_ms>=@h AND e.time_ms<@h+3600000 AND (e.time_ms-((e.time_ms%3600000+3600000)%3600000))=@h AND e.server=@s COLLATE NOCASE);",
+      "plan": [
+        "CO-ROUTINE (subquery-2)",
+        "  COMPOUND QUERY",
+        "    LEFT-MOST SUBQUERY",
+        "      USE TEMP B-TREE FOR count(DISTINCT)",
+        "      SEARCH e USING COVERING INDEX ix_msg_flow (time_ms>? AND time_ms<?)",
+        "    UNION ALL",
+        "      SEARCH e USING COVERING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)",
+        "SCAN (subquery-2)"
+      ]
+    },
+    {
+      "id": "009e0671afd5",
+      "sql": "SELECT COALESCE(MAX(taken_ms), 0) FROM discover_snapshot;",
+      "plan": [
+        "SEARCH discover_snapshot USING COVERING INDEX sqlite_autoindex_discover_snapshot_1"
+      ]
+    },
+    {
+      "id": "011066a3fc97",
+      "sql": "SELECT time_ms,end_ms,server,mail_from,rcpts,status,direction FROM smtp_transaction WHERE msg_hash=@p0 AND message_id=@p1 COLLATE BINARY ORDER BY time_ms,id LIMIT 1;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "01198e1351f1",
+      "sql": "SELECT EXISTS(SELECT 1 FROM access_usage WHERE user=@x) OR EXISTS(SELECT 1 FROM client_session WHERE user=@x) OR EXISTS(SELECT 1 FROM access_client WHERE user=@x) OR EXISTS(SELECT 1 FROM access_event WHERE user=@x);",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH access_usage USING COVERING INDEX ix_usage_user (user=?)",
+        "SCALAR SUBQUERY 2",
+        "  SEARCH client_session USING COVERING INDEX ix_session_user (user=?)",
+        "SCALAR SUBQUERY 3",
+        "  SEARCH access_client USING COVERING INDEX ix_client_user (user=?)",
+        "SCALAR SUBQUERY 4",
+        "  SEARCH access_event USING COVERING INDEX ix_event_user (user=?)"
+      ]
+    },
+    {
+      "id": "012a426c710a",
+      "sql": "SELECT client_id,hour_ms FROM smtp_client_dirty ORDER BY client_id,hour_ms LIMIT 4096;",
+      "plan": [
+        "SCAN smtp_client_dirty"
+      ]
+    },
+    {
+      "id": "02655eb85b9b",
+      "sql": "UPDATE smtp_auth_fragment SET conflicted=1, conflict_positions=@p WHERE id=@id;",
+      "plan": [
+        "SEARCH smtp_auth_fragment USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "0284d253e2f1",
+      "sql": "SELECT time_ms,end_ms,server,mail_from,rcpts,status,direction FROM smtp_transaction WHERE msg_hash=@p0 AND message_id=@p1 COLLATE BINARY ORDER BY time_ms DESC,id DESC LIMIT 1;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "02a60bf09510",
+      "sql": "SELECT COALESCE(MAX(end_ms-start_ms),0) FROM client_session INDEXED BY ix_session_time;",
+      "plan": [
+        "SEARCH client_session USING COVERING INDEX ix_session_time"
+      ]
+    },
+    {
+      "id": "04f90bc7566b",
+      "sql": "SELECT COUNT(*),COALESCE(MAX(id),0) FROM message_rollup;",
+      "plan": [
+        "SCAN message_rollup USING COVERING INDEX sqlite_autoindex_message_rollup_1"
+      ]
+    },
+    {
+      "id": "05b1103404b1",
+      "sql": "SELECT since_ms, role, functions FROM server_profile WHERE server=@s ORDER BY since_ms DESC LIMIT 1;",
+      "plan": [
+        "SEARCH server_profile USING PRIMARY KEY (server=?)"
+      ]
+    },
+    {
+      "id": "0614fca99687",
+      "sql": "SELECT value FROM metadata WHERE key='message_hash_algorithm';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "06dca2101591",
+      "sql": "DELETE FROM iis_status WHERE time_ms < @t;",
+      "plan": [
+        "SCAN iis_status"
+      ]
+    },
+    {
+      "id": "0710f64cf3c1",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT DISTINCT 'message',message_id,msg_hash FROM message_event WHERE event_id='SENDEXTERNAL' AND message_id IS NOT NULL;",
+      "plan": [
+        "SCAN message_event USING INDEX ix_msg_flow",
+        "USE TEMP B-TREE FOR DISTINCT"
+      ]
+    },
+    {
+      "id": "072122c0b034",
+      "sql": "DELETE FROM smtp_transaction WHERE time_ms < @t;",
+      "plan": [
+        "SEARCH smtp_transaction USING COVERING INDEX ix_smtp_flow (time_ms<?)"
+      ]
+    },
+    {
+      "id": "073b59f48a43",
+      "sql": "UPDATE source_file SET file_key=@fk WHERE server=@s AND kind=@k AND path=@p AND file_key IS NULL\r\n  AND NOT EXISTS (SELECT 1 FROM source_file WHERE server=@s AND kind=@k AND file_key=@fk);",
+      "plan": [
+        "SEARCH source_file USING INDEX sqlite_autoindex_source_file_1 (server=? AND kind=? AND path=?)",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH source_file USING COVERING INDEX ux_source_file_key (server=? AND kind=? AND file_key=?)"
+      ]
+    },
+    {
+      "id": "07c513c3251b",
+      "sql": "SELECT COUNT(*) FROM smtp_transaction WHERE client_id IS NULL AND exl_remote_host(remote_ep) IS NOT NULL;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_client (client_id=?)"
+      ]
+    },
+    {
+      "id": "088975a7f3ae",
+      "sql": "SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_map';",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "08cb237d8e61",
+      "sql": "SELECT substr(key,17) FROM metadata WHERE key LIKE 'counters_newest:%' ORDER BY key;",
+      "plan": [
+        "SCAN metadata USING COVERING INDEX sqlite_autoindex_metadata_1"
+      ]
+    },
+    {
+      "id": "09bfc04487e7",
+      "sql": "SELECT r.id,r.kind,r.identity,r.msg_hash,r.first_ms,r.last_ms,r.member_first_ms,r.member_last_ms,s.text,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,d.text,v.text,x.text,r.events_count,r.smtp_count FROM message_rollup r LEFT JOIN message_rollup_value s ON s.id=r.status LEFT JOIN message_rollup_value d ON d.id=r.direction LEFT JOIN message_rollup_value v ON v.id=r.servers LEFT JOIN message_rollup_value x ON x.id=r.events",
+      "plan": [
+        "SCAN r",
+        "SEARCH s USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH v USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH x USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "0a53a383472d",
+      "sql": "SELECT message_id,msg_hash,time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality,recipient_status,related_recipient,connector,server_host,server_ip FROM message_event NOT INDEXED ORDER BY message_id COLLATE BINARY,time_ms,id;",
+      "plan": [
+        "SCAN message_event",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "0ab4c48f851e",
+      "sql": "DELETE FROM mail_flow_dirty WHERE hour_ms=@h AND server=@s;",
+      "plan": [
+        "SEARCH mail_flow_dirty USING PRIMARY KEY (hour_ms=? AND server=?)"
+      ]
+    },
+    {
+      "id": "0b5baf45b85b",
+      "sql": "SELECT COUNT(*) FROM pragma_table_info('message_rollup') WHERE name IN('family','result','sendings','marks');",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "0ca981f63a2f",
+      "sql": "SELECT e.server,COALESCE(e.connector,''),e.direction,COUNT(DISTINCT e.session_id) FROM smtp_transaction e WHERE e.time_ms>=@a AND e.time_ms<@b AND e.status IN('Accepted','Sent') AND e.session_id IS NOT NULL",
+      "plan": [
+        "USE TEMP B-TREE FOR count(DISTINCT)",
+        "SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "0d765bb34548",
+      "sql": "SELECT bucket_ms,n,sum,max FROM queue_stat_5m WHERE server=@s AND metric=@m AND source=@src AND bucket_ms>=@a AND bucket_ms<@b ORDER BY bucket_ms;",
+      "plan": [
+        "SEARCH queue_stat_5m USING PRIMARY KEY (bucket_ms>? AND bucket_ms<?)"
+      ]
+    },
+    {
+      "id": "0ed29cfad280",
+      "sql": "SELECT 'message' AS kind,message_id COLLATE BINARY AS identity,msg_hash FROM message_event WHERE message_id IS NOT NULL\r\nUNION SELECT 'message',message_id COLLATE BINARY,msg_hash FROM smtp_transaction WHERE message_id IS NOT NULL\r\nUNION SELECT 'smtp',CAST(id AS TEXT),NULL FROM smtp_transaction WHERE message_id IS NULL AND direction='Receive' AND (status IS NULL OR status<>'Accepted') ORDER BY kind COLLATE BINARY,identity COLLATE BINARY;",
+      "plan": [
+        "CO-ROUTINE (subquery-3)",
+        "  MERGE (UNION)",
+        "    LEFT",
+        "      MERGE (UNION)",
+        "        LEFT",
+        "          SCAN message_event",
+        "          USE TEMP B-TREE FOR ORDER BY",
+        "        RIGHT",
+        "          SCAN smtp_transaction",
+        "          USE TEMP B-TREE FOR ORDER BY",
+        "    RIGHT",
+        "      SCAN smtp_transaction",
+        "      USE TEMP B-TREE FOR ORDER BY",
+        "SCAN (subquery-3)",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "0f5707700707",
+      "sql": "SELECT c.id,c.server,c.direction,c.role,c.connector,c.remote_host,c.helo,c.account FROM json_each(@ids) j JOIN smtp_client c ON c.id=j.value;",
+      "plan": [
+        "SCAN j VIRTUAL TABLE INDEX 1:",
+        "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "0f5c599ed136",
+      "sql": "SELECT day,protocol,client_ip,user_agent,device_id,auth_type,device_type,software,requests,failures,first_ms,last_ms,servers FROM access_client WHERE user=@x;",
+      "plan": [
+        "SEARCH access_client USING INDEX ix_client_user (user=?)"
+      ]
+    },
+    {
+      "id": "10191ec605e6",
+      "sql": "SELECT sid,user,status,names,hints,lines,first_ms,last_ms FROM identity_map ORDER BY sid;",
+      "plan": [
+        "SCAN identity_map"
+      ]
+    },
+    {
+      "id": "107b0c8f2585",
+      "sql": "SELECT tbl,from_id,to_id,row_count,min_ms,max_ms,digest,seal FROM integrity_range ORDER BY tbl,from_id;",
+      "plan": [
+        "SCAN integrity_range"
+      ]
+    },
+    {
+      "id": "10f0925cbcd4",
+      "sql": "DELETE FROM mail_domain_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH mail_domain_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "11501764198e",
+      "sql": "SELECT value FROM metadata WHERE key='message_expiry_ms';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "134c0d49158c",
+      "sql": "SELECT id FROM perf_instance WHERE name=@n;",
+      "plan": [
+        "SEARCH perf_instance USING COVERING INDEX sqlite_autoindex_perf_instance_1 (name=?)"
+      ]
+    },
+    {
+      "id": "13569efa2de5",
+      "sql": "SELECT hour_ms,server,counter,instance,n,sum,max FROM perf_detail_hour WHERE counter IN (37,39,40,45) AND hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH perf_detail_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "1527815b96bc",
+      "sql": "INSERT OR IGNORE INTO mail_stat_dirty SELECT id FROM message_rollup;",
+      "plan": [
+        "SCAN message_rollup USING COVERING INDEX sqlite_autoindex_message_rollup_1"
+      ]
+    },
+    {
+      "id": "15292d9227fa",
+      "sql": "SELECT COUNT(*) FROM smtp_client;",
+      "plan": [
+        "SCAN smtp_client USING COVERING INDEX ux_smtp_client"
+      ]
+    },
+    {
+      "id": "1577f5428f15",
+      "sql": "SELECT MIN(next_hop),SUM(COALESCE(sessions,0)),SUM(COALESCE(failed,0)),SUM(COALESCE(messages,0)),SUM(COALESCE(bytes,0)),MAX(COALESCE(queue_max,0)) FROM queue_nexthop_hour WHERE server=@s AND hour_ms>=@a AND hour_ms<@b GROUP BY next_hop COLLATE NOCASE ORDER BY MAX(COALESCE(queue_max,0)) DESC, SUM(COALESCE(sessions,0)) DESC, 1 LIMIT @k;",
+      "plan": [
+        "SEARCH queue_nexthop_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "15e77aa1362c",
+      "sql": "SELECT time_ms,server FROM smtp_transaction INDEXED BY ix_smtp_flow WHERE time_ms>=@a AND time_ms<@b AND direction='Receive' AND status='Deferred' AND response LIKE '452 4.3.1%'",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "17f60b2d92a5",
+      "sql": "SELECT DISTINCT e.server FROM message_event e INDEXED BY ix_msg_identity_time WHERE e.msg_hash=@h AND e.time_ms>=@a AND e.time_ms<@b AND e.message_id=@m COLLATE BINARY;",
+      "plan": [
+        "SEARCH e USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR DISTINCT"
+      ]
+    },
+    {
+      "id": "18304c39b0a6",
+      "sql": "DELETE FROM smtp_tls_hour WHERE hour_ms=@a AND server=@s COLLATE NOCASE;",
+      "plan": [
+        "SEARCH smtp_tls_hour USING PRIMARY KEY (hour_ms=? AND server=?)"
+      ]
+    },
+    {
+      "id": "18339c63e053",
+      "sql": "DELETE FROM smtp_auth_fragment WHERE last_ms < @t\r\n AND NOT EXISTS (SELECT 1 FROM smtp_transaction t WHERE t.auth_fragment_id = smtp_auth_fragment.id)\r\n AND NOT EXISTS (SELECT 1 FROM smtp_transaction t WHERE t.auth_evidence_id = smtp_auth_fragment.id)\r\n AND NOT EXISTS (SELECT 1 FROM smtp_transaction t WHERE t.server = smtp_auth_fragment.server AND t.direction = smtp_auth_fragment.direction AND t.role = smtp_auth_fragment.role AND t.session_id = smtp_auth_fragment.session_id)\r\n AND NOT EXISTS (SELECT 1 FROM smtp_auth_fragment b JOIN smtp_transaction bt ON bt.auth_fragment_id = b.id\r\n                 WHERE b.proxy_sid = smtp_auth_fragment.session_id AND b.first_ms BETWEEN smtp_auth_fragment.first_ms - 3600000 AND smtp_auth_fragment.last_ms + 3600000);",
+      "plan": [
+        "SEARCH smtp_auth_fragment USING INDEX ix_authfrag_last (last_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH t USING COVERING INDEX ix_smtp_auth_fragment_page (auth_fragment_id=?)",
+        "CORRELATED SCALAR SUBQUERY 2",
+        "  SEARCH t USING COVERING INDEX ix_smtp_auth_evidence (auth_evidence_id=?)",
+        "CORRELATED SCALAR SUBQUERY 3",
+        "  SEARCH t USING INDEX sqlite_autoindex_smtp_transaction_1 (server=? AND direction=? AND session_id=?)",
+        "CORRELATED SCALAR SUBQUERY 4",
+        "  SEARCH b USING COVERING INDEX ix_authfrag_proxy_page (proxy_sid=? AND first_ms>? AND first_ms<?)",
+        "  SEARCH bt USING COVERING INDEX ix_smtp_auth_fragment_page (auth_fragment_id=?)"
+      ]
+    },
+    {
+      "id": "1836b7f6bfe4",
+      "sql": "UPDATE smtp_transaction SET client_id=@c WHERE id=@i;",
+      "plan": [
+        "SEARCH smtp_transaction USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "185414e0abab",
+      "sql": "SELECT COUNT(*) FROM metadata WHERE key IN (@a,@b,@c,@d);",
+      "plan": [
+        "SEARCH metadata USING COVERING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "1860e7014112",
+      "sql": "SELECT value FROM metadata WHERE key=@k;",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "18c729fd6293",
+      "sql": "DELETE FROM metadata WHERE key=@k;",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "1963294f8c6f",
+      "sql": "SELECT sid,user,status,names,hints,lines,first_ms,last_ms FROM identity_map WHERE sid=@eu;",
+      "plan": [
+        "SEARCH identity_map USING PRIMARY KEY (sid=?)"
+      ]
+    },
+    {
+      "id": "19c7e92b57cf",
+      "sql": "SELECT 1 FROM message_rollup r WHERE NOT EXISTS(SELECT 1 FROM message_rollup_value v WHERE v.id=r.status) OR (r.direction IS NOT NULL AND NOT EXISTS(SELECT 1 FROM message_rollup_value v WHERE v.id=r.direction)) OR (r.servers IS NOT NULL AND NOT EXISTS(SELECT 1 FROM message_rollup_value v WHERE v.id=r.servers)) OR (r.events IS NOT NULL AND NOT EXISTS(SELECT 1 FROM message_rollup_value v WHERE v.id=r.events)) LIMIT 1;",
+      "plan": [
+        "SCAN r",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH v USING INTEGER PRIMARY KEY (rowid=?)",
+        "CORRELATED SCALAR SUBQUERY 2",
+        "  SEARCH v USING INTEGER PRIMARY KEY (rowid=?)",
+        "CORRELATED SCALAR SUBQUERY 3",
+        "  SEARCH v USING INTEGER PRIMARY KEY (rowid=?)",
+        "CORRELATED SCALAR SUBQUERY 4",
+        "  SEARCH v USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "1a32b49843a9",
+      "sql": "SELECT p.server, p.functions FROM server_profile p WHERE p.role <> 'Edge' AND p.since_ms = (SELECT MAX(q.since_ms) FROM server_profile q WHERE q.server = p.server AND q.since_ms < @to);",
+      "plan": [
+        "SCAN p",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH q USING PRIMARY KEY (server=? AND since_ms<?)"
+      ]
+    },
+    {
+      "id": "1b45975b64f0",
+      "sql": "DELETE FROM noise WHERE run_id IN (SELECT id FROM run WHERE started_ms < @t);",
+      "plan": [
+        "SEARCH noise USING PRIMARY KEY (run_id=?)",
+        "LIST SUBQUERY 1",
+        "  SCAN run"
+      ]
+    },
+    {
+      "id": "1b5713eeea35",
+      "sql": "DELETE FROM message_rollup_dirty WHERE kind=@p0 AND identity=@p1;",
+      "plan": [
+        "SEARCH message_rollup_dirty USING PRIMARY KEY (kind=? AND identity=?)"
+      ]
+    },
+    {
+      "id": "1d337d5bb0a2",
+      "sql": "SELECT hour_ms,SUM(smtp_in),SUM(smtp_out),SUM(smtp_rejected) FROM mail_flow_hour WHERE hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "1e67d59a4f48",
+      "sql": "DELETE FROM metadata WHERE key='mailflow_pending';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "1ebdcfe47526",
+      "sql": "SELECT hour_ms,server,direction,connector,SUM(n) FROM smtp_connection_hour WHERE hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH smtp_connection_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "20968a485625",
+      "sql": "UPDATE sqlite_sequence SET seq=MAX(seq,@s) WHERE name='message_rollup';",
+      "plan": [
+        "SCAN sqlite_sequence"
+      ]
+    },
+    {
+      "id": "209a1912098f",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT CASE kind WHEN 0 THEN 'message' ELSE 'smtp' END,identity,msg_hash FROM message_rollup;",
+      "plan": [
+        "SCAN message_rollup"
+      ]
+    },
+    {
+      "id": "214b8037d1ee",
+      "sql": "SELECT r.id,r.kind,r.identity,r.msg_hash,r.first_ms,r.last_ms,r.member_first_ms,r.member_last_ms,s.text,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,d.text,v.text,x.text,r.events_count,r.smtp_count FROM message_rollup r LEFT JOIN message_rollup_value s ON s.id=r.status LEFT JOIN message_rollup_value d ON d.id=r.direction LEFT JOIN message_rollup_value v ON v.id=r.servers LEFT JOIN message_rollup_value x ON x.id=r.events WHERE r.kind=0 ORDER BY r.identity COLLATE BINARY;",
+      "plan": [
+        "SEARCH r USING INDEX sqlite_autoindex_message_rollup_1 (kind=?)",
+        "SEARCH s USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH v USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH x USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "219cf7d7679d",
+      "sql": "SELECT COUNT(*) FROM perf_minute WHERE server=@s AND hour_ms>=@a AND hour_ms<@b;",
+      "plan": [
+        "SEARCH perf_minute USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "223768882106",
+      "sql": "SELECT server,COALESCE(SUM(messages),0),COALESCE(SUM(smtp_in+smtp_out),0) FROM mail_flow_hour WHERE hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "229bd279d934",
+      "sql": "SELECT skey FROM client_session WHERE user=@u AND protocol=@p AND day=@d AND start_ms <= @e AND end_ms >= @s\r\n     AND instr(','||COALESCE(back_ends,'')||',', ','||@srv||',') > 0 ORDER BY abs(start_ms-@s0) LIMIT 1;",
+      "plan": [
+        "SEARCH client_session USING INDEX ix_session_user (user=? AND start_ms<?)",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "2434ecd90824",
+      "sql": "SELECT count(*) FROM pragma_table_info('source_file') WHERE name='fields_id';",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "24650f835d87",
+      "sql": "DELETE FROM message_rollup WHERE kind=@p0 AND identity=@p1;",
+      "plan": [
+        "SEARCH message_rollup USING INDEX sqlite_autoindex_message_rollup_1 (kind=? AND identity=?)"
+      ]
+    },
+    {
+      "id": "24ee21c22c8b",
+      "sql": "SELECT server,source,metric,hour_ms,max FROM queue_stat_hour WHERE hour_ms>=@a AND hour_ms<@b AND ((source=@q AND metric IN(@mq,@p)) OR (source IN(@f,@k) AND metric IN(@mf,@p)))",
+      "plan": [
+        "SEARCH queue_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "25a1daba368b",
+      "sql": "UPDATE smtp_transaction SET transcript=NULL WHERE transcript IS NOT NULL AND time_ms < @t;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_flow (time_ms<?)"
+      ]
+    },
+    {
+      "id": "26091cf6f63e",
+      "sql": "SELECT COALESCE(SUM(deliveries),0), MAX(CASE WHEN deliveries>0 THEN hour_ms END) FROM mail_flow_hour WHERE hour_ms>=@a AND hour_ms<@b AND server=@s COLLATE NOCASE;",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "2613650119a2",
+      "sql": "SELECT member_last_ms,events_count FROM message_rollup WHERE kind=@p0 AND identity=@p1;",
+      "plan": [
+        "SEARCH message_rollup USING INDEX sqlite_autoindex_message_rollup_1 (kind=? AND identity=?)"
+      ]
+    },
+    {
+      "id": "266b3460dd94",
+      "sql": "SELECT count(*) FROM message_rollup_dirty;",
+      "plan": [
+        "SCAN message_rollup_dirty"
+      ]
+    },
+    {
+      "id": "27d4770f228e",
+      "sql": "DELETE FROM session_step WHERE session_id IN (SELECT id FROM client_session WHERE start_ms < @t AND end_ms < @t);",
+      "plan": [
+        "SEARCH session_step USING COVERING INDEX ix_step_session (session_id=?)",
+        "LIST SUBQUERY 1",
+        "  SEARCH client_session USING COVERING INDEX ix_session_time (start_ms<?)"
+      ]
+    },
+    {
+      "id": "27faeead6fd5",
+      "sql": "SELECT id FROM message_rollup_value WHERE text=@s COLLATE NOCASE ORDER BY id;",
+      "plan": [
+        "SCAN message_rollup_value"
+      ]
+    },
+    {
+      "id": "29e1af7e6fc1",
+      "sql": "DELETE FROM perf_minute WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH perf_minute USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "2a504bcd0b49",
+      "sql": "SELECT p.server FROM server_profile p WHERE p.role = 'Edge' AND p.since_ms = (SELECT MAX(q.since_ms) FROM server_profile q WHERE q.server = p.server AND q.since_ms < @to);",
+      "plan": [
+        "SCAN p",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH q USING PRIMARY KEY (server=? AND since_ms<?)"
+      ]
+    },
+    {
+      "id": "2ad392143044",
+      "sql": "DELETE FROM smtp_client WHERE id=@c AND NOT EXISTS(SELECT 1 FROM smtp_transaction e INDEXED BY ix_smtp_client WHERE e.client_id=@c);",
+      "plan": [
+        "SEARCH smtp_client USING INTEGER PRIMARY KEY (rowid=?)",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH e USING COVERING INDEX ix_smtp_client (client_id=?)"
+      ]
+    },
+    {
+      "id": "2c01f6bf7dd1",
+      "sql": "SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata';",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "2d68e0ef73a1",
+      "sql": "SELECT 1 FROM sqlite_master WHERE name=@name;",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "2d89b60415e9",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT 'message',message_id,msg_hash FROM smtp_transaction WHERE message_id IS NOT NULL;",
+      "plan": [
+        "SCAN smtp_transaction"
+      ]
+    },
+    {
+      "id": "2e37ff588788",
+      "sql": "SELECT e.id,e.server,e.direction,e.role,e.connector,NULL,e.helo,CASE WHEN e.auth_source='Overflow' THEN NULL ELSE e.auth_user END FROM json_each(@ids) j JOIN smtp_transaction e ON e.id=j.value;",
+      "plan": [
+        "SCAN j VIRTUAL TABLE INDEX 1:",
+        "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "2ea5e920790a",
+      "sql": "SELECT COUNT(*) FROM pragma_table_info('client_session') WHERE name='auth_modes';",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "2ed3282a472e",
+      "sql": "SELECT id FROM smtp_auth_fragment WHERE server=@p0 AND direction=@p1 AND role=@p2 AND source_key=@p3 AND session_id=@p4 AND first_offset=@p5 AND COALESCE(origin_first_ms,first_ms)=@p6 AND COALESCE(evidence_format,1)=@p7 AND part=@p8;",
+      "plan": [
+        "SEARCH smtp_auth_fragment USING COVERING INDEX ux_authfrag_origin (server=? AND direction=? AND role=? AND source_key=? AND session_id=? AND first_offset=? AND <expr>=? AND <expr>=? AND part=?)"
+      ]
+    },
+    {
+      "id": "2f798deceae4",
+      "sql": "SELECT COALESCE(MAX(end_ms-start_ms),0) FROM client_session INDEXED BY ix_session_time",
+      "plan": [
+        "SEARCH client_session USING COVERING INDEX ix_session_time"
+      ]
+    },
+    {
+      "id": "306ec90db08b",
+      "sql": "INSERT OR IGNORE INTO metadata(key,value) VALUES('rollup_max_span_ms','0'),('session_max_span_ms','0');",
+      "plan": [
+        "SCAN 2-ROW VALUES CLAUSE"
+      ]
+    },
+    {
+      "id": "32239a0de66a",
+      "sql": "SELECT day_ms,n,sum,max FROM perf_stat_day WHERE server=@s COLLATE NOCASE AND counter=@c AND instance=0 AND day_ms>=@a AND day_ms<@b ORDER BY day_ms;",
+      "plan": [
+        "SEARCH perf_stat_day USING PRIMARY KEY (day_ms>? AND day_ms<?)"
+      ]
+    },
+    {
+      "id": "32332a75760a",
+      "sql": "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY",
+      "plan": [
+        "SEARCH message_event USING INDEX ix_msg_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "32fd7b1a1e75",
+      "sql": "SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_file';",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "340b2fe5a716",
+      "sql": "SELECT COUNT(*),MIN(time_ms),MAX(time_ms) FROM smtp_transaction WHERE msg_hash=@p0 AND message_id=@p1 COLLATE BINARY;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "3458997dfec3",
+      "sql": "SELECT value FROM metadata WHERE key='mailflow_pending';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "34c65e08f376",
+      "sql": "SELECT MIN(day_ms) FROM database_size_day;",
+      "plan": [
+        "SEARCH database_size_day USING PRIMARY KEY"
+      ]
+    },
+    {
+      "id": "3725cb0c91ac",
+      "sql": "SELECT type,tbl_name,sql FROM sqlite_master WHERE name=@name;",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "372da7a2b3ca",
+      "sql": "DELETE FROM client_session WHERE start_ms < @t AND end_ms < @t;",
+      "plan": [
+        "SEARCH client_session USING INDEX ix_session_time (start_ms<?)"
+      ]
+    },
+    {
+      "id": "38310c9f782b",
+      "sql": "SELECT id, taken_ms, origin FROM discover_snapshot ORDER BY id;",
+      "plan": [
+        "SCAN discover_snapshot"
+      ]
+    },
+    {
+      "id": "38671c952286",
+      "sql": "DELETE FROM mail_flow_hour WHERE hour_ms=@h AND server=@s;",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms=? AND server=?)"
+      ]
+    },
+    {
+      "id": "3945eaaf1431",
+      "sql": "SELECT MIN(start_ms) FROM client_session;",
+      "plan": [
+        "SEARCH client_session USING COVERING INDEX ix_session_time"
+      ]
+    },
+    {
+      "id": "394b88334ec7",
+      "sql": "SELECT COUNT(*) FROM pragma_table_info('message_rollup') WHERE name='defers';",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "3a2fbd9a8239",
+      "sql": "SELECT COUNT(*) FROM message_rollup;",
+      "plan": [
+        "SCAN message_rollup USING COVERING INDEX sqlite_autoindex_message_rollup_1"
+      ]
+    },
+    {
+      "id": "3a36db4a47da",
+      "sql": "SELECT (SELECT COUNT(*) FROM pragma_table_info('access_client') WHERE pk>0)=7 AND (SELECT COUNT(*) FROM pragma_table_info('access_client') WHERE name='auth_type' AND pk=7)=1 AND (SELECT COUNT(*) FROM pragma_table_info('client_session') WHERE name='auth_modes')=1;",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:",
+        "SCALAR SUBQUERY 2",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:",
+        "SCALAR SUBQUERY 3",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "3b4e2c36eb9a",
+      "sql": "INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,client_errors,server_errors,bytes_in,bytes_out,total_ms,max_ms,first_ms,last_ms,last_success_ms,last_failure_ms,client_ip,user_agent,slow,client_ms,mailbox_ms) SELECT day,server,@n,protocol,mailbox,requests,successes,client_errors,server_errors,bytes_in,bytes_out,total_ms,max_ms,first_ms,last_ms,last_success_ms,last_failure_ms,client_ip,user_agent,slow,client_ms,mailbox_ms FROM access_usage WHERE user=@x ORDER BY day,server,protocol \r\nON CONFLICT(day,server,user,protocol) DO UPDATE SET\r\n mailbox=CASE WHEN (excluded.mailbox IS NOT NULL AND (mailbox IS NULL OR COALESCE(excluded.mailbox_ms,excluded.last_ms)>COALESCE(mailbox_ms,last_ms) OR (COALESCE(excluded.mailbox_ms,excluded.last_ms)=COALESCE(mailbox_ms,last_ms) AND excluded.mailbox<mailbox))) THEN excluded.mailbox ELSE mailbox END,\r\n mailbox_ms=CASE WHEN (excluded.mailbox IS NOT NULL AND (mailbox IS NULL OR COALESCE(excluded.mailbox_ms,excluded.last_ms)>COALESCE(mailbox_ms,last_ms) OR (COALESCE(excluded.mailbox_ms,excluded.last_ms)=COALESCE(mailbox_ms,last_ms) AND excluded.mailbox<mailbox))) THEN COALESCE(excluded.mailbox_ms,excluded.last_ms) WHEN mailbox IS NOT NULL AND mailbox_ms IS NULL THEN last_ms ELSE mailbox_ms END,\r\n requests=requests+excluded.requests, successes=successes+excluded.successes,\r\n client_errors=client_errors+excluded.client_errors, server_errors=server_errors+excluded.server_errors, slow=slow+excluded.slow,\r\n bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out, total_ms=total_ms+excluded.total_ms,\r\n max_ms=MAX(max_ms,excluded.max_ms), first_ms=MIN(first_ms,excluded.first_ms),\r\n client_ip=CASE WHEN ((excluded.client_ip IS NOT NULL OR excluded.user_agent IS NOT NULL) AND ((client_ip IS NULL AND user_agent IS NULL) OR COALESCE(excluded.client_ms,excluded.last_ms)>COALESCE(client_ms,last_ms) OR (COALESCE(excluded.client_ms,excluded.last_ms)=COALESCE(client_ms,last_ms) AND (COALESCE(excluded.client_ip,x'00'),COALESCE(excluded.user_agent,x'00'))<(COALESCE(client_ip,x'00'),COALESCE(user_agent,x'00'))))) THEN excluded.client_ip ELSE client_ip END,\r\n user_agent=CASE WHEN ((excluded.client_ip IS NOT NULL OR excluded.user_agent IS NOT NULL) AND ((client_ip IS NULL AND user_agent IS NULL) OR COALESCE(excluded.client_ms,excluded.last_ms)>COALESCE(client_ms,last_ms) OR (COALESCE(excluded.client_ms,excluded.last_ms)=COALESCE(client_ms,last_ms) AND (COALESCE(excluded.client_ip,x'00'),COALESCE(excluded.user_agent,x'00'))<(COALESCE(client_ip,x'00'),COALESCE(user_agent,x'00'))))) THEN excluded.user_agent ELSE user_agent END,\r\n client_ms=CASE WHEN ((excluded.client_ip IS NOT NULL OR excluded.user_agent IS NOT NULL) AND ((client_ip IS NULL AND user_agent IS NULL) OR COALESCE(excluded.client_ms,excluded.last_ms)>COALESCE(client_ms,last_ms) OR (COALESCE(excluded.client_ms,excluded.last_ms)=COALESCE(client_ms,last_ms) AND (COALESCE(excluded.client_ip,x'00'),COALESCE(excluded.user_agent,x'00'))<(COALESCE(client_ip,x'00'),COALESCE(user_agent,x'00'))))) THEN COALESCE(excluded.client_ms,excluded.last_ms) WHEN (client_ip IS NOT NULL OR user_agent IS NOT NULL) AND client_ms IS NULL THEN last_ms ELSE client_ms END,\r\n last_ms=MAX(last_ms,excluded.last_ms), last_success_ms=MAX(last_success_ms,excluded.last_success_ms),\r\n last_failure_ms=MAX(last_failure_ms,excluded.last_failure_ms);",
+      "plan": [
+        "SEARCH access_usage USING INDEX ix_usage_user (user=?)"
+      ]
+    },
+    {
+      "id": "3b918046ef46",
+      "sql": "SELECT hist FROM queue_stat_hour WHERE hour_ms=@h AND server=@s AND metric=@m AND source=@src;",
+      "plan": [
+        "SEARCH queue_stat_hour USING PRIMARY KEY (hour_ms=? AND server=? AND metric=? AND source=?)"
+      ]
+    },
+    {
+      "id": "3bd6e2468748",
+      "sql": "SELECT COUNT(*) FROM smtp_transaction e JOIN smtp_client c ON c.id=e.client_id WHERE NOT (c.remote_host IS exl_remote_host(e.remote_ep) AND c.helo IS e.helo AND c.server=e.server COLLATE NOCASE AND c.direction IS e.direction AND c.role IS e.role AND c.connector IS e.connector AND c.account IS (CASE WHEN e.auth_source='Overflow' THEN NULL ELSE e.auth_user END));",
+      "plan": [
+        "SCAN c",
+        "SEARCH e USING INDEX ix_smtp_client (client_id=?)"
+      ]
+    },
+    {
+      "id": "3c180a9d83d5",
+      "sql": "DELETE FROM access_action WHERE day < @d;",
+      "plan": [
+        "SEARCH access_action USING PRIMARY KEY (day<?)"
+      ]
+    },
+    {
+      "id": "3ced15cd0d68",
+      "sql": "SELECT count(*) FROM \"client_session\" WHERE \"auth_modes\" IS NOT NULL;",
+      "plan": [
+        "SCAN client_session"
+      ]
+    },
+    {
+      "id": "3d32fc30a24e",
+      "sql": "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='metadata';",
+      "plan": [
+        "SCAN sqlite_schema"
+      ]
+    },
+    {
+      "id": "3dcc95b21ff7",
+      "sql": "SELECT value FROM metadata WHERE key='schema_version';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "3eb80e58d642",
+      "sql": "SELECT r.identity, r.msg_hash FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@b AND r.member_last_ms<@bb AND r.member_first_ms<@b AND r.kind=0 AND r.events_count>0;",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)"
+      ]
+    },
+    {
+      "id": "407bb0b24335",
+      "sql": "INSERT INTO perf_stat_day(day_ms,server,counter,instance,n,sum,min,max) SELECT hour_ms-(hour_ms%@d),server,counter,instance,SUM(n),SUM(sum),MIN(min),MAX(max) FROM perf_stat_hour WHERE hour_ms<@t GROUP BY 1,2,3,4 ON CONFLICT(day_ms,server,counter,instance) DO UPDATE SET n=n+excluded.n,sum=sum+excluded.sum,min=MIN(min,excluded.min),max=MAX(max,excluded.max);",
+      "plan": [
+        "SEARCH perf_stat_hour USING PRIMARY KEY (hour_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "id": "40ec536594fe",
+      "sql": "SELECT identity FROM message_rollup WHERE kind=0 AND identity IN(@x,lower(@x),upper(@x));",
+      "plan": [
+        "SEARCH message_rollup USING COVERING INDEX sqlite_autoindex_message_rollup_1 (kind=? AND identity=?)"
+      ]
+    },
+    {
+      "id": "42267f0aa71e",
+      "sql": "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('mail_stat_hour','mail_stat_dirty');",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "4536dc7deec9",
+      "sql": "SELECT DISTINCT server FROM size_hour WHERE kind=@k AND hour_ms>=@a AND hour_ms<@b;",
+      "plan": [
+        "SEARCH size_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)",
+        "USE TEMP B-TREE FOR DISTINCT"
+      ]
+    },
+    {
+      "id": "4560d43c734b",
+      "sql": "SELECT value FROM metadata WHERE key='schema15_defers';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "45980bd6855f",
+      "sql": "SELECT kind,identity,msg_hash FROM message_rollup_dirty ORDER BY kind,identity LIMIT 128;",
+      "plan": [
+        "SCAN message_rollup_dirty"
+      ]
+    },
+    {
+      "id": "469905d54b69",
+      "sql": "SELECT s.id,s.path,s.file_key,s.offset,s.size,s.last_write_ms,COALESCE(d.text,s.fields),s.first_ms,s.last_ms,s.lines,s.kept,s.noise FROM source_file s LEFT JOIN source_fields d ON d.id=s.fields_id WHERE s.server=@s AND s.kind=@k AND s.file_key IS NOT NULL;",
+      "plan": [
+        "SEARCH s USING INDEX ux_source_file_key (server=? AND kind=? AND file_key>?)",
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "4a3f3d0c4b1e",
+      "sql": "DELETE FROM smtp_client_pending WHERE tx_id=@i;",
+      "plan": [
+        "SEARCH smtp_client_pending USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "4a7cc888902f",
+      "sql": "SELECT r.status,COUNT(*) FROM message_rollup r",
+      "plan": [
+        "SCAN r USING COVERING INDEX ix_rollup_status_last"
+      ]
+    },
+    {
+      "id": "4b51e88c4c3f",
+      "sql": "DELETE FROM queue_nexthop_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH queue_nexthop_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "4c7a568821f0",
+      "sql": "SELECT h.hour_ms,c.direction,SUM(h.n) FROM smtp_client_hour h JOIN smtp_client c ON c.id=h.client_id LEFT JOIN smtp_client_value s ON s.id=h.status WHERE h.hour_ms>=@a AND h.hour_ms<@b AND s.text='Deferred'",
+      "plan": [
+        "SEARCH s USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?)",
+        "SEARCH h USING INDEX ix_smtp_client_hour (hour_ms>? AND hour_ms<?)",
+        "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "4cfce0cf4d14",
+      "sql": "SELECT COUNT(*),COALESCE(SUM(CASE WHEN s.text IN('Sent to external','Delivered and sent to external') THEN 1 ELSE 0 END),0) FROM smtp_transaction t JOIN message_rollup m ON m.kind=0 AND m.msg_hash=t.msg_hash AND m.identity=t.message_id COLLATE BINARY LEFT JOIN message_rollup_value s ON s.id=m.status WHERE t.client_id=@c AND t.time_ms>=@a AND t.time_ms<@b;",
+      "plan": [
+        "SEARCH t USING INDEX ix_smtp_client (client_id=? AND time_ms>? AND time_ms<?)",
+        "SEARCH m USING INDEX sqlite_autoindex_message_rollup_1 (kind=? AND identity=?)",
+        "SEARCH s USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "4d6f7b334665",
+      "sql": "SELECT hash FROM integrity_seal WHERE seq=@s;",
+      "plan": [
+        "SEARCH integrity_seal USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "4d72753a0630",
+      "sql": "SELECT hour_ms,instance,samples FROM perf_minute WHERE server=@s COLLATE NOCASE AND counter=@c AND hour_ms>=@a AND hour_ms<@b ORDER BY hour_ms,instance LIMIT 200;",
+      "plan": [
+        "SEARCH perf_minute USING PRIMARY KEY (hour_ms>? AND hour_ms<?)",
+        "USE TEMP B-TREE FOR LAST TERM OF ORDER BY"
+      ]
+    },
+    {
+      "id": "4e101ed0c626",
+      "sql": "SELECT e.id,e.time_ms,e.client_id,e.status,COALESCE(e.rcpt_count,0),e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source FROM smtp_transaction e INDEXED BY ix_smtp_client WHERE e.client_id=@c AND ((e.time_ms>=@f AND e.time_ms<@hA) OR (e.time_ms>=@hB AND e.time_ms<@t))",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_client (client_id=?)"
+      ]
+    },
+    {
+      "id": "4e360c5f61a0",
+      "sql": "SELECT MIN(hour_ms), MAX(hour_ms) FROM mail_stat_hour;",
+      "plan": [
+        "SCAN mail_stat_hour"
+      ]
+    },
+    {
+      "id": "4f2204785271",
+      "sql": "SELECT COUNT(*) FROM smtp_client c WHERE NOT EXISTS(SELECT 1 FROM smtp_transaction e INDEXED BY ix_smtp_client WHERE e.client_id=c.id);",
+      "plan": [
+        "SCAN c USING COVERING INDEX ux_smtp_client",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH e USING COVERING INDEX ix_smtp_client (client_id=?)"
+      ]
+    },
+    {
+      "id": "4fc6010717a8",
+      "sql": "SELECT server FROM source_file ORDER BY server;",
+      "plan": [
+        "SCAN source_file USING COVERING INDEX ux_source_file_key"
+      ]
+    },
+    {
+      "id": "501dcf5c222b",
+      "sql": "SELECT COUNT(*) FROM smtp_client_hour;",
+      "plan": [
+        "SCAN smtp_client_hour USING COVERING INDEX ix_smtp_client_hour"
+      ]
+    },
+    {
+      "id": "50b4ec85e026",
+      "sql": "SELECT e.id,e.client_id FROM smtp_transaction e WHERE e.time_ms>=@lo AND e.time_ms<@hi",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "51b66a14f7e0",
+      "sql": "SELECT messages FROM mail_flow_hour WHERE hour_ms=@h AND server=@s;",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms=? AND server=?)"
+      ]
+    },
+    {
+      "id": "51ef9d4e3c69",
+      "sql": "SELECT count(*),coalesce(min(seq),0),count(*) FILTER(WHERE typeof(name)<>'text' OR typeof(seq)<>'integer'),(SELECT coalesce(max(id),0) FROM message_rollup) FROM sqlite_sequence WHERE name='message_rollup';",
+      "plan": [
+        "SCAN sqlite_sequence",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH message_rollup"
+      ]
+    },
+    {
+      "id": "521637d191cc",
+      "sql": "SELECT seq,run_id,time_ms,reason,account,tool_version,schema_version,schema_hash,facts,key_id,prev_hash,ranges_hash,hash,signature FROM integrity_seal ORDER BY seq;",
+      "plan": [
+        "SCAN integrity_seal"
+      ]
+    },
+    {
+      "id": "52bf426540b9",
+      "sql": "SELECT MAX(e.time_ms) FROM smtp_transaction e WHERE e.time_ms>=@f AND e.time_ms<@hi;",
+      "plan": [
+        "SEARCH e USING COVERING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "53f800e505fe",
+      "sql": "SELECT count(*) FROM sqlite_sequence WHERE name IS NOT 'message_rollup';",
+      "plan": [
+        "SCAN sqlite_sequence"
+      ]
+    },
+    {
+      "id": "5414dbb215d5",
+      "sql": "SELECT t.local_ep FROM smtp_client c CROSS JOIN smtp_client_hour h ON h.client_id=c.id CROSS JOIN smtp_transaction t ON t.id=h.min_id WHERE c.server=@s COLLATE NOCASE AND c.direction='Receive' LIMIT 20;",
+      "plan": [
+        "SCAN c USING COVERING INDEX ux_smtp_client",
+        "SEARCH h USING PRIMARY KEY (client_id=?)",
+        "SEARCH t USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "541e9698f143",
+      "sql": "DELETE FROM smtp_client_dirty WHERE client_id=@c AND hour_ms=@h;",
+      "plan": [
+        "SEARCH smtp_client_dirty USING PRIMARY KEY (client_id=? AND hour_ms=?)"
+      ]
+    },
+    {
+      "id": "5492d7ffadbf",
+      "sql": "SELECT e.id FROM smtp_transaction e INDEXED BY ix_smtp_unknown_peer WHERE e.client_id IS NULL AND e.time_ms>=@lo AND e.time_ms<@hi",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_unknown_peer (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "55774940bc89",
+      "sql": "UPDATE metadata SET value=CAST(@r AS TEXT) WHERE key='rollup_max_span_ms' AND @r>=0 AND CAST(value AS INTEGER)<@r;",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "55bb0a4469e8",
+      "sql": "SELECT SUM(requests), MIN(first_ms), MAX(last_ms) FROM access_usage WHERE user=@u;",
+      "plan": [
+        "SEARCH access_usage USING INDEX ix_usage_user (user=?)"
+      ]
+    },
+    {
+      "id": "5622b103467d",
+      "sql": "UPDATE metadata SET value=@r WHERE key='rollup_max_span_ms';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "5650c08e97f8",
+      "sql": "SELECT EXISTS(SELECT 1 FROM message_rollup_dirty);",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN message_rollup_dirty"
+      ]
+    },
+    {
+      "id": "56a9b46f293d",
+      "sql": "UPDATE source_file SET file_key=@k WHERE id=@id;",
+      "plan": [
+        "SEARCH source_file USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "580b8a26b234",
+      "sql": "DELETE FROM session_step WHERE session_id IN (SELECT id FROM client_session WHERE user=@x);",
+      "plan": [
+        "SEARCH session_step USING COVERING INDEX ix_step_session (session_id=?)",
+        "LIST SUBQUERY 1",
+        "  SEARCH client_session USING COVERING INDEX ix_session_user (user=?)"
+      ]
+    },
+    {
+      "id": "5888c9a17251",
+      "sql": "SELECT id,text FROM smtp_client_value;",
+      "plan": [
+        "SCAN smtp_client_value"
+      ]
+    },
+    {
+      "id": "58a44d39a5c7",
+      "sql": "SELECT server,MAX(last_ms) FROM source_file WHERE kind='Tracking' AND last_ms IS NOT NULL GROUP BY server;",
+      "plan": [
+        "SEARCH source_file USING INDEX ux_source_file_key (ANY(server) AND kind=?)"
+      ]
+    },
+    {
+      "id": "58e34c54e2f0",
+      "sql": "SELECT MIN(NULLIF(first_ms,0)),MAX(NULLIF(last_ms,0)) FROM source_file;",
+      "plan": [
+        "SCAN source_file"
+      ]
+    },
+    {
+      "id": "5af11e319abb",
+      "sql": "SELECT MIN(hour_ms) FROM smtp_tls_hour;",
+      "plan": [
+        "SEARCH smtp_tls_hour USING PRIMARY KEY"
+      ]
+    },
+    {
+      "id": "5af45b5dcbc3",
+      "sql": "SELECT 1 FROM message_rollup LIMIT 1;",
+      "plan": [
+        "SCAN message_rollup USING COVERING INDEX sqlite_autoindex_message_rollup_1"
+      ]
+    },
+    {
+      "id": "5b9f2f484120",
+      "sql": "DELETE FROM size_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH size_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "5c0b9eedec8d",
+      "sql": "DELETE FROM database_size_day WHERE day_ms < @t;",
+      "plan": [
+        "SEARCH database_size_day USING PRIMARY KEY (day_ms<?)"
+      ]
+    },
+    {
+      "id": "5c698e42efd1",
+      "sql": "SELECT COUNT(*) FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@f AND r.member_last_ms<@tb;",
+      "plan": [
+        "SEARCH r USING COVERING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)"
+      ]
+    },
+    {
+      "id": "5e0268b067e1",
+      "sql": "SELECT value FROM metadata WHERE key=@key;",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "5ec36ee8ef77",
+      "sql": "SELECT sql FROM sqlite_schema WHERE type='index' AND name='ix_rollup_last';",
+      "plan": [
+        "SCAN sqlite_schema"
+      ]
+    },
+    {
+      "id": "5ee730d4653c",
+      "sql": "SELECT day_ms,server,database,bytes,volume_free,volume_total,log_volume_free,log_volume_total,volume_key FROM database_size_day WHERE day_ms>=@a AND day_ms<=@b ORDER BY server COLLATE NOCASE, database COLLATE NOCASE, day_ms;",
+      "plan": [
+        "SEARCH database_size_day USING PRIMARY KEY (day_ms>? AND day_ms<?)",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "5f97aa63b4b0",
+      "sql": "SELECT count(*) FROM pragma_table_info(@t) WHERE name=@n AND type=@y;",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "5ffaa7c9b4fb",
+      "sql": "SELECT time_ms,client_id,server,direction,role,connector,remote_ep,helo,auth_user,auth_source FROM smtp_transaction WHERE id=@i;",
+      "plan": [
+        "SEARCH smtp_transaction USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "601395ccf0f4",
+      "sql": "SELECT MIN(day), MAX(day) FROM access_client;",
+      "plan": [
+        "SCAN access_client USING COVERING INDEX ix_client_user"
+      ]
+    },
+    {
+      "id": "605502bec804",
+      "sql": "DELETE FROM access_client WHERE day < @d;",
+      "plan": [
+        "SEARCH access_client USING PRIMARY KEY (day<?)"
+      ]
+    },
+    {
+      "id": "636393d94513",
+      "sql": "SELECT count(*) FROM message_event WHERE custom_data IS NOT NULL;",
+      "plan": [
+        "SCAN message_event"
+      ]
+    },
+    {
+      "id": "63de8fc0c78f",
+      "sql": "SELECT server, database FROM database_size_day WHERE day_ms=@d;",
+      "plan": [
+        "SEARCH database_size_day USING PRIMARY KEY (day_ms=?)"
+      ]
+    },
+    {
+      "id": "63decf6e4354",
+      "sql": "SELECT EXISTS(SELECT 1 FROM smtp_client_pending) OR EXISTS(SELECT 1 FROM smtp_client_dirty);",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN smtp_client_pending",
+        "SCALAR SUBQUERY 2",
+        "  SCAN smtp_client_dirty"
+      ]
+    },
+    {
+      "id": "64bc053fa6b8",
+      "sql": "SELECT count(*) FROM pragma_table_info('smtp_transaction') WHERE name='client_id' AND type='INTEGER';",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "658ac2cc0fa5",
+      "sql": "SELECT COUNT(*) FROM mail_flow_hour;",
+      "plan": [
+        "SCAN mail_flow_hour"
+      ]
+    },
+    {
+      "id": "659ba145c346",
+      "sql": "SELECT 1 FROM smtp_transaction e",
+      "plan": [
+        "SCAN e USING COVERING INDEX ix_smtp_client"
+      ]
+    },
+    {
+      "id": "65b9c9b2f0f1",
+      "sql": "SELECT key,CAST(value AS INTEGER) FROM metadata WHERE key IN('rollup_max_span_ms','session_max_span_ms') AND typeof(value)='text' AND value=CAST(CAST(value AS INTEGER) AS TEXT);",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "65c2382e25a6",
+      "sql": "SELECT e.id,e.time_ms,e.client_id,e.status,COALESCE(e.rcpt_count,0),e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source FROM smtp_transaction e WHERE e.time_ms>=@f AND e.time_ms<@t",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "662bee8e9583",
+      "sql": "SELECT id, server, kind, path FROM source_file ORDER BY COALESCE(updated_ms, 0) DESC, id DESC;",
+      "plan": [
+        "SCAN source_file",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "6691fb696b11",
+      "sql": "SELECT sql FROM sqlite_master WHERE type=@t AND name=@n;",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "66dc1fee1c7e",
+      "sql": "SELECT COUNT(*) FROM smtp_client_pending;",
+      "plan": [
+        "SCAN smtp_client_pending"
+      ]
+    },
+    {
+      "id": "66eca8be92bb",
+      "sql": "SELECT hour_ms,server,direction,status,duration_class,size_class,n,bytes,duration_ms FROM mail_stat_hour WHERE hour_ms>=@a AND hour_ms<@b;",
+      "plan": [
+        "SEARCH mail_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "6761f18e05ca",
+      "sql": "UPDATE smtp_auth_fragment SET observations=@o, coverage=@c, last_ms=@m, last_sequence=@s, complete_end=@e, proxy_sid=COALESCE(@ps,proxy_sid), proxy_ip=COALESCE(@pi,proxy_ip), proxy_port=COALESCE(@pp,proxy_port), proxy_helo=COALESCE(@ph,proxy_helo) WHERE id=@id;",
+      "plan": [
+        "SEARCH smtp_auth_fragment USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "6824480f29ff",
+      "sql": "SELECT hour_ms,n,sum,min,max,hist FROM queue_stat_hour WHERE server=@s AND metric=@m AND source=@src AND hour_ms>=@a AND hour_ms<@b ORDER BY hour_ms;",
+      "plan": [
+        "SEARCH queue_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "688ab2f63f4c",
+      "sql": "SELECT 'smtp',CAST(id AS TEXT),NULL FROM smtp_transaction WHERE message_id IS NULL AND direction='Receive' AND (status IS NULL OR status<>'Accepted') ORDER BY 2 COLLATE BINARY;",
+      "plan": [
+        "SCAN smtp_transaction",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "6970109f80c0",
+      "sql": "SELECT server,instance,hour_ms,max FROM perf_detail_hour WHERE counter=39 AND hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH perf_detail_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "698cd65fac48",
+      "sql": "DELETE FROM queue_stat_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH queue_stat_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "699cfd8d120c",
+      "sql": "UPDATE access_client SET requests=requests+@r, failures=failures+@f, device_type=@dt, software=COALESCE(software,@sw), first_ms=MIN(first_ms,@fm), last_ms=MAX(last_ms,@lm), servers=@s WHERE day=@d AND user=@u AND protocol=@p AND client_ip=@ip AND user_agent=@ua AND device_id=@dev AND auth_type=@a;",
+      "plan": [
+        "SEARCH access_client USING PRIMARY KEY (day=? AND user=? AND protocol=? AND client_ip=? AND user_agent=? AND device_id=? AND auth_type=?)"
+      ]
+    },
+    {
+      "id": "6a8e4c1ba0a4",
+      "sql": "SELECT response,transcript FROM smtp_transaction WHERE id=@id;",
+      "plan": [
+        "SEARCH smtp_transaction USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "6ae267e4f68c",
+      "sql": "SELECT status FROM run WHERE id=@i;",
+      "plan": [
+        "SEARCH run USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "6b3b3748cbc0",
+      "sql": "SELECT DISTINCT server COLLATE NOCASE FROM source_file ORDER BY server COLLATE NOCASE;",
+      "plan": [
+        "SCAN source_file USING COVERING INDEX ux_source_file_key",
+        "USE TEMP B-TREE FOR DISTINCT",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "6c2576f996ae",
+      "sql": "SELECT COUNT(*) FROM message_event WHERE msg_hash=@p0;",
+      "plan": [
+        "SEARCH message_event USING COVERING INDEX ix_msg_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "6c26e50edb22",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT 'message',r.identity,r.msg_hash FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@lo AND r.member_first_ms<@hi AND r.kind=0 AND r.events_count>0 AND r.family=4 AND r.result=402;",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>?)"
+      ]
+    },
+    {
+      "id": "6e38b92c4937",
+      "sql": "UPDATE access_event SET user=@n WHERE user=@x;",
+      "plan": [
+        "SEARCH access_event USING INDEX ix_event_user (user=?)"
+      ]
+    },
+    {
+      "id": "6e43bc44220b",
+      "sql": "DELETE FROM identity_map WHERE last_ms < @t;",
+      "plan": [
+        "SCAN identity_map"
+      ]
+    },
+    {
+      "id": "6f14f91cbfd4",
+      "sql": "SELECT EXISTS(SELECT 1 FROM metadata WHERE key='schema15_defers' AND value<>'done');",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "6fce19cecf46",
+      "sql": "SELECT MIN(day), MAX(day) FROM access_usage;",
+      "plan": [
+        "SCAN access_usage USING COVERING INDEX ix_usage_day_success"
+      ]
+    },
+    {
+      "id": "6fe9ff1c157f",
+      "sql": "INSERT INTO sqlite_sequence(name,seq) SELECT 'message_rollup',@s WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='message_rollup');",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN sqlite_sequence"
+      ]
+    },
+    {
+      "id": "7162f096d5a7",
+      "sql": "SELECT id FROM smtp_transaction WHERE message_id IS NULL AND direction='Receive' AND (status IS NULL OR status<>'Accepted') ORDER BY id;",
+      "plan": [
+        "SCAN smtp_transaction"
+      ]
+    },
+    {
+      "id": "717adc261e9a",
+      "sql": "SELECT message_id,msg_hash,recipients,server_host,server_ip FROM message_event WHERE event_id='SENDEXTERNAL' AND message_id IS NOT NULL;",
+      "plan": [
+        "SCAN message_event"
+      ]
+    },
+    {
+      "id": "7180d8c56e6f",
+      "sql": "SELECT value FROM metadata WHERE key='schema14_recompute';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "71de16f1d1e0",
+      "sql": "SELECT sid,user,status,names,hints,lines,first_ms,last_ms FROM identity_map WHERE user=@eu ORDER BY sid;",
+      "plan": [
+        "SEARCH identity_map USING INDEX ix_identity_user (user=?)"
+      ]
+    },
+    {
+      "id": "7201597a12b3",
+      "sql": "SELECT count(*) FROM source_file s WHERE s.fields_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_fields d WHERE d.id=s.fields_id);",
+      "plan": [
+        "SCAN s",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "729159aa73fe",
+      "sql": "DELETE FROM metadata WHERE key IN (@a,@b,@c,@d);",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "72a5ef8c6628",
+      "sql": "SELECT name FROM sqlite_master WHERE tbl_name IN('message_rollup','message_rollup_dirty','message_rollup_value','smtp_client_value','smtp_client','smtp_client_hour','smtp_client_pending','smtp_client_dirty');",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "72b0e3b0395c",
+      "sql": "UPDATE smtp_transaction SET client_id=(SELECT c.id FROM smtp_client c WHERE c.remote_host=exl_remote_host(smtp_transaction.remote_ep) AND ifnull(c.helo,x'')=ifnull(smtp_transaction.helo,x'') AND c.server=smtp_transaction.server COLLATE NOCASE AND c.direction=smtp_transaction.direction AND ifnull(c.role,x'')=ifnull(smtp_transaction.role,x'') AND ifnull(c.connector,x'')=ifnull(smtp_transaction.connector,x'') AND ifnull(c.account,x'')=ifnull(CASE WHEN smtp_transaction.auth_source='Overflow' THEN NULL ELSE smtp_transaction.auth_user END,x'')) WHERE exl_remote_host(remote_ep) IS NOT NULL;",
+      "plan": [
+        "SCAN smtp_transaction",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH c USING COVERING INDEX ux_smtp_client (remote_host=? AND <expr>=? AND server=? AND direction=? AND <expr>=? AND <expr>=? AND <expr>=?)"
+      ]
+    },
+    {
+      "id": "736390a29b98",
+      "sql": "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('smtp_client','smtp_client_hour','smtp_client_value');",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "7373225e5f75",
+      "sql": "SELECT msg_hash,message_id FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id IS NOT NULL",
+      "plan": [
+        "SEARCH message_event USING INDEX ix_msg_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "73c2ece770da",
+      "sql": "SELECT time_ms,end_ms,server,mail_from,rcpts,status,direction FROM smtp_transaction WHERE id=@p0 AND message_id IS NULL AND direction='Receive' AND (status IS NULL OR status<>'Accepted');",
+      "plan": [
+        "SEARCH smtp_transaction USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "745cc306be34",
+      "sql": "SELECT id,day,start_ms,end_ms,user,protocol,mailbox,client_ip,user_agent,device_id,device_type,software,client_mode,front_ends,back_ends,\r\nrequests,successes,failures,slow,first_success_ms,last_success_ms,first_failure_ms,last_failure_ms,total_ms,max_ms,bytes_in,bytes_out,actions,statuses,\r\nfirst_error,last_error,backend,connections,auth_modes,field_ms FROM client_session WHERE skey=@k;",
+      "plan": [
+        "SEARCH client_session USING INDEX ix_session_key (skey=?)"
+      ]
+    },
+    {
+      "id": "749db8953b03",
+      "sql": "SELECT 1 FROM message_rollup_dirty LIMIT 1;",
+      "plan": [
+        "SCAN message_rollup_dirty"
+      ]
+    },
+    {
+      "id": "74deb4b0c3f1",
+      "sql": "DELETE FROM mail_stat_hour WHERE hour_ms=@a;",
+      "plan": [
+        "SEARCH mail_stat_hour USING PRIMARY KEY (hour_ms=?)"
+      ]
+    },
+    {
+      "id": "753b07aa29dc",
+      "sql": "SELECT key,value FROM metadata WHERE key IN('mailflow_rules','mailflow_accepted_domains');",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "7671fcd8fa65",
+      "sql": "SELECT 1 FROM metadata WHERE key='schema15_defers' AND value<>'done';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "768da1e95b0a",
+      "sql": "SELECT COALESCE(d.text,f.fields) FROM source_file f LEFT JOIN source_fields d ON d.id=f.fields_id WHERE f.server=@s COLLATE NOCASE AND f.kind='PerfLog' ORDER BY f.id DESC LIMIT 1000;",
+      "plan": [
+        "SEARCH f USING INDEX ux_source_file_key (ANY(server) AND kind=?)",
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "77894feada44",
+      "sql": "SELECT MIN(day) FROM access_usage;",
+      "plan": [
+        "SEARCH access_usage USING COVERING INDEX ix_usage_day_success"
+      ]
+    },
+    {
+      "id": "77bcd69e6cdd",
+      "sql": "SELECT COUNT(*) FROM smtp_transaction e WHERE e.tls_detail IS NOT NULL AND e.time_ms>=@a AND e.time_ms<@b;",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "7820cbe7b808",
+      "sql": "SELECT MIN(c.server COLLATE BINARY),MIN(COALESCE(c.connector,'') COLLATE BINARY),c.direction,COALESCE(s.text,''),COALESCE(t.text,''),CASE WHEN c.account IS NOT NULL AND c.account<>'' THEN 1 ELSE 0 END,SUM(h.n) FROM smtp_client_hour h JOIN smtp_client c ON c.id=h.client_id LEFT JOIN smtp_client_value s ON s.id=h.status LEFT JOIN smtp_client_value t ON t.id=h.tls WHERE h.hour_ms>=@a AND h.hour_ms<@b",
+      "plan": [
+        "SEARCH h USING INDEX ix_smtp_client_hour (hour_ms>? AND hour_ms<?)",
+        "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+        "SEARCH s USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH t USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "786d1cede614",
+      "sql": "SELECT server FROM smtp_auth_fragment WHERE session_id=@p0 AND role='FrontEnd' AND direction='Receive' AND first_ms<=@p1 AND last_ms>=@p2 AND server>@p3 GROUP BY server ORDER BY server LIMIT 32;",
+      "plan": [
+        "SEARCH smtp_auth_fragment USING COVERING INDEX ix_authfrag_candidate_scope (session_id=? AND role=? AND direction=? AND server>?)"
+      ]
+    },
+    {
+      "id": "787f7e277251",
+      "sql": "SELECT COUNT(*),SUM(typeof(value)='text' AND value=CAST(CAST(value AS INTEGER) AS TEXT) AND CAST(value AS INTEGER)>=0) FROM metadata WHERE key=@key;",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "78f186aabad3",
+      "sql": "UPDATE access_event SET recovered_ms=@r WHERE id=@id AND recovered_ms IS NULL;",
+      "plan": [
+        "SEARCH access_event USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "7a3f097100fc",
+      "sql": "SELECT side,domain,SUM(messages),SUM(bytes),SUM(refused) FROM mail_domain_hour WHERE hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH mail_domain_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "7b5456b3ec3a",
+      "sql": "SELECT user FROM access_usage WHERE user > @after AND user < 's-1.' ORDER BY user LIMIT 1;",
+      "plan": [
+        "SEARCH access_usage USING COVERING INDEX ix_usage_user (user>? AND user<?)"
+      ]
+    },
+    {
+      "id": "7c0100879559",
+      "sql": "SELECT time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality,recipient_status,related_recipient,connector,server_host,server_ip FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY",
+      "plan": [
+        "SEARCH message_event USING INDEX ix_msg_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "7c188a25aa53",
+      "sql": "SELECT samples FROM perf_minute WHERE hour_ms=@h AND server=@s AND counter=@c AND instance=@i;",
+      "plan": [
+        "SEARCH perf_minute USING PRIMARY KEY (hour_ms=? AND server=? AND counter=? AND instance=?)"
+      ]
+    },
+    {
+      "id": "7d6161d70c15",
+      "sql": "SELECT type,name,tbl_name,COALESCE(sql,'') FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type,name;",
+      "plan": [
+        "SCAN sqlite_schema",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "7d80b3f797a4",
+      "sql": "SELECT COUNT(*) FROM access_usage INDEXED BY ix_usage_day_success WHERE day=@ld;",
+      "plan": [
+        "SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day=?)"
+      ]
+    },
+    {
+      "id": "7f9420ee9278",
+      "sql": "SELECT sql FROM sqlite_schema WHERE type='table' AND name='sqlite_sequence';",
+      "plan": [
+        "SCAN sqlite_schema"
+      ]
+    },
+    {
+      "id": "7f9e7f3ee62b",
+      "sql": "SELECT COALESCE(MAX(id),0) FROM run WHERE id>@r AND status IN('Running','Interrupted','Failed');",
+      "plan": [
+        "SEARCH run"
+      ]
+    },
+    {
+      "id": "801c10f949ed",
+      "sql": "INSERT OR IGNORE INTO mail_stat_dirty SELECT id FROM message_rollup WHERE kind=@p0 AND identity=@p1;",
+      "plan": [
+        "SEARCH message_rollup USING COVERING INDEX sqlite_autoindex_message_rollup_1 (kind=? AND identity=?)"
+      ]
+    },
+    {
+      "id": "801fd912d365",
+      "sql": "SELECT COALESCE(MAX(last_success_ms),0) FROM access_usage INDEXED BY ix_usage_day_success WHERE day=@ld AND user=@lu AND protocol=@lp;",
+      "plan": [
+        "SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day=? AND user=? AND protocol=?)"
+      ]
+    },
+    {
+      "id": "80c4f9239bf8",
+      "sql": "SELECT server FROM perf_stat_hour WHERE hour_ms>=@a AND hour_ms<@b AND server=@s COLLATE NOCASE LIMIT 1;",
+      "plan": [
+        "SEARCH perf_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "80fa0ac4a4f6",
+      "sql": "SELECT kind, COALESCE(NULLIF(first_ms,0), last_write_ms), COALESCE(NULLIF(last_ms,0), last_write_ms) FROM source_file WHERE server=@s AND COALESCE(NULLIF(last_ms,0), last_write_ms)>=@from AND COALESCE(NULLIF(first_ms,0), last_write_ms)<@to;",
+      "plan": [
+        "SEARCH source_file USING INDEX ux_source_file_key (server=?)"
+      ]
+    },
+    {
+      "id": "820306413911",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT 'message',message_id,msg_hash FROM message_event WHERE message_id IS NOT NULL;",
+      "plan": [
+        "SCAN message_event"
+      ]
+    },
+    {
+      "id": "821de4feed09",
+      "sql": "SELECT s.id,s.server,s.kind,s.path,s.file_key,s.offset,s.size,s.last_write_ms,COALESCE(d.text,s.fields),s.first_ms,s.last_ms,s.lines,s.kept,s.noise FROM source_file s LEFT JOIN source_fields d ON d.id=s.fields_id WHERE s.file_key IS NOT NULL;",
+      "plan": [
+        "SCAN s",
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "827e0cffd887",
+      "sql": "UPDATE source_file SET offset=@p1,size=@p2,last_write_ms=@p3,fields=NULL,fields_id=@p4,first_ms=@p5,last_ms=@p6,lines=@p7,kept=@p8,noise=@p9,updated_ms=@p10 WHERE id=@p0;",
+      "plan": [
+        "SEARCH source_file USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "83d815ca24b3",
+      "sql": "SELECT day_ms,server,counter,n,sum,min,max FROM perf_stat_day WHERE instance=0 AND day_ms>=@a AND day_ms<@b",
+      "plan": [
+        "SEARCH perf_stat_day USING PRIMARY KEY (day_ms>? AND day_ms<?)"
+      ]
+    },
+    {
+      "id": "83eb971a37b6",
+      "sql": "SELECT COUNT(*) FROM metadata WHERE key IN('rollup_max_span_ms','session_max_span_ms');",
+      "plan": [
+        "SEARCH metadata USING COVERING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "84eacea35368",
+      "sql": "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id IS NULL AND internal_id IS NOT NULL",
+      "plan": [
+        "SEARCH message_event USING INDEX ix_msg_noid_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "8520dcb7f565",
+      "sql": "SELECT server, MAX(last_ms) FROM source_file WHERE kind='Tracking' AND last_ms IS NOT NULL GROUP BY server;",
+      "plan": [
+        "SEARCH source_file USING INDEX ux_source_file_key (ANY(server) AND kind=?)"
+      ]
+    },
+    {
+      "id": "861374803c82",
+      "sql": "UPDATE message_rollup SET first_ms=@p3,last_ms=@p4,member_first_ms=@p5,member_last_ms=@p6,status=@p7,sender=@p8,recipients=@p9,recipient_count=@p10,delivered=@p11,failed=@p12,\nsubject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@p18,smtp_count=@p19,family=@p20,result=@p21,sendings=@p22,marks=@p23",
+      "plan": [
+        "SCAN message_rollup"
+      ]
+    },
+    {
+      "id": "8645d5554820",
+      "sql": "SELECT id,name FROM perf_instance;",
+      "plan": [
+        "SCAN perf_instance"
+      ]
+    },
+    {
+      "id": "868ae43e80f4",
+      "sql": "DELETE FROM perf_stat_day WHERE day_ms < @t;",
+      "plan": [
+        "SEARCH perf_stat_day USING PRIMARY KEY (day_ms<?)"
+      ]
+    },
+    {
+      "id": "87d04bee5684",
+      "sql": "UPDATE source_file SET offset=@o,size=@z,last_write_ms=@w,fields=NULL,fields_id=@f,first_ms=@fm,last_ms=@lm,lines=@l,kept=@kp,noise=@n,updated_ms=@u WHERE id=@id;",
+      "plan": [
+        "SEARCH source_file USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "8861a7cff00e",
+      "sql": "SELECT member_last_ms FROM message_rollup INDEXED BY ix_rollup_last ORDER BY member_last_ms DESC LIMIT 1;",
+      "plan": [
+        "SCAN message_rollup USING COVERING INDEX ix_rollup_last"
+      ]
+    },
+    {
+      "id": "88fc8cb095cd",
+      "sql": "SELECT name FROM perf_instance WHERE id=@i;",
+      "plan": [
+        "SEARCH perf_instance USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "892ac2bd172a",
+      "sql": "SELECT user FROM access_usage WHERE user > @after ORDER BY user LIMIT 1;",
+      "plan": [
+        "SEARCH access_usage USING COVERING INDEX ix_usage_user (user>?)"
+      ]
+    },
+    {
+      "id": "89520e68af2d",
+      "sql": "SELECT server,MAX(hour_ms),volume_free,volume_total FROM size_hour WHERE kind=@k AND hour_ms>=@a AND hour_ms<@b AND volume_free IS NOT NULL AND volume_total>0",
+      "plan": [
+        "SEARCH size_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "897c0b8ded6a",
+      "sql": "SELECT v.text,r.family,COUNT(*) FROM message_rollup r INDEXED BY ix_rollup_last LEFT JOIN message_rollup_value v ON v.id=r.servers WHERE r.kind=1 AND r.member_last_ms>=@a AND r.member_last_ms<@b AND r.family IN(4,5,7) GROUP BY r.servers,r.family;",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "SEARCH v USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "id": "89b1ceda5369",
+      "sql": "SELECT e.id,e.time_ms,e.client_id,e.status,COALESCE(e.rcpt_count,0),e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source FROM smtp_transaction e INDEXED BY ix_smtp_client WHERE e.client_id=@c AND e.time_ms>=@f AND e.time_ms<@stop",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_client (client_id=? AND time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "8a7aa3af65c3",
+      "sql": "SELECT e.status,e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source,COUNT(*),SUM(COALESCE(e.rcpt_count,0)),MIN(e.id),MIN(e.time_ms),MAX(e.time_ms) FROM smtp_transaction e INDEXED BY ix_smtp_client WHERE e.client_id=@c AND e.time_ms>=@lt AND e.time_ms<@h2 AND (e.time_ms>@lt OR e.id>@li) AND (e.time_ms<@bt OR (e.time_ms=@bt AND e.id<=@bi)) GROUP BY e.status,e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source;",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_client (client_id=? AND time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "id": "8d17d6979acf",
+      "sql": "SELECT (SELECT COUNT(*) FROM pragma_table_info('access_client') WHERE name='auth_type' AND pk=7)+(SELECT COUNT(*) FROM pragma_table_info('client_session') WHERE name='auth_modes');",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:",
+        "SCALAR SUBQUERY 2",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "8dcd35e42287",
+      "sql": "DELETE FROM access_event WHERE user=@x;",
+      "plan": [
+        "SEARCH access_event USING INDEX ix_event_user (user=?)"
+      ]
+    },
+    {
+      "id": "8f0cb7fa9820",
+      "sql": "SELECT MAX(hour_ms) FROM mail_flow_hour WHERE deliveries>0 AND hour_ms<@a AND server=@s COLLATE NOCASE;",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "8f35aece82b0",
+      "sql": "SELECT count(*) FROM client_session WHERE field_ms IS NOT NULL;",
+      "plan": [
+        "SCAN client_session"
+      ]
+    },
+    {
+      "id": "903920031093",
+      "sql": "SELECT name FROM sqlite_master WHERE type='table';",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "906536c36991",
+      "sql": "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=@n;",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "9107fca29803",
+      "sql": "SELECT device_type,software,requests,failures,first_ms,last_ms,servers FROM access_client WHERE day=@d AND user=@u AND protocol=@p AND client_ip=@ip AND user_agent=@ua AND device_id=@dev AND auth_type=@a;",
+      "plan": [
+        "SEARCH access_client USING PRIMARY KEY (day=? AND user=? AND protocol=? AND client_ip=? AND user_agent=? AND device_id=? AND auth_type=?)"
+      ]
+    },
+    {
+      "id": "910f14ac2f34",
+      "sql": "SELECT EXISTS(SELECT 1 FROM mail_flow_dirty);",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN mail_flow_dirty"
+      ]
+    },
+    {
+      "id": "91214e922688",
+      "sql": "SELECT id FROM source_file WHERE server=@s AND kind=@k AND file_key=@fk;",
+      "plan": [
+        "SEARCH source_file USING COVERING INDEX ux_source_file_key (server=? AND kind=? AND file_key=?)"
+      ]
+    },
+    {
+      "id": "9133322c9577",
+      "sql": "SELECT id,text FROM message_rollup_value;",
+      "plan": [
+        "SCAN message_rollup_value"
+      ]
+    },
+    {
+      "id": "914c291bf139",
+      "sql": "SELECT COUNT(*) FROM (SELECT 1 FROM smtp_client GROUP BY remote_host,helo,server COLLATE NOCASE,direction,role,connector,account HAVING COUNT(*)>1);",
+      "plan": [
+        "CO-ROUTINE (subquery-1)",
+        "  SCAN smtp_client",
+        "  USE TEMP B-TREE FOR GROUP BY",
+        "SCAN (subquery-1)"
+      ]
+    },
+    {
+      "id": "9160cc1a1427",
+      "sql": "SELECT hour_ms,lower(server),direction,status,duration_class,size_class,n,bytes,duration_ms FROM mail_stat_hour",
+      "plan": [
+        "SCAN mail_stat_hour"
+      ]
+    },
+    {
+      "id": "918ecd4c7efc",
+      "sql": "SELECT (SELECT count(*) FROM pragma_table_info('access_client') WHERE pk>0)=7 AND (SELECT count(*) FROM pragma_table_info('access_client') WHERE name='auth_type' AND pk=7)=1 AND (SELECT count(*) FROM pragma_table_info('client_session') WHERE name='auth_modes')=1;",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:",
+        "SCALAR SUBQUERY 2",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:",
+        "SCALAR SUBQUERY 3",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "91bd0409a382",
+      "sql": "DELETE FROM access_usage WHERE user=@x;",
+      "plan": [
+        "SEARCH access_usage USING INDEX ix_usage_user (user=?)"
+      ]
+    },
+    {
+      "id": "9223249a607f",
+      "sql": "SELECT counter,instance,samples FROM perf_minute WHERE hour_ms=@h AND server=@s COLLATE NOCASE;",
+      "plan": [
+        "SEARCH perf_minute USING PRIMARY KEY (hour_ms=? AND server=?)"
+      ]
+    },
+    {
+      "id": "93491a32494b",
+      "sql": "DELETE FROM perf_detail_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH perf_detail_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "9409e3ed7fa8",
+      "sql": "DELETE FROM metadata WHERE key='mail_domain_from_ms';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "943c5ca6a6aa",
+      "sql": "SELECT e.time_ms,e.server,e.source,e.protocol,e.user,e.mailbox,e.client_ip,e.user_agent,e.method,e.url,e.action,e.status,COALESCE(e.sub_status,i.sub_status),COALESCE(e.win32,i.win32),e.backend_status,e.error_code,e.target_server,e.auth_type,COALESCE(NULLIF(e.duration_ms,0),i.time_taken),e.outcome,e.recovered_ms,e.request_id,e.errors FROM access_event e LEFT JOIN iis_status i ON i.server=e.server AND i.request_id=e.request_id WHERE e.time_ms >= @t0 AND e.time_ms < @t1",
+      "plan": [
+        "SEARCH e USING INDEX ix_event_time (time_ms>? AND time_ms<?)",
+        "SEARCH i USING PRIMARY KEY (server=? AND request_id=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "9541901918f3",
+      "sql": "UPDATE client_session SET user=@n, skey=day||'|'||@n||'|'||substr(skey,length(day)+length(@x)+3) WHERE user=@x AND substr(skey,1,length(day)+length(@x)+2) = day||'|'||@x||'|';",
+      "plan": [
+        "SEARCH client_session USING INDEX ix_session_user (user=?)"
+      ]
+    },
+    {
+      "id": "9551b3272722",
+      "sql": "SELECT COUNT(*) FROM run WHERE id>@a AND id<@b AND mode IN('Collect','Report') AND status<>'Running';",
+      "plan": [
+        "SCAN run"
+      ]
+    },
+    {
+      "id": "9582751d8b9c",
+      "sql": "SELECT COUNT(*) FROM smtp_client_value;",
+      "plan": [
+        "SCAN smtp_client_value"
+      ]
+    },
+    {
+      "id": "9613c3b38e44",
+      "sql": "SELECT r.member_last_ms-r.member_first_ms,COALESCE(r.family,0)=1,r.size_kb,r.recipient_count FROM message_rollup r WHERE r.kind=0 AND r.events_count>0 AND r.member_last_ms>=@a AND r.member_last_ms<@b AND (COALESCE(r.marks,0)&3840)=0",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)"
+      ]
+    },
+    {
+      "id": "969d44f728b3",
+      "sql": "SELECT server,event_id,source,sender,recipients,directionality,server_host,server_ip,message_id,msg_hash FROM message_event;",
+      "plan": [
+        "SCAN message_event"
+      ]
+    },
+    {
+      "id": "9749b285ea01",
+      "sql": "SELECT COALESCE(SUM(smtp_in+smtp_out),0) FROM mail_flow_hour WHERE hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "9871ae7b8568",
+      "sql": "SELECT id, complete_end, last_ms, COALESCE(coverage,''), observations, conflicted, conflict_positions FROM smtp_auth_fragment\r\nWHERE server=@srv AND direction=@d AND role=@role AND source_key=@k AND session_id=@sid AND first_offset=@off AND COALESCE(origin_first_ms,first_ms)=@origin AND COALESCE(evidence_format,1)=@fmt AND part=@part;",
+      "plan": [
+        "SEARCH smtp_auth_fragment USING INDEX ux_authfrag_origin (server=? AND direction=? AND role=? AND source_key=? AND session_id=? AND first_offset=? AND <expr>=? AND <expr>=? AND part=?)"
+      ]
+    },
+    {
+      "id": "9876ae6aaa83",
+      "sql": "INSERT INTO mail_flow_hour SELECT h,MIN(s COLLATE BINARY),SUM(t),SUM(d),SUM(fl),SUM(m),MIN(tf),MAX(tl),SUM(si),SUM(so),SUM(sr),MIN(sf),MAX(sl) FROM (SELECT (e.time_ms-((e.time_ms%3600000+3600000)%3600000)) h,MIN(e.server) s,COUNT(*) t,COALESCE(SUM(e.event_id='DELIVER'),0) d,COALESCE(SUM(e.event_id IN('FAIL','DSN')),0) fl,COUNT(DISTINCT COALESCE(e.message_id,e.internal_id)) m,MIN(e.time_ms) tf,MAX(e.time_ms) tl,0 si,0 so,0 sr,NULL sf,NULL sl FROM message_event e INDEXED BY ix_msg_flow GROUP BY 1,e.server COLLATE NOCASE UNION ALL SELECT (e.time_ms-((e.time_ms%3600000+3600000)%3600000)) h,MIN(e.server) s,0 t,0 d,0 fl,0 m,NULL tf,NULL tl,COALESCE(SUM(e.direction='Receive'),0) si,COALESCE(SUM(e.direction<>'Receive'),0) so,COALESCE(SUM(e.status='Rejected'),0) sr,MIN(e.time_ms) sf,MAX(e.time_ms) sl FROM smtp_transaction e INDEXED BY ix_smtp_flow GROUP BY 1,e.server COLLATE NOCASE) GROUP BY h,s COLLATE NOCASE ORDER BY 1,2;",
+      "plan": [
+        "CO-ROUTINE (subquery-2)",
+        "  COMPOUND QUERY",
+        "    LEFT-MOST SUBQUERY",
+        "      SCAN e USING COVERING INDEX ix_msg_flow",
+        "      USE TEMP B-TREE FOR GROUP BY",
+        "      USE TEMP B-TREE FOR count(DISTINCT)",
+        "    UNION ALL",
+        "      SCAN e USING COVERING INDEX ix_smtp_flow",
+        "      USE TEMP B-TREE FOR GROUP BY",
+        "SCAN (subquery-2)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "98cef1afd53b",
+      "sql": "SELECT COALESCE(SUM(n),0) FROM smtp_tls_hour WHERE hour_ms=@a;",
+      "plan": [
+        "SEARCH smtp_tls_hour USING PRIMARY KEY (hour_ms=?)"
+      ]
+    },
+    {
+      "id": "99a90c666bb1",
+      "sql": "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='server_profile';",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "9a54611b0d3c",
+      "sql": "SELECT e.id,e.time_ms,e.client_id,e.status,COALESCE(e.rcpt_count,0),e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source FROM smtp_transaction e",
+      "plan": [
+        "SCAN e"
+      ]
+    },
+    {
+      "id": "9aefe3a8bb37",
+      "sql": "DELETE FROM message_event WHERE time_ms < @t;",
+      "plan": [
+        "SEARCH message_event USING COVERING INDEX ix_msg_flow (time_ms<?)"
+      ]
+    },
+    {
+      "id": "9bf78c90f549",
+      "sql": "SELECT name FROM sqlite_master WHERE type IN('table','trigger','index');",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "9c646e6df56d",
+      "sql": "SELECT hour_ms,messages FROM mail_flow_hour WHERE server=@s AND hour_ms>=@a AND hour_ms<@b ORDER BY hour_ms;",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "9c8c405e22a3",
+      "sql": "DELETE FROM access_client WHERE day=@d AND user=@u AND protocol=@p AND client_ip=@ip AND user_agent=@ua AND device_id=@dev AND auth_type=@a;",
+      "plan": [
+        "SEARCH access_client USING PRIMARY KEY (day=? AND user=? AND protocol=? AND client_ip=? AND user_agent=? AND device_id=? AND auth_type=?)"
+      ]
+    },
+    {
+      "id": "9cd93971da6b",
+      "sql": "DELETE FROM access_event WHERE time_ms < @t;",
+      "plan": [
+        "SEARCH access_event USING INDEX ix_event_time (time_ms<?)"
+      ]
+    },
+    {
+      "id": "9d151ec4fb6b",
+      "sql": "SELECT kind, guid, name, data, last_snapshot FROM discover_object;",
+      "plan": [
+        "SCAN discover_object"
+      ]
+    },
+    {
+      "id": "9eba3c35bae9",
+      "sql": "SELECT COUNT(*) FROM pragma_table_info('message_rollup') WHERE name IN('family','marks');",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "9f24fa2213d4",
+      "sql": "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='sqlite_sequence';",
+      "plan": [
+        "SCAN sqlite_schema"
+      ]
+    },
+    {
+      "id": "9f47216e0ade",
+      "sql": "SELECT e.id,e.time_ms,e.client_id,e.status,COALESCE(e.rcpt_count,0),e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source FROM smtp_transaction e INDEXED BY ix_smtp_unknown_peer WHERE e.client_id IS NULL AND e.time_ms>=@hA AND e.time_ms<@hB",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_unknown_peer (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "a0d76c2c9a97",
+      "sql": "SELECT actions,statuses FROM client_session WHERE id=@id;",
+      "plan": [
+        "SEARCH client_session USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "a181efb3c72e",
+      "sql": "SELECT MIN(time_ms) FROM message_event WHERE time_ms>=@from;",
+      "plan": [
+        "SEARCH message_event USING COVERING INDEX ix_msg_flow (time_ms>?)"
+      ]
+    },
+    {
+      "id": "a18dbb743d92",
+      "sql": "SELECT 1 FROM pragma_table_info(@t) WHERE name = @c;",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "a2ece7775d0f",
+      "sql": "SELECT account FROM run WHERE (mode='Collect' OR files>0) AND status IN('Completed','Incomplete') AND account IS NOT NULL AND account<>'' ORDER BY id DESC LIMIT @n;",
+      "plan": [
+        "SCAN run"
+      ]
+    },
+    {
+      "id": "a3115086d54f",
+      "sql": "SELECT server,status,duration_class,SUM(n) FROM mail_stat_hour WHERE hour_ms>=@a AND hour_ms<@b AND status IN(1,4,5,7)",
+      "plan": [
+        "SEARCH mail_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "a31d441fc05b",
+      "sql": "SELECT MIN(e.server), COUNT(DISTINCT e.internal_id) FROM message_event e INDEXED BY ix_msg_noid_flow WHERE e.message_id IS NULL AND e.time_ms>=@a AND e.time_ms<@b AND NOT EXISTS(SELECT 1 FROM message_event x INDEXED BY ix_msg_identity_time WHERE x.msg_hash=exl_msg_hash(e.internal_id) AND x.time_ms>=@a AND x.time_ms<@b AND x.message_id=e.internal_id COLLATE BINARY AND x.server=e.server COLLATE NOCASE) GROUP BY e.server COLLATE NOCASE;",
+      "plan": [
+        "SEARCH e USING INDEX ix_msg_noid_flow (time_ms>? AND time_ms<?)",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH x USING INDEX ix_msg_identity_time (msg_hash=? AND time_ms>? AND time_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY",
+        "USE TEMP B-TREE FOR count(DISTINCT)"
+      ]
+    },
+    {
+      "id": "a337a72d756d",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT 'message',r.identity,r.msg_hash FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@lo AND r.member_first_ms<@hi AND r.kind=0 AND r.events_count>0 AND r.family=4;",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>?)"
+      ]
+    },
+    {
+      "id": "a3ef702e6c56",
+      "sql": "UPDATE source_file SET fields=NULL WHERE fields_id IS NOT NULL AND fields IS NOT NULL;",
+      "plan": [
+        "SCAN source_file"
+      ]
+    },
+    {
+      "id": "a425ca0ca1c9",
+      "sql": "SELECT client_id FROM smtp_transaction WHERE id=@id;",
+      "plan": [
+        "SEARCH smtp_transaction USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "a4514e6e9044",
+      "sql": "SELECT (SELECT count(*) FROM sqlite_schema WHERE type='index' AND (name,sql) IN (VALUES('ix_rollup_last',@a),('ix_rollup_status_last',@b),('ix_session_time',@c)))+(SELECT count(*) FROM metadata WHERE key IN('rollup_max_span_ms','session_max_span_ms'));",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 3",
+        "  SCAN sqlite_schema",
+        "  LIST SUBQUERY 2",
+        "    SCAN 3-ROW VALUES CLAUSE",
+        "    CREATE BLOOM FILTER",
+        "SCALAR SUBQUERY 4",
+        "  SEARCH metadata USING COVERING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "a4d1b606f7f7",
+      "sql": "SELECT e.id,e.time_ms,e.client_id,e.status,COALESCE(e.rcpt_count,0),e.tls,CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END,CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END,e.auth_source FROM smtp_transaction e WHERE e.id=@id;",
+      "plan": [
+        "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "a4fb339f34ac",
+      "sql": "SELECT EXISTS(SELECT 1 FROM mail_stat_dirty);",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN mail_stat_dirty"
+      ]
+    },
+    {
+      "id": "a5772f9f972a",
+      "sql": "SELECT count(*) FROM access_usage WHERE client_ms IS NOT NULL OR mailbox_ms IS NOT NULL;",
+      "plan": [
+        "SCAN access_usage"
+      ]
+    },
+    {
+      "id": "a5b49e9f0029",
+      "sql": "SELECT count(*) FROM message_rollup_value;",
+      "plan": [
+        "SCAN message_rollup_value"
+      ]
+    },
+    {
+      "id": "a6eb1856d3ce",
+      "sql": "UPDATE smtp_transaction SET auth_user=@p0,auth_mechanism=@p1,auth_result=@p2,auth_attempt_result=@p3,auth_source=@p4,auth_evidence_id=@p5,client_id=@p7 WHERE id=@p6;",
+      "plan": [
+        "SEARCH smtp_transaction USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "a6f1c701c8a7",
+      "sql": "SELECT id FROM smtp_client WHERE remote_host=@h AND ifnull(helo,x'')=ifnull(@helo,x'') AND server=@s COLLATE NOCASE AND direction=@d AND ifnull(role,x'')=ifnull(@r,x'') AND ifnull(connector,x'')=ifnull(@c,x'') AND ifnull(account,x'')=ifnull(@a,x'');",
+      "plan": [
+        "SEARCH smtp_client USING COVERING INDEX ux_smtp_client (remote_host=? AND <expr>=? AND server=? AND direction=? AND <expr>=? AND <expr>=? AND <expr>=?)"
+      ]
+    },
+    {
+      "id": "a736b86b2532",
+      "sql": "SELECT skey FROM client_session WHERE skey > @after ORDER BY skey LIMIT 1;",
+      "plan": [
+        "SEARCH client_session USING COVERING INDEX ix_session_key (skey>?)"
+      ]
+    },
+    {
+      "id": "a7a00c242dcf",
+      "sql": "SELECT time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY ORDER BY time_ms,id;",
+      "plan": [
+        "SEARCH message_event USING INDEX ix_msg_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "a7b52de33834",
+      "sql": "DELETE FROM queue_nexthop_hour WHERE hour_ms=@h AND server=@s AND next_hop=@n;",
+      "plan": [
+        "SEARCH queue_nexthop_hour USING PRIMARY KEY (hour_ms=? AND server=? AND next_hop=?)"
+      ]
+    },
+    {
+      "id": "a80479c765cd",
+      "sql": "SELECT name FROM sqlite_master WHERE type='index';",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "a8059cd6b907",
+      "sql": "SELECT user, protocol, day, last_success_ms FROM access_usage INDEXED BY ix_usage_day_success WHERE day >= @d0 AND day <= @d1 AND last_success_ms > 0;",
+      "plan": [
+        "SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)"
+      ]
+    },
+    {
+      "id": "aa4aea517d19",
+      "sql": "SELECT count(*) FROM \"access_client\" WHERE \"auth_type\" IS NOT '';",
+      "plan": [
+        "SCAN access_client USING COVERING INDEX ix_client_user"
+      ]
+    },
+    {
+      "id": "aa98522f5de8",
+      "sql": "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN('perf_stat_hour','perf_detail_hour','perf_instance');",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "aad63a6dc932",
+      "sql": "DELETE FROM mail_flow_hour WHERE hour_ms < @h;",
+      "plan": [
+        "SEARCH mail_flow_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "aaf9e9ff303e",
+      "sql": "INSERT OR IGNORE INTO source_fields(text) SELECT fields FROM source_file WHERE fields IS NOT NULL AND typeof(fields)='text' GROUP BY fields ORDER BY fields;",
+      "plan": [
+        "SCAN source_file",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "id": "aafa2f7d81e2",
+      "sql": "SELECT direction,tls,cipher,SUM(n) FROM smtp_tls_hour WHERE hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH smtp_tls_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "ab628212cab7",
+      "sql": "SELECT DISTINCT day||'|'||@n||'|'||substr(skey,length(day)+length(@x)+3) FROM client_session WHERE user=@x AND substr(skey,1,length(day)+length(@x)+2) = day||'|'||@x||'|';",
+      "plan": [
+        "SEARCH client_session USING INDEX ix_session_user (user=?)",
+        "USE TEMP B-TREE FOR DISTINCT"
+      ]
+    },
+    {
+      "id": "ac3b9245e9f2",
+      "sql": "SELECT hour_ms,server FROM mail_flow_dirty ORDER BY hour_ms,server LIMIT 4096;",
+      "plan": [
+        "SCAN mail_flow_dirty"
+      ]
+    },
+    {
+      "id": "acfe8ea5b6c8",
+      "sql": "DELETE FROM access_client WHERE user=@x;",
+      "plan": [
+        "SEARCH access_client USING INDEX ix_client_user (user=?)"
+      ]
+    },
+    {
+      "id": "ad59e1132d76",
+      "sql": "SELECT COUNT(*),MIN(time_ms),MAX(time_ms) FROM smtp_transaction WHERE msg_hash=@h AND message_id=@m COLLATE BINARY;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "ad7cc433cf56",
+      "sql": "SELECT connector, local_ep, remote_ep, helo FROM smtp_auth_fragment WHERE server=@p0 AND role=@p1 AND direction=@p2 AND session_id=@p3 AND COALESCE(source_key,'')=@p4 AND first_offset=@p5 AND COALESCE(origin_first_ms,first_ms)=@p6 ORDER BY id LIMIT 1;",
+      "plan": [
+        "SEARCH smtp_auth_fragment USING INDEX ix_authfrag_origin_page (server=? AND role=? AND direction=? AND session_id=? AND <expr>=? AND <expr>=? AND first_offset=?)"
+      ]
+    },
+    {
+      "id": "ae0bc17a0a56",
+      "sql": "SELECT 1 FROM source_file s WHERE s.fields_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_fields d WHERE d.id=s.fields_id) LIMIT 1;",
+      "plan": [
+        "SCAN s",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "ae5932950c54",
+      "sql": "SELECT COUNT(*) FROM smtp_client_dirty;",
+      "plan": [
+        "SCAN smtp_client_dirty"
+      ]
+    },
+    {
+      "id": "ae9a2d3f4f6d",
+      "sql": "SELECT next_hop,COALESCE(sessions,0),COALESCE(failed,0),COALESCE(messages,0),COALESCE(bytes,0),COALESCE(queue_max,0),COALESCE(queue_sum,0) FROM queue_nexthop_hour WHERE hour_ms=@h AND server=@s AND next_hop<>@o ORDER BY COALESCE(sessions,0) DESC, COALESCE(queue_max,0) DESC, next_hop LIMIT -1 OFFSET @k;",
+      "plan": [
+        "SEARCH queue_nexthop_hour USING PRIMARY KEY (hour_ms=? AND server=?)",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "af05e2098740",
+      "sql": "SELECT c.direction, c.role, c.connector, c.remote_host, c.helo, c.account, SUM(CASE WHEN h.hour_ms>=@a AND h.hour_ms<@b THEN h.n ELSE 0 END), MAX(h.max_ms), MAX(CASE WHEN h.hour_ms>=@a AND h.hour_ms<@b THEN h.max_ms END) FROM smtp_client c CROSS JOIN smtp_client_hour h ON h.client_id=c.id WHERE c.server=@s COLLATE NOCASE AND h.hour_ms<@b GROUP BY c.id;",
+      "plan": [
+        "SCAN c",
+        "SEARCH h USING PRIMARY KEY (client_id=? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "af43eab7d1cb",
+      "sql": "DELETE FROM access_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH access_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "af937c8de1fe",
+      "sql": "SELECT COUNT(*) FROM smtp_transaction WHERE msg_hash=@p0;",
+      "plan": [
+        "SEARCH smtp_transaction USING COVERING INDEX ix_smtp_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "afb9de78f963",
+      "sql": "DELETE FROM transport_episode WHERE COALESCE(end_ms, start_ms) < @t;",
+      "plan": [
+        "SCAN transport_episode"
+      ]
+    },
+    {
+      "id": "b018d9edc7d8",
+      "sql": "DELETE FROM client_session WHERE id=@p0;",
+      "plan": [
+        "SEARCH client_session USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "b165444ec3a4",
+      "sql": "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='perf_stat_hour';",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "b1cdc0a49c5d",
+      "sql": "SELECT name,tbl_name FROM sqlite_schema;",
+      "plan": [
+        "SCAN sqlite_schema"
+      ]
+    },
+    {
+      "id": "b1d471eaece7",
+      "sql": "SELECT id, server, path, offset, COALESCE(last_write_ms,0) FROM source_file WHERE kind='EasBackEnd' AND offset > 0 AND id <= @b ORDER BY id;",
+      "plan": [
+        "SEARCH source_file USING INTEGER PRIMARY KEY (rowid<?)"
+      ]
+    },
+    {
+      "id": "b2063ff717dd",
+      "sql": "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=@n;",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "b23413abdf7a",
+      "sql": "SELECT tx_id FROM smtp_client_pending ORDER BY tx_id LIMIT 512;",
+      "plan": [
+        "SCAN smtp_client_pending"
+      ]
+    },
+    {
+      "id": "b2910a631274",
+      "sql": "UPDATE metadata SET value=@s WHERE key='session_max_span_ms';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "b319b991df88",
+      "sql": "SELECT r.kind,r.sender,r.recipients,COALESCE(r.size_kb,0) FROM message_rollup r WHERE ((r.kind=0 AND r.events_count>0) OR r.kind=1) AND r.member_last_ms>=@a AND r.member_last_ms<@b",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)"
+      ]
+    },
+    {
+      "id": "b33a18e01e88",
+      "sql": "DELETE FROM integrity_range WHERE tbl=@t AND from_id=@f;",
+      "plan": [
+        "SEARCH integrity_range USING PRIMARY KEY (tbl=? AND from_id=?)"
+      ]
+    },
+    {
+      "id": "b5767fbbb9ac",
+      "sql": "DELETE FROM smtp_connection_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH smtp_connection_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "b6c193d28307",
+      "sql": "SELECT kind,start_ms,end_ms,source FROM transport_episode WHERE server=@s AND COALESCE(end_ms,start_ms)>=@a AND start_ms<@b ORDER BY start_ms,source LIMIT 1000;",
+      "plan": [
+        "SEARCH transport_episode USING PRIMARY KEY (server=?)",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "b78371f8c00b",
+      "sql": "SELECT COUNT(DISTINCT user) FROM access_usage WHERE day >= @d0 AND day <= @d1",
+      "plan": [
+        "USE TEMP B-TREE FOR count(DISTINCT)",
+        "SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)"
+      ]
+    },
+    {
+      "id": "b8b1a7d9f3ff",
+      "sql": "SELECT COALESCE(SUM(CASE WHEN direction=2 THEN n ELSE 0 END),0), COALESCE(SUM(CASE WHEN direction=1 THEN n ELSE 0 END),0), MAX(CASE WHEN direction IN (1,2) THEN hour_ms END) FROM mail_stat_hour WHERE hour_ms>=@a AND hour_ms<@b AND server=@s COLLATE NOCASE;",
+      "plan": [
+        "SEARCH mail_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "b8cab776e9b6",
+      "sql": "SELECT type FROM pragma_table_info(@t) WHERE name=@n;",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "b9f5d3114255",
+      "sql": "SELECT c.id,c.remote_host,COALESCE(c.helo,''),COALESCE(c.connector,''),CASE WHEN c.account IS NOT NULL AND c.account<>'' THEN 1 ELSE 0 END,COALESCE(t.text,''),SUM(h.n) FROM smtp_client_hour h JOIN smtp_client c ON c.id=h.client_id LEFT JOIN smtp_client_value s ON s.id=h.status LEFT JOIN smtp_client_value t ON t.id=h.tls WHERE h.hour_ms>=@a AND h.hour_ms<@b AND c.direction='Receive' AND s.text='Accepted'",
+      "plan": [
+        "SEARCH s USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?)",
+        "SEARCH h USING INDEX ix_smtp_client_hour (hour_ms>? AND hour_ms<?)",
+        "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+        "SEARCH t USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "ba45a8ca16e8",
+      "sql": "SELECT count(*) FROM message_rollup WHERE family IS NULL;",
+      "plan": [
+        "SCAN message_rollup"
+      ]
+    },
+    {
+      "id": "baa036cca78f",
+      "sql": "SELECT message_id,msg_hash,time_ms,end_ms,server,mail_from,rcpts,status,direction FROM smtp_transaction NOT INDEXED ORDER BY message_id COLLATE BINARY,time_ms,id;",
+      "plan": [
+        "SCAN smtp_transaction",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "bb999fa60f47",
+      "sql": "SELECT MAX(last_ms) FROM source_file WHERE server=@s AND kind=@k;",
+      "plan": [
+        "SEARCH source_file USING INDEX ux_source_file_key (server=? AND kind=?)"
+      ]
+    },
+    {
+      "id": "bbbf04d7f71b",
+      "sql": "SELECT id, auth_user, auth_mechanism, auth_result, auth_attempt_result, auth_source, auth_evidence_id, time_ms, client_id, server, direction, role, connector, remote_ep, helo FROM smtp_transaction WHERE auth_fragment_id=@p0 AND auth_sequence=@p1 AND id>@p2 ORDER BY id LIMIT 256;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_auth_fragment (auth_fragment_id=? AND auth_sequence=? AND rowid>?)"
+      ]
+    },
+    {
+      "id": "bcb3ef15cc7e",
+      "sql": "SELECT key,value FROM metadata WHERE key LIKE 'counters_newest:%' OR key LIKE 'counters_gap:%' OR key LIKE 'counters_basis:%';",
+      "plan": [
+        "SCAN metadata"
+      ]
+    },
+    {
+      "id": "bd0caafb0ab3",
+      "sql": "UPDATE access_client SET user=@n WHERE day=@d AND user=@u AND protocol=@p AND client_ip=@ip AND user_agent=@ua AND device_id=@dev AND auth_type=@a;",
+      "plan": [
+        "SEARCH access_client USING PRIMARY KEY (day=? AND user=? AND protocol=? AND client_ip=? AND user_agent=? AND device_id=? AND auth_type=?)"
+      ]
+    },
+    {
+      "id": "bd1b94b6e757",
+      "sql": "SELECT 1 FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY LIMIT 1;",
+      "plan": [
+        "SEARCH message_event USING INDEX ix_msg_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "bda14bb15ec7",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT 'message',r.identity,r.msg_hash FROM message_rollup r WHERE r.kind=0 AND r.events_count>0 AND r.family=4;",
+      "plan": [
+        "SEARCH r USING INDEX sqlite_autoindex_message_rollup_1 (kind=?)"
+      ]
+    },
+    {
+      "id": "bda9eb9ffb97",
+      "sql": "UPDATE metadata SET value='done' WHERE key='schema14_recompute' AND value='pending' AND NOT EXISTS(SELECT 1 FROM message_rollup_dirty);",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)",
+        "SCALAR SUBQUERY 1",
+        "  SCAN message_rollup_dirty"
+      ]
+    },
+    {
+      "id": "c08a9fb51b7b",
+      "sql": "SELECT COUNT(*) FROM source_file s WHERE s.fields IS NOT NULL AND typeof(s.fields)='text'\n AND NOT EXISTS(SELECT 1 FROM source_fields d WHERE d.id=s.fields_id AND d.text=s.fields);",
+      "plan": [
+        "SCAN s",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "c1064d1a30ea",
+      "sql": "DELETE FROM mail_domain_hour WHERE hour_ms=@a;",
+      "plan": [
+        "SEARCH mail_domain_hour USING PRIMARY KEY (hour_ms=?)"
+      ]
+    },
+    {
+      "id": "c16184ea6bf0",
+      "sql": "SELECT COUNT(*) FROM pragma_table_info('mail_flow_hour');",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "c16f38a08409",
+      "sql": "DELETE FROM client_session WHERE user=@x;",
+      "plan": [
+        "SEARCH client_session USING INDEX ix_session_user (user=?)"
+      ]
+    },
+    {
+      "id": "c260c40b358e",
+      "sql": "SELECT id,kind,identity,msg_hash,first_ms,last_ms,member_first_ms,member_last_ms,status,sender,recipients,recipient_count,delivered,failed,subject,size_kb,direction,servers,events,events_count,smtp_count FROM message_rollup r",
+      "plan": [
+        "SCAN r"
+      ]
+    },
+    {
+      "id": "c3177c859ad8",
+      "sql": "SELECT hour_ms,bytes,volume_free,volume_total FROM size_hour WHERE server=@s AND kind=@k AND hour_ms>=@a AND hour_ms<@b ORDER BY hour_ms;",
+      "plan": [
+        "SEARCH size_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "c4282ea9d6e4",
+      "sql": "SELECT count(*) FROM smtp_transaction WHERE tls_detail IS NOT NULL;",
+      "plan": [
+        "SCAN smtp_transaction"
+      ]
+    },
+    {
+      "id": "c48a47351452",
+      "sql": "SELECT id, user, protocol, time_ms FROM access_event WHERE outcome <> 'Success' AND recovered_ms IS NULL AND time_ms >= @since;",
+      "plan": [
+        "SEARCH access_event USING COVERING INDEX ix_event_resolution (time_ms>?)"
+      ]
+    },
+    {
+      "id": "c4ee15c71518",
+      "sql": "DELETE FROM integrity_seal WHERE seq < COALESCE((SELECT MIN(seal) FROM integrity_range), @seq) AND seq < @keep;",
+      "plan": [
+        "SEARCH integrity_seal USING INTEGER PRIMARY KEY (rowid<?)",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH integrity_range USING PRIMARY KEY"
+      ]
+    },
+    {
+      "id": "c5026140b6c9",
+      "sql": "SELECT hour_ms,server,counter,n,sum,min,max FROM perf_stat_hour WHERE instance=0 AND hour_ms>=@a AND hour_ms<@b",
+      "plan": [
+        "SEARCH perf_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "c557fd5d412f",
+      "sql": "SELECT kind,identity,msg_hash FROM message_rollup_dirty ORDER BY kind,identity;",
+      "plan": [
+        "SCAN message_rollup_dirty"
+      ]
+    },
+    {
+      "id": "c6dc49abdc3c",
+      "sql": "DELETE FROM source_file WHERE COALESCE(last_write_ms,0) < @t;",
+      "plan": [
+        "SCAN source_file"
+      ]
+    },
+    {
+      "id": "c79d18ca863f",
+      "sql": "SELECT sid,user,status,names,hints,lines,first_ms,last_ms,resolved_ms,applied_ms FROM identity_map;",
+      "plan": [
+        "SCAN identity_map"
+      ]
+    },
+    {
+      "id": "ca25dff8967c",
+      "sql": "SELECT COUNT(*) FROM smtp_transaction e WHERE e.client_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM smtp_client c WHERE c.id=e.client_id);",
+      "plan": [
+        "SEARCH e USING COVERING INDEX ix_smtp_client (client_id>?)",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "ca3e7cab2324",
+      "sql": "SELECT member_last_ms FROM message_rollup INDEXED BY ix_rollup_last ORDER BY member_last_ms LIMIT 1;",
+      "plan": [
+        "SCAN message_rollup USING COVERING INDEX ix_rollup_last"
+      ]
+    },
+    {
+      "id": "ca899d56f582",
+      "sql": "SELECT server, SUM(requests) FROM access_usage WHERE user=@x GROUP BY server;",
+      "plan": [
+        "SEARCH access_usage USING INDEX ix_usage_user (user=?)",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "id": "cc28955b4c34",
+      "sql": "SELECT MAX(last_ms) FROM access_usage WHERE day=@d AND server=@s;",
+      "plan": [
+        "SEARCH access_usage USING PRIMARY KEY (day=? AND server=?)"
+      ]
+    },
+    {
+      "id": "ccb7f2c16120",
+      "sql": "SELECT r.identity, r.msg_hash FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@a AND r.member_last_ms<@ab AND r.member_first_ms<@a AND r.kind=0 AND r.events_count>0;",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)"
+      ]
+    },
+    {
+      "id": "cd471a6acacf",
+      "sql": "SELECT DISTINCT connector FROM smtp_connection_hour WHERE hour_ms >= @s AND direction = 'Send' AND connector <> '';",
+      "plan": [
+        "SEARCH smtp_connection_hour USING PRIMARY KEY (hour_ms>?)",
+        "USE TEMP B-TREE FOR DISTINCT"
+      ]
+    },
+    {
+      "id": "cdf4efa0cdb4",
+      "sql": "UPDATE source_file SET fields_id=(SELECT d.id FROM source_fields d WHERE d.text=source_file.fields) WHERE fields_id IS NULL AND fields IS NOT NULL AND typeof(fields)='text';",
+      "plan": [
+        "SCAN source_file",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH d USING COVERING INDEX sqlite_autoindex_source_fields_1 (text=?)"
+      ]
+    },
+    {
+      "id": "cec8d47f6e21",
+      "sql": "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='mail_stat_dirty') AND (EXISTS(SELECT 1 FROM mail_stat_dirty) OR EXISTS(SELECT 1 FROM smtp_tls_dirty));",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN sqlite_master",
+        "SCALAR SUBQUERY 2",
+        "  SCAN mail_stat_dirty",
+        "SCALAR SUBQUERY 3",
+        "  SCAN smtp_tls_dirty"
+      ]
+    },
+    {
+      "id": "cf5494a9cd15",
+      "sql": "DELETE FROM smtp_tls_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH smtp_tls_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "cf68b3b35651",
+      "sql": "SELECT r.servers, COUNT(*) FROM message_rollup r INDEXED BY ix_rollup_last WHERE r.member_last_ms>=@a AND r.member_last_ms<@b AND r.member_first_ms>=@a AND r.kind=0 AND r.events_count>0 GROUP BY r.servers;",
+      "plan": [
+        "SEARCH r USING COVERING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "id": "d05f9781bff6",
+      "sql": "SELECT COUNT(*) FROM queue_nexthop_hour WHERE hour_ms=@h AND server=@s AND next_hop<>@o;",
+      "plan": [
+        "SEARCH queue_nexthop_hour USING PRIMARY KEY (hour_ms=? AND server=?)"
+      ]
+    },
+    {
+      "id": "d133f3957d69",
+      "sql": "SELECT r.id,r.kind,r.identity,r.msg_hash,r.first_ms,r.last_ms,r.member_first_ms,r.member_last_ms,s.text,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,d.text,v.text,x.text,r.events_count,r.smtp_count FROM message_rollup r LEFT JOIN message_rollup_value s ON s.id=r.status LEFT JOIN message_rollup_value d ON d.id=r.direction LEFT JOIN message_rollup_value v ON v.id=r.servers LEFT JOIN message_rollup_value x ON x.id=r.events WHERE r.kind=@k AND r.identity=@m COLLATE BINARY;",
+      "plan": [
+        "SEARCH r USING INDEX sqlite_autoindex_message_rollup_1 (kind=? AND identity=?)",
+        "SEARCH s USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH v USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+        "SEARCH x USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "d153d4dc1ade",
+      "sql": "SELECT key,value FROM metadata WHERE key LIKE 'smtp_counted:%';",
+      "plan": [
+        "SCAN metadata"
+      ]
+    },
+    {
+      "id": "d1b06a29539c",
+      "sql": "UPDATE run SET status='Interrupted', ended_ms=COALESCE(ended_ms,started_ms) WHERE status='Running';",
+      "plan": [
+        "SCAN run"
+      ]
+    },
+    {
+      "id": "d1bab0669247",
+      "sql": "DELETE FROM mail_stat_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH mail_stat_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "d2386e84dbe6",
+      "sql": "SELECT CAST(value AS INTEGER) FROM metadata WHERE key='rollup_max_span_ms';",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "d44d3ae3a75d",
+      "sql": "DELETE FROM queue_stat_5m WHERE bucket_ms < @t;",
+      "plan": [
+        "SEARCH queue_stat_5m USING PRIMARY KEY (bucket_ms<?)"
+      ]
+    },
+    {
+      "id": "d63dcfaaf6d4",
+      "sql": "SELECT name FROM sqlite_master WHERE type IN('table','index');",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "d710aa80fe4d",
+      "sql": "SELECT EXISTS(SELECT 1 FROM message_rollup);",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN message_rollup USING COVERING INDEX sqlite_autoindex_message_rollup_1"
+      ]
+    },
+    {
+      "id": "d72a0507839d",
+      "sql": "SELECT COUNT(DISTINCT message_id) FROM message_event WHERE time_ms >= @t0 AND time_ms < @t1 AND message_id = @m COLLATE NOCASE;",
+      "plan": [
+        "USE TEMP B-TREE FOR count(DISTINCT)",
+        "SEARCH message_event USING COVERING INDEX ix_msg_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "d84ad7273baa",
+      "sql": "SELECT time_ms,server,connector,remote_ep,tls,mail_from,rcpt_count,status,response,message_id,id,transcript IS NOT NULL FROM smtp_transaction WHERE time_ms >= @t0 AND time_ms < @t1 AND direction='Send'",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "d89d74ff263d",
+      "sql": "SELECT e.status,e.response,e.direction FROM smtp_transaction e WHERE e.time_ms>=@a AND e.time_ms<@b AND e.status IN('Rejected','Deferred')",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "da3623fc8d25",
+      "sql": "SELECT count(*),coalesce(max(seq),0),(SELECT coalesce(max(id),0) FROM message_rollup),count(*) FILTER(WHERE typeof(name)<>'text' OR typeof(seq)<>'integer') FROM sqlite_sequence WHERE name='message_rollup';",
+      "plan": [
+        "SCAN sqlite_sequence",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH message_rollup"
+      ]
+    },
+    {
+      "id": "dad1b65ff2fb",
+      "sql": "SELECT (SELECT page_count FROM pragma_page_count())*(SELECT page_size FROM pragma_page_size());",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN pragma_page_count VIRTUAL TABLE INDEX 0:",
+        "SCALAR SUBQUERY 2",
+        "  SCAN pragma_page_size VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "dbd9e7754cab",
+      "sql": "SELECT COALESCE(MAX(member_last_ms-member_first_ms),0) FROM message_rollup INDEXED BY ix_rollup_last",
+      "plan": [
+        "SEARCH message_rollup USING COVERING INDEX ix_rollup_last"
+      ]
+    },
+    {
+      "id": "dbe7dda31e64",
+      "sql": "UPDATE integrity_range SET to_id=@t,row_count=@r,min_ms=@mi,max_ms=@ma,digest=@d,seal=@s WHERE tbl=@tb AND from_id=@f;",
+      "plan": [
+        "SEARCH integrity_range USING PRIMARY KEY (tbl=? AND from_id=?)"
+      ]
+    },
+    {
+      "id": "dd4af93b548b",
+      "sql": "SELECT name, data FROM discover_object WHERE kind=@k AND guid=@g;",
+      "plan": [
+        "SEARCH discover_object USING PRIMARY KEY (kind=? AND guid=?)"
+      ]
+    },
+    {
+      "id": "dd82f84faaad",
+      "sql": "DELETE FROM access_usage WHERE day < @d;",
+      "plan": [
+        "SEARCH access_usage USING PRIMARY KEY (day<?)"
+      ]
+    },
+    {
+      "id": "dd9f82c5f9c4",
+      "sql": "SELECT h.client_id,h.status,h.tls,h.mechanism,h.result,h.attempt,h.source,h.n,h.rcpts,h.min_id,h.min_ms,h.max_ms FROM smtp_client_hour h WHERE h.client_id=@c AND h.hour_ms>=@hA AND h.hour_ms<@hB",
+      "plan": [
+        "SEARCH h USING PRIMARY KEY (client_id=? AND hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "ddc24f702a38",
+      "sql": "SELECT hour_ms,lower(server),direction,lower(connector),tls,cipher,kex,n FROM smtp_tls_hour",
+      "plan": [
+        "SCAN smtp_tls_hour"
+      ]
+    },
+    {
+      "id": "de1ecc0694cb",
+      "sql": "SELECT DISTINCT server FROM smtp_transaction WHERE msg_hash=@p0 AND message_id=@p1 COLLATE BINARY ORDER BY server;",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_identity_time (msg_hash=?)",
+        "USE TEMP B-TREE FOR DISTINCT"
+      ]
+    },
+    {
+      "id": "deef1eb2e796",
+      "sql": "SELECT id FROM source_fields WHERE text=@p0;",
+      "plan": [
+        "SEARCH source_fields USING COVERING INDEX sqlite_autoindex_source_fields_1 (text=?)"
+      ]
+    },
+    {
+      "id": "e01584605a31",
+      "sql": "SELECT user, protocol, requests, first_ms, last_ms FROM access_usage WHERE day=@d AND server=@s;",
+      "plan": [
+        "SEARCH access_usage USING PRIMARY KEY (day=? AND server=?)"
+      ]
+    },
+    {
+      "id": "e164151beaf1",
+      "sql": "SELECT count(*) FROM identity_map;",
+      "plan": [
+        "SCAN identity_map USING COVERING INDEX ix_identity_user"
+      ]
+    },
+    {
+      "id": "e1bd7550bb05",
+      "sql": "SELECT COALESCE(MAX(member_last_ms-member_first_ms),0) FROM message_rollup INDEXED BY ix_rollup_last;",
+      "plan": [
+        "SEARCH message_rollup USING COVERING INDEX ix_rollup_last"
+      ]
+    },
+    {
+      "id": "e1ee8553c552",
+      "sql": "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY ORDER BY time_ms,id;",
+      "plan": [
+        "SEARCH message_event USING INDEX ix_msg_identity_time (msg_hash=?)"
+      ]
+    },
+    {
+      "id": "e2d11835f5b2",
+      "sql": "SELECT id, server, path, offset, COALESCE(last_write_ms,0) FROM source_file WHERE kind='HttpProxy' AND offset > 0 AND id <= @b ORDER BY id;",
+      "plan": [
+        "SEARCH source_file USING INTEGER PRIMARY KEY (rowid<?)"
+      ]
+    },
+    {
+      "id": "e2d859a2c62e",
+      "sql": "SELECT time_ms,server,connector,remote_ep,helo,tls,auth,mail_from,rcpt_count,status,response,message_id,id,role,auth_mechanism, auth_result, auth_attempt_result, auth_user, auth_source FROM smtp_transaction WHERE time_ms >= @t0 AND time_ms < @t1 AND direction='Receive'",
+      "plan": [
+        "SEARCH smtp_transaction USING INDEX ix_smtp_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "e30f85fdab89",
+      "sql": "SELECT r.kind,r.sender,r.recipients,COALESCE(r.size_kb,0),d.text FROM message_rollup r INDEXED BY ix_rollup_last LEFT JOIN message_rollup_value d ON d.id=r.direction WHERE r.member_last_ms>=@a AND r.member_last_ms<@b AND ((r.kind=0 AND r.events_count>0) OR r.kind=1);",
+      "plan": [
+        "SEARCH r USING INDEX ix_rollup_last (member_last_ms>? AND member_last_ms<?)",
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "e43665567220",
+      "sql": "SELECT name,tbl_name,sql FROM sqlite_schema;",
+      "plan": [
+        "SCAN sqlite_schema"
+      ]
+    },
+    {
+      "id": "e49b546c2e3d",
+      "sql": "UPDATE run SET ended_ms=@e,status=@st,files=@f,bytes=@b,lines=@l,kept=@k,noise=@n,error=@err WHERE id=@id;",
+      "plan": [
+        "SEARCH run USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "e4f4e1f53c98",
+      "sql": "SELECT hour_ms,server FROM smtp_tls_dirty;",
+      "plan": [
+        "SCAN smtp_tls_dirty"
+      ]
+    },
+    {
+      "id": "e565971add50",
+      "sql": "SELECT COALESCE(MAX(id),0) FROM source_file;",
+      "plan": [
+        "SEARCH source_file"
+      ]
+    },
+    {
+      "id": "e67d2ca52fbe",
+      "sql": "SELECT name,sql FROM sqlite_schema WHERE type='table' ORDER BY name COLLATE BINARY;",
+      "plan": [
+        "SCAN sqlite_schema",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ]
+    },
+    {
+      "id": "e6a665006801",
+      "sql": "SELECT transcript FROM smtp_transaction WHERE id=@id;",
+      "plan": [
+        "SEARCH smtp_transaction USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "e6af32ce5a1c",
+      "sql": "SELECT COUNT(*) FROM source_file s WHERE s.fields_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM source_fields d WHERE d.id=s.fields_id);",
+      "plan": [
+        "SCAN s",
+        "CORRELATED SCALAR SUBQUERY 1",
+        "  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)"
+      ]
+    },
+    {
+      "id": "e7f227c26f18",
+      "sql": "SELECT MIN(hour_ms) FROM mail_stat_hour;",
+      "plan": [
+        "SEARCH mail_stat_hour USING PRIMARY KEY"
+      ]
+    },
+    {
+      "id": "e8028e889ad9",
+      "sql": "SELECT (SELECT COUNT(*) FROM pragma_table_info('access_client') WHERE pk>0)=7 AND (SELECT COUNT(*) FROM pragma_table_info('access_client') WHERE name='auth_type' AND pk=7)=1;",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:",
+        "SCALAR SUBQUERY 2",
+        "  SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "e8105fe2ebfb",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT 'smtp',CAST(id AS TEXT),NULL FROM smtp_transaction WHERE message_id IS NULL;",
+      "plan": [
+        "SCAN smtp_transaction"
+      ]
+    },
+    {
+      "id": "ececbda8c18b",
+      "sql": "DELETE FROM smtp_client_hour WHERE client_id=@c AND hour_ms=@h;",
+      "plan": [
+        "SEARCH smtp_client_hour USING PRIMARY KEY (client_id=? AND hour_ms=?)"
+      ]
+    },
+    {
+      "id": "ed10d99ae859",
+      "sql": "SELECT (SELECT COALESCE(MAX(id),0) FROM discover_snapshot)||'/'||(SELECT COUNT(*) FROM discover_object)||'/'||(SELECT COALESCE(SUM(last_snapshot),0) FROM discover_object);",
+      "plan": [
+        "SCAN CONSTANT ROW",
+        "SCALAR SUBQUERY 1",
+        "  SEARCH discover_snapshot",
+        "SCALAR SUBQUERY 2",
+        "  SCAN discover_object",
+        "SCALAR SUBQUERY 3",
+        "  SCAN discover_object"
+      ]
+    },
+    {
+      "id": "ee111b50c103",
+      "sql": "SELECT counter,n,sum,min,max FROM perf_stat_hour WHERE hour_ms=@h AND server=@s COLLATE NOCASE AND instance=0 ORDER BY counter;",
+      "plan": [
+        "SEARCH perf_stat_hour USING PRIMARY KEY (hour_ms=? AND server=?)"
+      ]
+    },
+    {
+      "id": "ef55fe468b67",
+      "sql": "SELECT data FROM session_step WHERE session_id=@id ORDER BY time_ms,rowid;",
+      "plan": [
+        "SEARCH session_step USING INDEX ix_step_session (session_id=?)"
+      ]
+    },
+    {
+      "id": "f223fe60484a",
+      "sql": "SELECT hour_ms,n,sum,max FROM perf_stat_hour WHERE server=@s COLLATE NOCASE AND counter=@c AND instance=0 AND hour_ms>=@a AND hour_ms<@b ORDER BY hour_ms;",
+      "plan": [
+        "SEARCH perf_stat_hour USING PRIMARY KEY (hour_ms>? AND hour_ms<?)"
+      ]
+    },
+    {
+      "id": "f23fa40b0086",
+      "sql": "SELECT coalesce(max(id),0) FROM message_rollup_value;",
+      "plan": [
+        "SEARCH message_rollup_value"
+      ]
+    },
+    {
+      "id": "f39bae41914b",
+      "sql": "SELECT e.client_id c,(e.time_ms-((e.time_ms%3600000+3600000)%3600000)) h,COALESCE(s.id,CASE WHEN e.status IS NULL THEN 0 ELSE -1 END) st,COALESCE(t.id,CASE WHEN e.tls IS NULL THEN 0 ELSE -1 END) tl,COALESCE(m.id,-1) me,COALESCE(r.id,-1) re,COALESCE(a.id,-1) at,COALESCE(o.id,CASE WHEN e.auth_source IS NULL THEN 0 ELSE -1 END) so,COUNT(*) n,SUM(COALESCE(e.rcpt_count,0)) rc,MIN(e.id) mi,MIN(e.time_ms) fm,MAX(e.time_ms) lm FROM smtp_transaction e LEFT JOIN smtp_client_value s ON s.text=e.status LEFT JOIN smtp_client_value t ON t.text=e.tls LEFT JOIN smtp_client_value m ON m.text=CASE WHEN e.auth_source='Overflow' THEN 'Not available' WHEN e.auth_mechanism IS NOT NULL THEN e.auth_mechanism WHEN e.auth_source='NotApplicable' THEN 'None' ELSE 'Not available' END LEFT JOIN smtp_client_value r ON r.text=CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_result,'Unknown') END LEFT JOIN smtp_client_value a ON a.text=CASE WHEN e.auth_source='Overflow' THEN 'Unknown' ELSE COALESCE(e.auth_attempt_result,'Unknown') END LEFT JOIN smtp_client_value o ON o.text=e.auth_source WHERE e.client_id IS NOT NULL GROUP BY 1,2,3,4,5,6,7,8",
+      "plan": [
+        "SEARCH e USING INDEX ix_smtp_client (client_id>?)",
+        "SEARCH s USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?) LEFT-JOIN",
+        "SEARCH t USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?) LEFT-JOIN",
+        "SEARCH m USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?) LEFT-JOIN",
+        "SEARCH r USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?) LEFT-JOIN",
+        "SEARCH a USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?) LEFT-JOIN",
+        "SEARCH o USING COVERING INDEX sqlite_autoindex_smtp_client_value_1 (text=?) LEFT-JOIN",
+        "USE TEMP B-TREE FOR GROUP BY"
+      ]
+    },
+    {
+      "id": "f3eea09c8b25",
+      "sql": "UPDATE discover_object SET name=@n, data=@d, last_snapshot=@s WHERE kind=@k AND guid=@g;",
+      "plan": [
+        "SEARCH discover_object USING PRIMARY KEY (kind=? AND guid=?)"
+      ]
+    },
+    {
+      "id": "f49fd7901946",
+      "sql": "SELECT count(*) FROM sqlite_sequence WHERE name='message_rollup';",
+      "plan": [
+        "SCAN sqlite_sequence"
+      ]
+    },
+    {
+      "id": "f5d2f98af2ed",
+      "sql": "DELETE FROM perf_stat_hour WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH perf_stat_hour USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "f72a026e39aa",
+      "sql": "SELECT server,COUNT(*) FROM message_event INDEXED BY ix_msg_flow WHERE time_ms>=@a AND time_ms<@b AND event_id='DEFER'",
+      "plan": [
+        "SEARCH message_event USING COVERING INDEX ix_msg_flow (time_ms>? AND time_ms<?)"
+      ]
+    },
+    {
+      "id": "f7ff45ca1ca3",
+      "sql": "SELECT MIN(hour_ms) FROM size_hour WHERE server=@s AND kind=@k;",
+      "plan": [
+        "SEARCH size_hour USING PRIMARY KEY"
+      ]
+    },
+    {
+      "id": "f8fd1b56ec92",
+      "sql": "SELECT user, protocol, day, MAX(last_success_ms) FROM access_usage WHERE day >= @d0 AND day <= @d2 GROUP BY user, protocol, day;",
+      "plan": [
+        "SEARCH access_usage USING COVERING INDEX ix_usage_day_success (day>? AND day<?)"
+      ]
+    },
+    {
+      "id": "f9476b116a5c",
+      "sql": "SELECT 1 FROM sqlite_master WHERE type='table' AND name=@n;",
+      "plan": [
+        "SCAN sqlite_master"
+      ]
+    },
+    {
+      "id": "fa3b8aff4ad9",
+      "sql": "INSERT OR IGNORE INTO message_rollup_dirty SELECT DISTINCT 'message',message_id,msg_hash FROM message_event WHERE message_id IS NOT NULL;",
+      "plan": [
+        "SCAN message_event",
+        "USE TEMP B-TREE FOR DISTINCT"
+      ]
+    },
+    {
+      "id": "fb56e9c48ca4",
+      "sql": "SELECT kind,identity,msg_hash FROM message_rollup_dirty ORDER BY kind,identity LIMIT @n;",
+      "plan": [
+        "SCAN message_rollup_dirty"
+      ]
+    },
+    {
+      "id": "fb78788eb929",
+      "sql": "SELECT d.rollup_id,r.member_first_ms,r.member_last_ms,r.kind,r.events_count FROM mail_stat_dirty d LEFT JOIN message_rollup r ON r.id=d.rollup_id;",
+      "plan": [
+        "SCAN d",
+        "SEARCH r USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN"
+      ]
+    },
+    {
+      "id": "fc97cff52922",
+      "sql": "UPDATE session_step SET session_id=@p0 WHERE session_id=@p1;",
+      "plan": [
+        "SEARCH session_step USING INDEX ix_step_session (session_id=?)"
+      ]
+    },
+    {
+      "id": "fce272f858a4",
+      "sql": "SELECT COUNT(*) FROM pragma_table_info('smtp_transaction') WHERE name='tls_detail';",
+      "plan": [
+        "SCAN pragma_table_info VIRTUAL TABLE INDEX 0:"
+      ]
+    },
+    {
+      "id": "fcee3e592e49",
+      "sql": "DELETE FROM smtp_tls_dirty WHERE hour_ms < @t;",
+      "plan": [
+        "SEARCH smtp_tls_dirty USING PRIMARY KEY (hour_ms<?)"
+      ]
+    },
+    {
+      "id": "fd3a9c4ef61f",
+      "sql": "SELECT seq FROM sqlite_sequence WHERE name='message_rollup';",
+      "plan": [
+        "SCAN sqlite_sequence"
+      ]
+    },
+    {
+      "id": "fd914af13033",
+      "sql": "UPDATE metadata SET value=CAST(@s AS TEXT) WHERE key='session_max_span_ms' AND @s>=0 AND CAST(value AS INTEGER)<@s;",
+      "plan": [
+        "SEARCH metadata USING INDEX sqlite_autoindex_metadata_1 (key=?)"
+      ]
+    },
+    {
+      "id": "fdf94807636d",
+      "sql": "DELETE FROM run WHERE started_ms < @t;",
+      "plan": [
+        "SCAN run"
+      ]
+    },
+    {
+      "id": "ff5a8f2995c5",
+      "sql": "SELECT seq,run_id,time_ms,reason,account,tool_version,schema_version,schema_hash,facts,key_id,prev_hash,ranges_hash,hash,signature FROM integrity_seal ORDER BY seq DESC LIMIT 1;",
+      "plan": [
+        "SCAN integrity_seal"
+      ]
+    },
+    {
+      "id": "fffa3a8a9698",
+      "sql": "DELETE FROM smtp_client_hour WHERE client_id=@c;",
+      "plan": [
+        "SEARCH smtp_client_hour USING PRIMARY KEY (client_id=?)"
+      ]
+    }
+  ]
+}

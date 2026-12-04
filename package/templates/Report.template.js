@@ -32,7 +32,8 @@
     el("origin").textContent = "Exchange Server SE / Edge Transport";
     document.title = "Exchange Server | Edge Transport mail flow";
     el("servers-caption").textContent = "Real mail flow only: SMTP sessions with a message and tracking events, without load balancer and monitoring probes. Click a server for details.";
-    scope.push(`Edge Transport report: mail flow only (an Edge Transport server has no client access). SMTP clients: who sends mail to the Edge (internet servers, partners, the Exchange organization). SMTP destinations: where the Edge sends it (Exchange Online, internet MX, the organization).${meta.detailed ? " Messages: one row per message with its route, including the mail refused during the SMTP conversation." : ""}`);
+    el("servers-block").hidden = true; el("activity-block").hidden = true;
+    scope.push(`Edge Transport report: Mail flow and Health (an Edge Transport server has no client access). SMTP clients: who sends mail to the Edge (internet servers, partners, the Exchange organization). SMTP destinations: where the Edge sends it (Exchange Online, internet MX, the organization).${meta.detailed ? " Messages: one row per message with its route, including the mail refused during the SMTP conversation." : ""}`);
   }
   else if (served) scope.push("The portal: the detailed report of this database, read on demand, read-only, from this computer only. Choose the days above the overview; the tabs list the client sessions, failed and slow requests, users, operations, messages, SMTP clients and queues of those days.");
   else scope.push(meta.detailed ? "Detailed report: one row per client session with its timeline across the front-end and back-end logs, failed and slow requests with their resolution, users with their clients and devices, operations and their latency, one row per message with its route, SMTP clients." : "Usage report: which servers are really used, by whom, with which protocols, clients, devices and operations, and which SMTP clients send mail through them.");
@@ -282,11 +283,14 @@
     constructor(def, n) {
       this.def = def; this.n = n; this.len = 0;
       this.cols = def.columns.map(c => c.kind === "num" || c.kind === "time" ? new NumCol(n) : c.kind === "text" ? new TextCol(n) : c.kind === "list" ? new ListCol(n) : null);
+      // A column that a module computes in the page (derive(row)): the engine does not have it, so its cell is set as each row is added.
+      this.derived = def.columns.map((c, k) => typeof c.derive === "function" ? [k, c.derive] : null).filter(Boolean);
       if (!n) this.finish();
     }
     append(rows) {
       const at = this.len;
       if (at + rows.length > this.n) throw new ExlError("The data does not match the report description (more rows than announced).");
+      for (const [k, derive] of this.derived) for (const row of rows) row[k] = derive(row);
       for (let k = 0; k < this.cols.length; k++) {
         const col = this.cols[k]; if (!col) continue;
         const failed = col.append(at, rows, k, 0);
@@ -459,7 +463,7 @@
     if (meta.edge && /^(Handed off outside collection|Sent)$/.test(s)) return "good";
     // A message accepted by a mail server outside the organization (internet, partner) is not a problem either.
     if (/^(Delivered|Accepted|Sent|Success|Recovered|In use|OK|Sent to external|Delivered and sent to external)$/.test(s)) return "good";
-    if (/^(Failed|Rejected|Unresolved|ServerError|No real usage|Dropped|Poison|Failed at end|Rejected \(SMTP\))$/.test(s)) return "bad";
+    if (/^(Failed|Rejected|Unresolved|ServerError|No real usage|No mail flow|No client access|Dropped|Poison|Failed at end|Rejected \(SMTP\))$/.test(s)) return "bad";
     if (/^(Deferred|Partially|Recovered later|ClientError|Incomplete|Handed off outside collection|Delivered and handed off|In transit|Client access only|Mail flow only|Intermittent errors|OK \(slow\)|Slow|Not completed)/.test(s)) return "warn";
     // Authentication types of client access: a token is the goal, a password sent with every request the type to move away from.
     if (s === "OAuth") return "good";
@@ -479,43 +483,39 @@
   };
 
   // ---- Overview: tiles, server cards, activity chart -----------------------------------
+  let drawActivity = null;
+  // The functions that a module registers to add to the card of a server of the Usage overview (the card and the name of its server).
+  const cardDecorators = [];
   function renderOverview() {
     overviewDone = true;
-    const S = data.servers || [], sc = n => col("servers", n);
-    const usedServers = S.filter(r => r[sc("Verdict")] !== "No real usage").length;
-    el("metric-servers").textContent = `${usedServers} / ${S.length}`;
-    el("metric-servers-note").textContent = S.length - usedServers ? `${S.length - usedServers} server(s) without real usage` : "Every server has real activity";
-    usersTile();
-    authTile();
-    const sum = serverSum;
-    const requests = sum("Requests"), failed = sum("Failed requests"), unresolved = sum("Unresolved failures");
-    el("metric-requests").textContent = number(requests);
-    el("metric-requests-note").textContent = requests ? `${(failed / requests * 100).toLocaleString("en-GB", { maximumFractionDigits: 1 })}% failed, ${number(unresolved)} unresolved` : "No client activity";
-    el("metric-messages").textContent = number(sum("Messages"));
-    el("metric-messages-note").textContent = `${number(sum("SMTP received"))} SMTP received, ${number(sum("SMTP sent"))} sent`;
     if (meta.edge) {
-      // Edge Transport: inbound and outbound SMTP instead of users and client requests.
-      el("metric-servers-label").textContent = "Edge servers with mail flow";
-      el("metric-servers-note").textContent = S.length - usedServers ? `${S.length - usedServers} Edge server(s) without mail flow` : "Every Edge server has mail flow";
-      el("metric-users-label").textContent = "Inbound SMTP";
-      el("metric-users").textContent = number(sum("SMTP received"));
-      el("metric-requests-label").textContent = "Outbound SMTP";
-      el("metric-requests").textContent = number(sum("SMTP sent"));
-      el("metric-messages-note").textContent = `${number(sum("Message failures"))} with a failure (tracking)`;
-      el("legend-a").lastChild.textContent = "SMTP received";
-      el("legend-b").lastChild.textContent = "SMTP sent";
-      el("activity-block").querySelector("svg").setAttribute("aria-label", "SMTP received and sent per day");
-      edgeTiles();
+      // An Edge Transport report has two doors, Mail flow and Health: the figures of the server cards and of the activity by day are blocks of the Mail flow overview.
+      el("metric-messages").textContent = number(serverSum("Messages")); el("metric-messages-note").textContent = "messages";
+      el("servers-block").hidden = true; el("activity-block").hidden = true;
+      el("loading").hidden = true; progress.hidden = allLoaded;
+      timing.overview = performance.now();
+      if (pendingPreview) { const set = pendingPreview; pendingPreview = null; showPreview(set); }
+      return;
     }
+    // The Edge Transport servers of a report of both roles have no client access: they are lines of Mail flow, not server cards or servers really used.
+    const edgeSet = new Set((meta.edgeServers || []).map(x => String(x).toLowerCase())), sc = n => col("servers", n), ALL = data.servers || [];
+    const S = ALL.filter(r => !edgeSet.has(String(r[sc("Server")]).toLowerCase()));
+    const usedServers = S.filter(r => !/^(No real usage|No mail flow|No client access)$/.test(r[sc("Verdict")])).length;
+    el("metric-servers").textContent = `${usedServers} / ${S.length}`;
+    el("metric-servers-note").textContent = `servers really used${S.length - usedServers ? ` · ${S.length - usedServers} without real usage` : ""}`;
+    const sum = serverSum;
+    const requests = sum("Requests");
+    el("metric-requests").textContent = number(requests);
+    el("metric-requests-note").textContent = "client requests";
+    el("metric-messages").textContent = number(sum("Messages"));
+    el("metric-messages-note").textContent = "messages";
 
-    const D = data.daily || [], dc = n => col("daily", n);
+    const dc = n => col("daily", n), D = (data.daily || []).filter(x => !edgeSet.has(String(x[dc("Server")]).toLowerCase()));
     for (const r of S) {
       const name = r[sc("Server")], card = make("article", "card");
       const head = make("div", "card-head"); head.append(make("strong", null, name), make("span", `pill ${tone(r[sc("Verdict")])}`, r[sc("Verdict")]));
       const kv = make("div", "kv");
-      const figures = meta.edge
-        ? [["SMTP in", r[sc("SMTP received")]], ["Refused", r[sc("SMTP rejected")]], ["SMTP out", r[sc("SMTP sent")]], ["Messages", r[sc("Messages")]], ["Msg failures", r[sc("Message failures")]], ["Active days", r[sc("Active days")]]]
-        : [["Real users", r[sc("Real users")]], ["Requests", r[sc("Requests")]], ["Unresolved", r[sc("Unresolved failures")]], ["SMTP in", r[sc("SMTP received")]], ["SMTP out", r[sc("SMTP sent")]], ["Messages", r[sc("Messages")]]];
+      const figures = [["Real users", r[sc("Real users")]], ["Requests", r[sc("Requests")]], ["Unresolved", r[sc("Unresolved failures")]], ["SMTP in", r[sc("SMTP received")]], ["SMTP out", r[sc("SMTP sent")]], ["Messages", r[sc("Messages")]]];
       for (const [label, value] of figures) { const d = make("div", null, label); d.prepend(make("b", null, number(value))); kv.append(d); }
       const bars = make("div", "bars"), protocols = (r[sc("Protocol detail")] || []).slice(0, 5), top = protocols.length ? protocols[0][1] : 0;
       for (const p of protocols) {
@@ -523,7 +523,7 @@
         fill.style.width = `${top ? p[1] / top * 100 : 0}%`; track.append(fill);
         line.append(make("span", null, p[0]), track, make("span", "num", number(p[1]))); bars.append(line);
       }
-      const days = D.filter(x => x[dc("Server")] === name).map(x => meta.edge ? (Number(x[dc("SMTP received")]) || 0) + (Number(x[dc("SMTP sent")]) || 0) : (Number(x[dc("Requests")]) || 0) + (Number(x[dc("Messages")]) || 0));
+      const days = D.filter(x => x[dc("Server")] === name).map(x => (Number(x[dc("Requests")]) || 0) + (Number(x[dc("Messages")]) || 0));
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("class", "spark"); svg.setAttribute("viewBox", "0 0 100 30"); svg.setAttribute("preserveAspectRatio", "none");
       if (days.length > 1) {
         const max = Math.max(...days, 1), pts = days.map((v, i) => `${(i / (days.length - 1) * 100).toFixed(2)},${(28 - v / max * 26).toFixed(2)}`);
@@ -531,13 +531,17 @@
         const line = document.createElementNS(svg.namespaceURI, "polyline"); line.setAttribute("points", pts.join(" ")); svg.append(area, line);
       }
       const last = r[sc("Last activity")];
+      card.dataset.server = name; card.hidden = !!scopeState.server && name !== scopeState.server;
       card.append(head, kv, bars, svg, make("div", "card-foot", last ? `Last real activity ${stamp(last).slice(0, 16)}` : "No real activity in the period"));
-      card.addEventListener("click", () => showDetails("servers", S.indexOf(r)));
+      card.addEventListener("click", () => showDetails("servers", ALL.indexOf(r)));
       el("cards").append(card);
+      for (const decorate of cardDecorators) decorate(card, name);
     }
-    {
+    // Drawn again when the overview that holds it opens: the width of the chart is not known while its block is hidden.
+    drawActivity = () => {
+      el("chart").replaceChildren();
       const byDay = new Map();
-      const [seriesA, seriesB, labelA, labelB] = meta.edge ? ["SMTP received", "SMTP sent", "SMTP received", "SMTP sent"] : ["Requests", "Messages", "requests", "messages"];
+      const [seriesA, seriesB, labelA, labelB] = ["Requests", "Messages", "requests", "messages"];
       for (const r of D) { const k = r[dc("Day")], v = byDay.get(k) || [0, 0]; v[0] += Number(r[dc(seriesA)]) || 0; v[1] += Number(r[dc(seriesB)]) || 0; byDay.set(k, v); }
       const days = Array.from(byDay.keys()).sort(), svg = el("chart");
       if (!days.length) el("activity-block").hidden = true;
@@ -554,49 +558,14 @@
           if (days.length <= 16 || i % Math.ceil(days.length / 12) === 0) { const tx = document.createElementNS(svg.namespaceURI, "text"); tx.setAttribute("x", x); tx.setAttribute("y", 142); tx.textContent = d.slice(5); svg.append(tx); }
         });
       }
-    }
+    };
+    drawActivity();
     el("loading").hidden = true; progress.hidden = allLoaded;
     timing.overview = performance.now();
     // The first rows of the table that opens arrived before the overview was drawn.
     if (pendingPreview) { const set = pendingPreview; pendingPreview = null; showPreview(set); }
   }
   const serverSum = name => (data.servers || []).reduce((a, r) => a + (Number(r[col("servers", name)]) || 0), 0);
-  // Real users tile: the count is in the report description (the Edge Transport tile is set by edgeTiles).
-  const usersTile = () => { if (!meta.edge) el("metric-users").textContent = meta.datasets.users ? number(meta.datasets.users.total) : "0"; };
-  // Users on OAuth tile: from the Authentication cell of the users (a user of two types counts under each) and the Basic rows of the authentication
-  // table, once both tables are complete. A report without the authentication table (Edge Transport) has four tiles.
-  function authTile() {
-    if (!meta.datasets.authentication || !meta.datasets.users) { const tile = el("metric-auth-tile"); if (tile) { tile.remove(); document.querySelector(".metrics").classList.add("four"); } return; }
-    if (!ready.users || !ready.authentication || !data.users || !data.authentication) return;
-    const size = set => { const t = data[set]; return Array.isArray(t) ? t.length : t.len; };
-    const ua = col("users", "Authentication");
-    let known = 0, oauth = 0, basic = 0, integrated = 0;
-    for (let i = 0; i < size("users"); i++) {
-      const modes = String(rowOf("users", i)[ua] || "").split(", ").filter(x => x);
-      if (!modes.some(m => m !== "Unknown")) continue;
-      known++;
-      if (modes.includes("OAuth")) oauth++;
-      if (modes.includes("Basic")) basic++;
-      if (modes.some(m => m === "Negotiate" || m === "NTLM" || m === "Kerberos")) integrated++;
-    }
-    const ap = col("authentication", "Protocol"), am = col("authentication", "Authentication"), au = col("authentication", "Users"), byBasic = [];
-    for (let i = 0; i < size("authentication"); i++) { const r = rowOf("authentication", i); if (r[am] === "Basic") byBasic.push([r[ap], Number(r[au]) || 0]); }
-    byBasic.sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
-    const top = byBasic.slice(0, 2).map(x => `${x[0]} ${number(x[1])}`).join(", ");
-    el("metric-auth").textContent = known ? `${Math.round(100 * oauth / known)} %` : "–";
-    const segments = [];
-    if (basic) segments.push(`${number(basic)} on Basic${top ? ` (${top})` : ""}`);
-    if (integrated) segments.push(`${number(integrated)} on Negotiate, NTLM or Kerberos`);
-    el("metric-auth-note").textContent = !known ? "No authentication type recorded in this period" : segments.length ? segments.join(" · ") : "Every recorded user used OAuth";
-  }
-  // The Edge tiles that count SMTP clients and destinations: the counts are in the report description, the
-  // deferred and failed total needs the destinations table, so the tile is drawn again when it is complete.
-  function edgeTiles() {
-    const clients = meta.datasets.smtpclients, out = meta.datasets.smtpdestinations, oc = n => col("smtpdestinations", n);
-    el("metric-users-note").textContent = `${number(serverSum("SMTP rejected"))} refused during the SMTP conversation, ${number(clients ? clients.total : 0)} SMTP client(s)`;
-    const bad = out && !ready.smtpdestinations ? "..." : number(data.smtpdestinations ? data.smtpdestinations.sum(oc("Deferred")) + data.smtpdestinations.sum(oc("Failed")) : 0);
-    el("metric-requests-note").textContent = `${bad} deferred or failed, ${number(out ? out.total : 0)} destination(s)`;
-  }
 
   // ---- Tabs ------------------------------------------------------------------------
   const tabs = [
@@ -606,9 +575,11 @@
     { name: "operations", title: "Operations", caption: "One row per protocol and operation (MAPI request type, ActiveSync command, OWA action, IMAP/POP command, or method and page), all users: volume, failures and latency. Slow = successful requests above the slow threshold.", filters: ["Protocol", "Servers"], sort: [2, -1] },
     { name: "authentication", title: "Authentication", caption: "One row per protocol and authentication type, as the front end logged it: who still signs in with a user name and password (Basic), with Windows authentication (Negotiate, NTLM, Kerberos) or with a token (OAuth). A user or a device that used two types in the period is counted once under each. Unknown: no type recorded (ActiveSync/EWS/MAPI logs collected before 3.0, IMAP4 and POP3, logons rejected by IIS). OAuth possible follows Microsoft's table of the protocols that support modern authentication. Click a row to see its users and devices.", filters: ["Protocol", "Authentication", "OAuth possible"], sort: [3, -1] },
     { name: "messages", title: "Messages", caption: meta.edge ? "One row per message (Message-ID) that went through the Edge, inbound and outbound, plus the mail refused during the SMTP conversation (relay denied, blocked sender or recipient: no Message-ID). Click a message to see its route: every tracking event and SMTP session, in order." : "One row per message (Message-ID), consolidated over all servers, plus the mail refused during the SMTP conversation (relay denied, unknown recipient: no Message-ID). Click a message to see its route: every tracking event and SMTP session, in order.", filters: ["Direction"], sort: [0, -1] },
-    { name: "smtpclients", title: "SMTP clients", caption: meta.edge ? "One row per SMTP client of the Edge (address and HELO name): internet servers and partners (inbound), and the mailbox servers of the organization (outbound mail handed over to the Edge), with their volume and refusals. Click a client to see its transactions and their SMTP transcript." : "One row per SMTP client (address and HELO name): the applications, devices, servers and users that send mail to the collected servers, with their volume and refusals. Hops between the collected Exchange servers are not listed. Click a client to see its transactions and their SMTP transcript.", filters: ["Servers", "Connectors", "TLS", "Authentication", "Authentication mechanism", "Authentication result"], sort: [4, -1] },
-    { name: "smtpdestinations", title: "SMTP destinations", caption: "One row per destination of the Edge (remote address and send connector): Exchange Online, the MX of the internet domains, the mailbox servers of the organization (inbound mail handed over by the Edge). Remote host: name of its 220 banner. Click a destination to see its transactions, deferrals and failures with their SMTP transcript.", filters: ["Connector", "Servers", "TLS"], sort: [4, -1] }
+    { name: "smtpclients", title: "SMTP clients", caption: meta.edge ? "One row per SMTP client of the Edge (address and HELO name): internet servers and partners (inbound), and the mailbox servers of the organization (outbound mail handed over to the Edge), with their volume and refusals. Side says whether the client is on the Internet or in your organization: a private address, or a HELO name of one of your domains. Click a client to see its transactions and their SMTP transcript." : "One row per SMTP client (address and HELO name): the applications, devices, servers and users that send mail to the collected servers, with their volume and refusals. Hops between the collected Exchange servers are not listed. Click a client to see its transactions and their SMTP transcript.", filters: ["Servers", "Connectors", "TLS", "Authentication", "Authentication mechanism", "Authentication result"], sort: [4, -1] },
+    { name: "smtpdestinations", title: "SMTP destinations", caption: "One row per destination of the Edge (remote address and send connector): Exchange Online, the MX of the internet domains, the mailbox servers of the organization (inbound mail handed over by the Edge). Remote host: name of its 220 banner. Side says whether the destination is on the Internet or in your organization: a private address, or a connector that stays inside. Click a destination to see its transactions, deferrals and failures with their SMTP transcript.", filters: ["Connector", "Servers", "TLS"], sort: [4, -1] }
   ].filter(t => meta.datasets[t.name]);
+  // The side of an SMTP client or destination (the Internet, or your organization) is a list of values to filter on, and the first filter of its tab.
+  for (const t of tabs) if ((t.name === "smtpclients" || t.name === "smtpdestinations") && meta.datasets[t.name].columns.some(c => c.name === "Side")) t.filters = ["Side", ...t.filters];
   // The SMTP clients of the portal are grouped per server, direction, role, connector, address, HELO name and account: their lists and their
   // first sort (most transactions first) name the portal's columns.
   if (served) {
@@ -617,15 +588,26 @@
   }
   // What the number on a tab counts, when it is not one row per thing named by the tab.
   const TAB_HINTS = { messages: "One row per message (Message-ID), plus one row for each mail refused during the SMTP conversation: that mail has no Message-ID and is not counted as a message in the summary." };
+  // The views of the page (see Views, below) and the view each table or panel belongs to.
+  const VIEWS = [
+    { id: "mail", title: "Mail flow", unit: "messages" }, { id: "client", title: "Client access", unit: "client requests" }, { id: "usage", title: "Usage", unit: "servers really used" },
+    { id: "health", title: "Health", unit: "server hours over a threshold" }, { id: "decommission", title: "Servers to decommission", unit: "ready to remove" }
+  ];
+  const VIEW_OF = { sessions: "client", issues: "client", users: "client", operations: "client", authentication: "client", messages: "mail", smtpclients: "mail", smtpdestinations: "mail", mailstats: "mail", queues: "mail" };
+  const SUB_LABEL = { users: "Users and devices" };
+  const owner = new WeakMap();
   let pendingHash = null;
   let tab = null, view = new Int32Array(0), sortState = null, filterDefs = [];
+  // The sort a link asked for on a column that a list browsed on the server cannot sort by: kept until the selection is loaded whole, which sorts by any column.
+  let sortWish = null;
   // The table drawn in the grid: the open tab, or the table that will open while its rows are still loading (preview).
   let grid = null, previewIds = null, previewAt = 0, pendingPreview = null;
   for (const t of tabs) {
-    const b = make("button", null, t.title); b.type = "button"; b.setAttribute("role", "tab");
+    t.view = VIEW_OF[t.name] || "mail"; t.label = SUB_LABEL[t.name] || t.title;
+    const b = make("button", null, t.label); b.type = "button"; b.setAttribute("role", "tab");
     b.append(make("span", "count", number(meta.datasets[t.name].total)));
     b.disabled = !ready[t.name]; b.classList.toggle("loading", b.disabled); if (b.disabled) b.title = "Loading..."; else if (TAB_HINTS[t.name]) b.title = TAB_HINTS[t.name];
-    b.addEventListener("click", () => openTab(t)); t.button = b; el("tabs").append(b);
+    b.addEventListener("click", () => nav({ entry: t }, { reveal: false })); t.button = b; owner.set(b, t); el("tabs").append(b);
   }
   // Everything under the tabs waits for the first table.
   const filterRow = el("grid-filter"), dataParts = [el("filters"), el("clear-filters").parentNode, el("grid-head").closest(".grid")];
@@ -646,12 +628,45 @@
   const periodInputs = { from: el("period-from"), to: el("period-to") };
   for (const [key, label] of [["from", "From"], ["to", "To"]]) {
     const i = periodInputs[key]; i.title = `${label} (${meta.timeZone}); applied to the first time column of each table, end excluded`;
-    i.addEventListener("input", later); i.addEventListener("change", later);
+    i.addEventListener("input", periodLater); i.addEventListener("change", periodLater);
   }
-  el("clear-period").addEventListener("click", () => { periodInputs.from.value = ""; periodInputs.to.value = ""; applyFilters(); });
+  el("clear-period").addEventListener("click", () => { periodInputs.from.value = ""; periodInputs.to.value = ""; applyFilters(); fireScope(); });
   el("period-note").textContent = `${meta.timeZone}; applied to the first time column of each table, end excluded.`;
-  // The portal chooses its period with the day bar alone: the period inputs of the static report are not shown there (they stay empty).
-  if (served) el("period-from").closest(".period-bar").hidden = true;
+  // ---- Scope of a static report: the period (above), the server and the user, in the bar under the header. They narrow the lists and the server cards;
+  // the figures of the header and the panels cover all servers of the report, and the bar says so. The portal reads its scope on the server (its day bar).
+  const scopeState = { server: "", user: "" }, scopeHooks = [], scopeServers = (meta.servers && meta.servers.length ? meta.servers : meta.configuredServers) || [];
+  const SERVER_COLUMNS = ["Server", "Servers", "Front ends", "Back ends"], USER_COLUMNS = ["User"];
+  const scopeColumns = (set, names) => meta.datasets[set].columns.map((c, i) => ({ ...c, i })).filter(c => names.includes(c.name));
+  const scopeInfo = () => ({ server: scopeState.server, user: scopeState.user, from: periodBounds().from, to: periodBounds().to });
+  const fireScope = () => { for (const h of scopeHooks) guarded(h.module, "scope", () => h.fn(scopeInfo())); };
+  let periodTimer = null;
+  function periodLater() { clearTimeout(periodTimer); periodTimer = setTimeout(() => { applyFilters(); fireScope(); }, 250); }
+  // The server cards and the note of the bar follow the state.
+  function syncScope() {
+
+    for (const card of el("cards").children) card.hidden = !!scopeState.server && card.dataset.server !== scopeState.server;
+    el("scope-note").textContent = scopeState.server || scopeState.user ? "The server and the user narrow the lists and the server cards. The figures of the header and the panels cover all servers of the report." : "";
+  }
+  function setScope(next) {
+    const server = next.server ?? scopeState.server, user = next.user ?? scopeState.user;
+    if (server === scopeState.server && user === scopeState.user) return;
+    scopeState.server = server; scopeState.user = user;
+    syncScope(); if (routed) showChrome();
+    if (tab) applyFilters(); else if (panelOpen) try { history.replaceState(null, "", `#${panelAddress(panelOpen)}`); } catch { }
+    fireScope();
+  }
+  if (!served) {
+    const bar = el("scope-bar"), server = el("scope-server"), user = el("scope-user");
+    bar.hidden = false;
+    server.append(new Option("All servers", ""));
+    for (const s of scopeServers) server.append(new Option(s, s));
+    el("scope-user-label").hidden = meta.edge || !Object.keys(meta.datasets).some(set => scopeColumns(set, USER_COLUMNS).length);
+    user.title = "Rows of the users whose name contains this text";
+    server.addEventListener("change", () => setScope({ server: server.value }));
+    let userTimer = null;
+    user.addEventListener("input", () => { clearTimeout(userTimer); userTimer = setTimeout(() => setScope({ user: user.value.trim() }), 300); });
+    user.addEventListener("change", () => { clearTimeout(userTimer); setScope({ user: user.value.trim() }); });
+  }
   const wallClock = v => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(v); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) / 1000 : null; };
   const periodBounds = () => ({ from: wallClock(periodInputs.from.value), to: wallClock(periodInputs.to.value) });
 
@@ -816,7 +831,7 @@
     return { test: v => typeof v === "number" && compare(tod ? timeOfDay(v) : v), range: tod ? undefined : ranges[m[1]] || { lo, hi, hiOpen: true } };
   }
   // Text: contains, case-insensitive; "=x" is exactly x, "!x" does not contain x, "!=x" is not exactly x ("=" alone: empty).
-  // `split`: the column joins several values with ", " (servers, protocols...), so "=x" matches one of the parts.
+  // `split`: the column joins several values with ", " (servers, protocols...) or " > " (the servers of a message), so "=x" matches one of the parts.
   function compileText(text, split) {
     let t = text.trim(), exact = false, not = false;
     if (t.startsWith("!=")) { exact = true; not = true; t = t.slice(2); }
@@ -828,7 +843,7 @@
     // The test of one value; `contains` is the plain case that a search over a whole dictionary can answer, `rowLevel` the cases
     // that need the whole cell of a list (a comma in the text, or "=" alone).
     let inner;
-    const same = v => { const s = lower(flat(v)); return s === t || (split && s.includes(", ") && s.split(", ").includes(t)); };
+    const same = v => { const s = lower(flat(v)); return s === t || (split && (s.includes(", ") || s.includes(" > ")) && s.split(/, | > /).includes(t)); };
     if (exact) inner = !t ? v => flat(v) === "" : v => Array.isArray(v) ? v.some(p => lower(String(p)) === t) : same(v);
     // A list is searched element by element (same result unless the text itself holds ", ").
     else if (t.includes(",")) inner = v => v != null && lower(flat(v)).includes(t);
@@ -841,7 +856,8 @@
     return c.kind === "num" ? compileNum(text) : c.kind === "time" ? compileTime(text) : compileText(text, split);
   }
   // Columns shown as a list of joined values are the ones named in the filters of their table.
-  const joined = (set, c) => { const t = tabs.find(x => x.name === set); return !!t && t.filters.includes(c.name); };
+  // The servers of a message are joined with ", " too: "servers:=EX1" is one of them, not a part of the name of another.
+  const joined = (set, c) => { const t = tabs.find(x => x.name === set); return (set === "messages" && c.name === "Servers") || (!!t && t.filters.includes(c.name)); };
   const FIELD_HELP = {
     text: "Contains (case-insensitive). =exact, !excluded, !=not exactly.",
     list: "Contains (case-insensitive). =exact, !excluded, !=not exactly.",
@@ -861,7 +877,9 @@
       if (m[2] === undefined) { const w = lower(m[5] !== undefined ? m[5] : m[6]); if (w) words.push(w); continue; }
       const key = normal(m[2]), op = m[3], value = m[4].replace(/^"|"$/g, "");
       if (!value.trim()) continue;
-      let c = cols.find(x => x.key === key);
+      let c = cols.find(x => x.key === key), alt = null;
+      // The sessions have no column of one server: the field server reads their front ends and their back ends.
+      if (!c && key === "server" && set === "sessions") { c = cols.find(x => x.name === "Front ends"); alt = cols.find(x => x.name === "Back ends"); if (!c || !alt) c = alt = null; }
       if (!c) {
         const near = cols.filter(x => x.key.startsWith(key));
         if (near.length !== 1) { hints.push(near.length ? `Ambiguous field "${m[2]}": ${near.map(x => x.name).join(", ")}` : `Unknown field "${m[2]}"`); words.push(lower(m[0])); continue; }
@@ -870,7 +888,7 @@
       if (op !== ":" && c.kind !== "num" && c.kind !== "time") { hints.push(`"${m[2]}" is a text field: use ${m[2]}:value`); words.push(lower(m[0])); continue; }
       const expr = compileColumn(c, op === ":" ? value : op + value, joined(set, c));
       if (expr.error) { hints.push(`${c.name}: ${expr.error}`); continue; }
-      fields.push({ c, expr, not: m[1] === "-", text: m[0] });
+      fields.push({ c, alt, expr, not: m[1] === "-", text: m[0] });
     }
     return { words, fields, hints };
   }
@@ -983,9 +1001,11 @@
   // ---- State in the address: tab, period, search, column filters, lists, sort ------------------------------------
   const parseHash = () => new URLSearchParams(location.hash.replace(/^#/, ""));
   function stateHash() {
-    const p = new URLSearchParams(); p.set("tab", tab.name);
+    const p = new URLSearchParams(); p.set("view", tab.view); p.set("tab", tab.name);
     if (periodInputs.from.value) p.set("from", periodInputs.from.value);
     if (periodInputs.to.value) p.set("to", periodInputs.to.value);
+    if (!served) { if (scopeState.server) p.set("server", scopeState.server); if (scopeState.user) p.set("user", scopeState.user); }
+    for (const c of extras) p.append("xq", `${c.label}\t${c.expr}`);
     for (const f of filterDefs) {
       if (f.type === "search") { if (f.input.value.trim()) p.set("q", f.input.value); }
       else if (f.type === "box") { if (f.input.value.trim()) p.set(`f.${f.c.name}`, f.input.value); }
@@ -1002,6 +1022,34 @@
   function restorePeriod(p) {
     if (served) return;
     for (const key of ["from", "to"]) { const v = p.get(key); periodInputs[key].value = v && wallClock(v) != null ? v : ""; }
+    const server = (p.get("server") || "").toLowerCase();
+    scopeState.server = scopeServers.find(x => x.toLowerCase() === server) || ""; scopeState.user = (p.get("user") || "").trim().slice(0, 256);
+    el("scope-server").value = scopeState.server; el("scope-user").value = scopeState.user; syncScope();
+  }
+  // ---- Filters set by a link: chips. A link opens a table with filters of its own (nav: extra), each a label and an expression of the search language
+  // (the one of the search box: words, field:value, -field:value, field>n). They are shown as chips that the reader removes, ANDed with the filters of
+  // the controls, named in the result line, kept in the address (xq=<label><tab><expression>) and restored by Back. Nothing is run from them: the
+  // expression is parsed by the search, the label is drawn as text.
+  const MAX_CHIPS = 6, MAX_LABEL = 120, MAX_EXPRESSION = 100;
+  let extras = [];
+  const plain = text => String(text == null ? "" : text).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  function chipsOf(p) {
+    const out = [];
+    if (p) for (const v of p.getAll("xq")) {
+      const i = v.indexOf("\t"); if (i <= 0 || out.length >= MAX_CHIPS) continue;
+      const label = plain(v.slice(0, i)).slice(0, MAX_LABEL), expr = plain(v.slice(i + 1)).slice(0, MAX_EXPRESSION);
+      if (label && expr && (expr.match(/"/g) || []).length % 2 === 0) out.push({ label, expr });
+    }
+    return out;
+  }
+  function drawChips() {
+    const box = el("xchips"); box.replaceChildren();
+    extras.forEach((c, i) => {
+      const chip = make("span", "server-chip", c.label), remove = make("button", null, "\u00d7");
+      remove.type = "button"; remove.setAttribute("aria-label", `Remove the filter: ${c.label}`);
+      remove.addEventListener("click", () => { extras.splice(i, 1); drawChips(); applyFilters(); });
+      chip.append(remove); box.append(chip);
+    });
   }
   function restoreSort(p, def) {
     const m = /^(.*):(-?1)$/.exec(p.get("sort") || ""), i = m ? def.columns.findIndex(c => c.grid && c.name === m[1]) : -1;
@@ -1080,13 +1128,15 @@
   };
   function openTab(t, restore) {
     if (!ready[t.name] && !skipped[t.name]) return;
-    closePanel(); closePanelTab(); tab = t; pendingHash = null; noticeSet = null; grid = null; previewIds = null;
+    closePanel(); closePanelTab(); tab = t; pendingHash = null; noticeSet = null; grid = null; previewIds = null; extras = []; drawChips();
+    const wish = sortWish; sortWish = null;
     // The rows of another table must not be drawn with this table before its first pass has run.
     view = new Int32Array(0);
     // Lower-case copies of the dictionaries (free search) are kept for the open table only.
     for (const name in data) if (name !== t.name && data[name] && data[name].dropLowered) data[name].dropLowered();
     wordCache.clear();
     for (const x of tabs) x.button.classList.toggle("active", x === t);
+    setRoute(t);
     const def = meta.datasets[t.name];
     el("tab-caption").textContent = captionOf(t, def); captionHooks(t.name);
     if (skipped[t.name]) { showSkipped(t); return; }
@@ -1098,9 +1148,11 @@
     for (const id of ["clear-filters", "export"]) { const b = el(id); b.disabled = false; b.removeAttribute("aria-disabled"); b.removeAttribute("title"); }
     sortState = remote ? portal.defaultSort(t.name) : t.sort ? [t.sort[0], t.sort[1]] : null;
     if (restore) restoreSort(restore, def);
-    if (remote && sortState && !portal.sortable(t.name, { i: sortState[0] })) sortState = portal.defaultSort(t.name);
+    if (remote && sortState && !portal.sortable(t.name, { i: sortState[0] })) { sortWish = { set: t.name, state: sortState }; sortState = portal.defaultSort(t.name); }
+    else if (!remote && !restore && wish && wish.set === t.name) sortState = wish.state;
     if (remote) portal.exportTitle();
     buildFilters(t, def, columns, restore);
+    extras = chipsOf(restore); drawChips();
     if (served) portal.opened(t.name);
     for (const p of dataParts) p.hidden = false;
     applyFilters();
@@ -1153,6 +1205,17 @@
   }
   function markSort() { for (const c of tab.columns) { c.head.classList.toggle("sorted", !!sortState && sortState[0] === c.i); c.head.classList.toggle("asc", !!sortState && sortState[0] === c.i && sortState[1] > 0); } }
 
+  // The server and the user of the scope of a static report as tests of the table: the rows of that server (in any of the columns that name one) and of the users whose name contains the text. A table without such a column is not narrowed.
+  function scopePredicates(set, table, lists, texts, active) {
+    if (scopeState.server) {
+      const sel = new Set([scopeState.server]), tests = scopeColumns(set, SERVER_COLUMNS).map(c => table.cols[c.i]).filter(c => c && c.multiPred).map(c => c.multiPred(sel, false, true));
+      if (tests.length) { lists.push(tests.length === 1 ? tests[0] : i => tests.some(f => f(i))); active.push(`server ${scopeState.server}`); }
+    }
+    if (scopeState.user) {
+      const c = scopeColumns(set, USER_COLUMNS)[0], expr = c ? compileText(scopeState.user, false) : null;
+      if (expr && !expr.error) { texts.push(table.cols[c.i].pred(expr)); active.push(`user contains "${scopeState.user}"`); }
+    }
+  }
   // Compiles every active filter once into a predicate (row number) -> boolean: period and numbers first, then
   // lists, text, fields of the search, and last the free words. Text and lists are tested once per distinct value of the
   // column (its dictionary), never once per row.
@@ -1168,6 +1231,7 @@
       }
       else active.push("period ignored (no time column)");
     }
+    if (!served) scopePredicates(set, table, lists, texts, active);
     for (const f of filterDefs) {
       if (f.type === "multi") {
         if (!f.sel.size) continue;
@@ -1189,16 +1253,22 @@
     const search = filterDefs[0], q = search.input.value.trim();
     const parsed = q ? parseSearch(q, set) : { words: [], fields: [], hints: [] };
     search.hint.textContent = parsed.hints.slice(0, 3).join(" | ");
-    for (const x of parsed.fields) {
-      const col = table.cols[x.c.i], pred = col ? col.pred(x.expr) : () => x.expr.test(null);
-      texts.push(x.not ? i => !pred(i) : pred); active.push(x.text);
-    }
-    for (const w of parsed.words) {
-      const rows = wordRows(set, w), f = i => rows[i] === 1;
-      f.clearRows = mask => { for (let i = 0; i < rows.length; i++) mask[i] &= rows[i]; };
-      words.push(f);
-    }
+    // A field of the search as a test of the table: the field server of the sessions holds on either of its two columns.
+    const fieldTest = x => {
+      const colTest = c => { const col = table.cols[c.i]; return col ? col.pred(x.expr) : () => x.expr.test(null); }, a = colTest(x.c), b = x.alt ? colTest(x.alt) : null, hit = b ? i => a(i) || b(i) : a;
+      return x.not ? i => !hit(i) : hit;
+    };
+    const wordTest = w => { const rows = wordRows(set, w), f = i => rows[i] === 1; f.clearRows = mask => { for (let i = 0; i < rows.length; i++) mask[i] &= rows[i]; }; return f; };
+    for (const x of parsed.fields) { texts.push(fieldTest(x)); active.push(x.text); }
+    for (const w of parsed.words) words.push(wordTest(w));
     if (parsed.words.length) active.push(`words ${parsed.words.map(w => `"${w}"`).join(" ")}`);
+    // The filters set by a link are ANDed with the ones above; the result line names each by its label.
+    for (const c of extras) {
+      const e = parseSearch(c.expr, set);
+      for (const x of e.fields) texts.push(fieldTest(x));
+      for (const w of e.words) words.push(wordTest(w));
+      active.push(c.label);
+    }
     return { preds: [...numeric, ...lists, ...texts, ...words], active };
   }
   // Tables of at least this many rows keep one ordering of all their rows per sorted column.
@@ -1222,7 +1292,7 @@
     // A list browsed on the server counts on the server: the pass does not hold the queue (a newer pass cancels it).
     if (served && portal.remote(tab.name)) { portal.remotePass().catch(e => { el("result-state").textContent = e.message; }); return; }
     const set = tab.name, t0 = performance.now(), q = filterDefs[0].input.value.trim(), table = data[set], state = sortState && [sortState[0], sortState[1]];
-    if (q && table.len >= 200000) { const w = parseSearch(q, set).words; if (w.some(x => !wordKnown(set, x))) { el("result-state").textContent = "Indexing..."; await paint(); if (!tab || tab.name !== set) return; } }
+    if ((q || extras.length) && table.len >= 200000) { const w = [q, ...extras.map(c => c.expr)].filter(Boolean).flatMap(t => parseSearch(t, set).words); if (w.some(x => !wordKnown(set, x))) { el("result-state").textContent = "Indexing..."; await paint(); if (!tab || tab.name !== set) return; } }
     const n = table.len, { preds, active } = buildPredicates(), np = preds.length, t1 = performance.now();
     // A large table walks its rows in the order of the sort (kept per column and direction): the rows that pass come out sorted.
     const order = state && n >= LARGE ? await sortedOrder(set, state) : null;
@@ -1356,16 +1426,15 @@
   el("clear-filters").addEventListener("click", () => {
     if (!tab) return;
     for (const f of filterDefs) { if (f.input) f.input.value = ""; if (f.sel) { f.sel.clear(); f.exclude = false; refreshMulti(f); } }
-    sortState = tab.sort ? [tab.sort[0], tab.sort[1]] : null; closePanel(); applyFilters();
+    sortState = tab.sort ? [tab.sort[0], tab.sort[1]] : null; extras = []; drawChips(); closePanel(); applyFilters();
   });
   window.addEventListener("hashchange", () => {
-    const p = parseHash(), t = tabs.find(x => x.name === p.get("tab"));
+    const p = parseHash();
     // The portal reads another selection by reloading the page.
     if (served && !portal.sameSelection(p)) { location.reload(); return; }
     restorePeriod(p);
-    const pt = panelTabs.find(x => x.id === p.get("tab"));
-    if (pt) { openPanelTab(pt); return; }
-    if (t && (ready[t.name] || skipped[t.name])) openTab(t, p); else if (t) pendingHash = { t, p };
+    const x = resolveRoute(p, true);
+    if (x) openEntry(x, p);
   });
 
   // ---- Details dialog --------------------------------------------------------------------------
@@ -1708,6 +1777,270 @@
     ? `Times are shown in ${meta.timeZone}. Real mail flow only: SMTP connections without any message (load balancer and monitoring probes) and probe or system messages are removed before storage. This file contains e-mail addresses: store and share it accordingly. Generated ${meta.generated} by Exchange Log Report ${meta.toolVersion}.`
     : `Times are shown in ${meta.timeZone}. Real activity only: health mailboxes, system mailboxes, monitoring probes, anonymous authentication challenges and SMTP connections without any message are removed before storage. ${served ? "This page shows user names and e-mail addresses: share its exports accordingly. Read" : "This file contains user names and e-mail addresses: store and share it accordingly. Generated"} ${meta.generated} by Exchange Log Report ${meta.toolVersion}.`));
 
+  // ---- Views ----------------------------------------------------------------------------------------------
+  // The page is a set of views (VIEWS). A view is a row of sub-views (the tables and the panels: its tab row) and a door in the header; the first
+  // sub-view of a view is its overview when a module draws one. A view with no sub-view has no door and no button. An Edge Transport report has
+  // the views Mail flow and Health, and Servers to decommission when an Edge server is listed. The open view and sub-view are in the address (view=, tab=). A door, a button, a tab
+  // or a link records the place it leaves on a stack of 40 that Back pops.
+  const MAX_BACK = 40, backStack = [], routeHooks = [], route = { view: null, sub: null };
+  const doors = new Map(), doorState = new Map(), viewButtons = new Map();
+  const TILE_OF = { mail: "metric-messages-tile", client: "metric-requests-tile", usage: "metric-servers-tile" };
+  // What an address says about the selection and not about the place: Back keeps the selection chosen since.
+  const SELECTION_KEYS = ["view", "tab", "from", "to", "maxbytes", "day", "days", "start", "end", "server", "user", "open", "anyCase"];
+  let routed = false, viewKey = "";
+  const isPanel = x => !!x.body;
+  const subOf = x => x.overview ? "overview" : isPanel(x) ? x.id : x.name;
+  const entries = () => [...el("tabs").children].map(b => owner.get(b)).filter(Boolean);
+  const viewIdOf = view => { const v = VIEWS.find(x => x.id === String(view).toLowerCase()); if (!v) throw new Error(`Unknown view ${view}.`); return v.id; };
+  const viewsWithSubs = () => { const have = new Set(entries().map(x => x.view)); return VIEWS.filter(v => have.has(v.id)); };
+  const whereText = x => `${VIEWS.find(v => v.id === x.view).title}${x.overview ? "" : ` › ${x.label}`}`;
+  const scopeText = () => { const s = served ? portal.selection || {} : scopeState; return `${s.server ? ` \u00b7 ${s.server}` : ""}${s.user ? ` \u00b7 user contains "${s.user}"` : ""}`; };
+  const defaultView = () => !meta.detailed && !served && !meta.edge ? "usage" : "mail";
+  const backButton = make("button", "back"); backButton.type = "button"; backButton.hidden = true;
+  backButton.addEventListener("click", () => back());
+
+  // A sub-view that is a panel, added by a module (addTab, addOverview) or by the core.
+  function registerPanel(module, key, label, options) {
+    const body = make("div", "tab-panel");
+    if ((options.edge && !meta.edge) || (options.usage && meta.edge)) return body;
+    const wanted = [].concat(options.before || []).map(lowerKey), ref = wanted.map(b => entries().find(x => lowerKey(subOf(x)) === b)).find(Boolean) || null;
+    const view = options.view ? viewIdOf(options.view) : VIEW_OF[key] || (ref ? ref.view : "mail");
+    if (meta.edge && (view === "client" || view === "usage")) return body;
+    if (view === "health" && !options.placeholder) dropPlaceholder();
+    if (panelTabs.some(x => x.id === key) || tabs.some(x => x.name === key)) throw new Error(`The tab ${key} exists already.`);
+    const button = make("button", null, String(label)); button.type = "button"; button.setAttribute("role", "tab");
+    body.hidden = true; body.id = `tab-panel-${key}`; body.setAttribute("role", "tabpanel");
+    const p = { id: key, module, button, body, view, label: String(label), overview: options.overview === true, render: options.render, focus: typeof options.focus === "function" ? options.focus : null, opened: options.overview && view === "usage" ? () => { if (drawActivity) drawActivity(); } : null, caption: options.caption ? String(options.caption) : "", rendered: false, placeholder: options.placeholder === true };
+    button.addEventListener("click", () => nav({ entry: p }, { reveal: false }));
+    owner.set(button, p);
+    if (p.overview) el("tabs").prepend(button); else if (ref) el("tabs").insertBefore(button, ref.button); else el("tabs").append(button);
+    el("tab-panels").append(body); panelTabs.push(p);
+    if (p.overview && view === "usage") adoptLegacy(body);
+    if (routed) showChrome();
+    return body;
+  }
+  // The Health sub-view of an Edge Transport report while no module draws one; a module that registers a Health sub-view replaces it.
+  function dropPlaceholder() {
+    const i = panelTabs.findIndex(x => x.placeholder);
+    if (i < 0) return;
+    const p = panelTabs[i];
+    p.button.remove(); p.body.remove(); panelTabs.splice(i, 1);
+  }
+  // What the Usage overview shows until a module draws it: the Servers cards and Activity by day.
+  function adoptLegacy(parent) {
+    if (meta.edge) return;
+    parent.append(el("servers-block"), el("activity-block"));
+  }
+
+  // ---- The doors of the header: the tiles of the first three views become buttons; Health and Servers to decommission have a tile of their own.
+  const svgIcon = d => {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(s.namespaceURI, "path");
+    s.setAttribute("class", "tile-icon"); s.setAttribute("aria-hidden", "true"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.5");
+    path.setAttribute("d", d); s.append(path); return s;
+  };
+  const ICON_OF = { health: "M3 12h4l2-6 4 12 2-6h6", decommission: "M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0" };
+  function doorFor(view) {
+    let d = doors.get(view);
+    if (d) return d;
+    const v = VIEWS.find(x => x.id === view), old = TILE_OF[view] ? el(TILE_OF[view]) : null;
+    d = make("button", "tile door"); d.type = "button"; d.title = `Open ${v.title}`;
+    if (old) { d.id = old.id; d.append(...old.childNodes); old.replaceWith(d); d.querySelector(".tile-label").textContent = v.title; }
+    else d.append(make("span", "tile-label", v.title), svgIcon(ICON_OF[view]), make("strong", null, "-"), make("small", null, v.unit));
+    d.addEventListener("click", () => nav({ view }));
+    doors.set(view, d);
+    const s = doorState.get(view); if (s) setDoor(view, s);
+    return d;
+  }
+  function setDoor(view, door) {
+    const s = { ...(doorState.get(view) || {}) };
+    if (door.value != null) s.value = String(door.value);
+    if (door.note != null) s.note = String(door.note);
+    doorState.set(view, s);
+    const d = doors.get(view);
+    if (!d) return;
+    if (s.value != null) d.querySelector("strong").textContent = s.value;
+    if (s.note != null) d.querySelector("small").textContent = s.note;
+  }
+
+  // ---- Chrome: the doors, the view row, the crumb, the tab row of the open view.
+  function showChrome() {
+    const all = entries(), here = all.filter(x => x.view === route.view), views = viewsWithSubs();
+    for (const x of all) {
+      x.button.hidden = x.view !== route.view;
+      if (x.button.classList.contains("active")) x.button.setAttribute("aria-selected", "true"); else x.button.removeAttribute("aria-selected");
+    }
+    el("tabs").hidden = here.length < 2;
+    for (const v of views) doorFor(v.id);
+    const box = el("doors"); box.classList.add("doors");
+    for (const v of VIEWS) if (doors.has(v.id)) box.append(doors.get(v.id));
+    for (const [id, d] of doors) {
+      const on = id === route.view;
+      d.classList.toggle("tile-primary", on); d.classList.toggle("tile-tinted", !on && (id === "mail" || id === "client" || id === "usage"));
+      if (on) d.setAttribute("aria-current", "true"); else d.removeAttribute("aria-current");
+    }
+    const bar = el("views"), key = views.map(v => v.id).join();
+    if (key !== viewKey) {
+      viewKey = key; viewButtons.clear(); bar.replaceChildren();
+      if (views.length > 1) for (const v of views) {
+        const b = make("button", "vbtn", v.title); b.type = "button"; b.addEventListener("click", () => nav({ view: v.id }));
+        viewButtons.set(v.id, b); bar.append(b);
+      }
+      bar.append(backButton);
+    }
+    for (const [id, b] of viewButtons) { b.classList.toggle("active", id === route.view); if (id === route.view) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); }
+    backButton.hidden = !backStack.length;
+    if (backStack.length) backButton.textContent = `← Back to ${backStack[backStack.length - 1].label}`;
+    bar.hidden = !viewButtons.size && !backStack.length;
+    const crumb = el("crumb"), now = all.find(x => x.view === route.view && subOf(x) === route.sub);
+    crumb.hidden = !now || (views.length < 2 && !scopeText());
+    if (now) crumb.textContent = whereText(now) + scopeText();
+  }
+  function setRoute(x) {
+    const changed = route.view !== x.view || route.sub !== subOf(x);
+    route.view = x.view; route.sub = subOf(x); routed = true;
+    showChrome();
+    if (changed) for (const h of routeHooks) guarded(h.module, "route", () => h.fn({ view: route.view, sub: route.sub }));
+  }
+
+  // ---- Navigation. target: { entry } or { view, sub } (the view alone opens its first sub-view); restore: the address keys of the filters of a table
+  // (q, f.<column>, m.<column>, x.<column>, sort) as an object or URLSearchParams; focus: { part } the id of a block to scroll to (a folded block opens).
+  function addressOf(r) {
+    if (!r) return null;
+    if (r instanceof URLSearchParams) return r;
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(r)) for (const x of [].concat(v)) if (x != null) p.append(k, String(x));
+    return p;
+  }
+  // The address keys that open a table with its filters: the user filters of the controls (filters: q, f.<column>, m.<column>, x.<column>; restore is the
+  // same), the filters set by the link (extra: [{ label, q }]) and the sort ([column name, 1 or -1]).
+  function restoreOf(o) {
+    let p = addressOf(o.filters || o.restore);
+    if (!o.extra && !o.sort) return p;
+    p = new URLSearchParams(p || "");
+    for (const e of [].concat(o.extra || [])) if (e && e.label != null && e.q != null) p.append("xq", `${plain(e.label)}\t${plain(e.q)}`);
+    if (Array.isArray(o.sort) && o.sort.length === 2) p.set("sort", `${o.sort[0]}:${o.sort[1] < 0 ? -1 : 1}`);
+    return p;
+  }
+  function target(o) {
+    if (o.entry) return o.entry;
+    const list = entries(), view = o.view ? lowerKey(o.view) : route.view, sub = o.sub ? lowerKey(o.sub) : "";
+    return list.find(x => x.view === view && (!sub || lowerKey(subOf(x)) === sub)) || null;
+  }
+  function panelAddress(p) {
+    const h = new URLSearchParams(); h.set("view", p.view); h.set("tab", p.overview ? "overview" : p.id);
+    if (served) portal.hash(h); else { if (scopeState.server) h.set("server", scopeState.server); if (scopeState.user) h.set("user", scopeState.user); }
+    return h.toString();
+  }
+  // Where the reader is: the open table or panel with its filters, as an address without the selection.
+  function here() {
+    const x = tab || panelOpen;
+    if (!x) return null;
+    const p = new URLSearchParams(tab ? stateHash() : panelAddress(panelOpen));
+    for (const k of SELECTION_KEYS) p.delete(k);
+    return { entry: x, restore: p, label: whereText(x) };
+  }
+  function openEntry(x, restore) {
+    cancelReveal();
+    if (isPanel(x)) { openPanelTab(x); return; }
+    if (ready[x.name] || skipped[x.name]) { openTab(x, restore); return; }
+    // The table is still loading: the place is shown now, the table opens when its rows are in.
+    closePanel(); closePanelTab(); tab = null; grid = null; previewIds = null; view = new Int32Array(0); extras = []; drawChips();
+    for (const t of tabs) t.button.classList.toggle("active", t === x);
+    for (const part of dataParts) part.hidden = true;
+    el("tab-notice").hidden = true; el("tab-caption").textContent = `Loading ${x.title.toLowerCase()}...`;
+    noticeSet = x.name; pendingHash = { t: x, p: restore };
+    setRoute(x);
+  }
+  // What a link names (nav focus): part, the id of a block; server, the server whose element (data-server) the link leads to when there is no block, or
+  // when the block does not exist; hour, which the sub-view marks itself (the focus option of its tab, called with the focus and the element shown). The
+  // block and the blocks around it open and it is scrolled to. A sub-view that has not drawn it yet (the first open) is watched until it has finished
+  // drawing (its render returns a promise when it draws later), then at most REVEAL_WAIT_MS; any other navigation ends the wait.
+  const REVEAL_WAIT_MS = 20000;
+  let revealWait = null;
+  function cancelReveal() { if (revealWait) { revealWait.observer.disconnect(); clearTimeout(revealWait.timer); revealWait = null; } }
+  function showPart(part) {
+    for (let n = part; n; n = n.parentElement) if (n.tagName === "DETAILS") n.open = true;
+    part.scrollIntoView({ block: "start" });
+  }
+  function reveal(focus, x) {
+    cancelReveal();
+    const id = focus && focus.part ? String(focus.part) : "", server = focus && focus.server ? lowerKey(focus.server) : "";
+    const panel = x && isPanel(x) ? x : null, settled = () => !panel || panel.settled === true;
+    const named = done => {
+      const part = id ? document.getElementById(id) : null;
+      if (part) return part;
+      if (id && !done) return null;
+      return server && panel ? [...panel.body.querySelectorAll("[data-server]")].find(n => lowerKey(n.dataset.server) === server) || null : null;
+    };
+    const finish = node => {
+      if (node) showPart(node);
+      if (panel && panel.focus) guarded(panel.module, `focus of ${panel.id}`, () => panel.focus(focus, node));
+    };
+    if (!id && !server) {
+      const bar = el("views").hidden ? el("data") : el("views"), r = bar.getBoundingClientRect();
+      if (r.top < 0 || r.top > innerHeight * 0.6) bar.scrollIntoView({ block: "start" });
+      return;
+    }
+    const now = named(settled());
+    if (now || settled()) { finish(now); return; }
+    const bar = el("views").hidden ? el("data") : el("views"), r = bar.getBoundingClientRect();
+    if (r.top < 0 || r.top > innerHeight * 0.6) bar.scrollIntoView({ block: "start" });
+    const observer = new MutationObserver(() => {
+      const late = named(false);
+      if (!late) return;
+      cancelReveal(); finish(late);
+    });
+    observer.observe(panel.body, { childList: true, subtree: true });
+    const wait = revealWait = { observer, timer: setTimeout(cancelReveal, REVEAL_WAIT_MS) };
+    panel.drawn.then(() => { if (revealWait === wait) { cancelReveal(); finish(named(true)); } });
+  }
+  function nav(o = {}, opt = {}) {
+    const x = target(o);
+    if (!x) return false;
+    const restore = restoreOf(o);
+    if (!opt.silent) {
+      const from = here();
+      if (from && !(from.entry === x && !restore)) { backStack.push(from); if (backStack.length > MAX_BACK) backStack.shift(); }
+    }
+    openEntry(x, restore);
+    if (opt.reveal !== false) reveal(o.focus, x);
+    return true;
+  }
+  function back() {
+    const e = backStack.pop();
+    if (!e) return;
+    const focused = document.activeElement === backButton;
+    openEntry(e.entry, e.restore);
+    // The button disappears with the last place: the keyboard goes on from the open view.
+    if (focused && backButton.hidden) { const b = viewButtons.get(route.view) || el("tabs").querySelector("button:not([hidden])"); if (b) b.focus(); }
+    reveal();
+  }
+  // The sub-view named by an address (tab=, with view= for an overview); an address that names a view opens its first sub-view. strict: nothing when the
+  // address names nothing that exists (a change of the address); otherwise the first view of the report.
+  function resolveRoute(p, strict) {
+    const list = entries(), name = lowerKey(p.get("tab") || ""), asked = lowerKey(p.get("view") || "");
+    let x = null;
+    if (name === "overview") x = list.find(e => e.overview && e.view === asked) || null;
+    else if (name) x = list.find(e => !e.overview && lowerKey(subOf(e)) === name) || null;
+    if (x || (strict && !asked)) return x;
+    const views = viewsWithSubs().map(v => v.id), view = views.includes(asked) ? asked : strict ? null : views.includes(defaultView()) ? defaultView() : views[0];
+    return view ? list.find(e => e.view === view) || null : null;
+  }
+  // The first place of the page, once the modules have registered their sub-views.
+  function startRoute() {
+    // The tiles of the header are the doors of the views. An Edge Transport report has no Servers, Real users or Client requests tile.
+    for (const id of meta.edge ? ["metric-servers-tile", "metric-users-tile", "metric-requests-tile"] : ["metric-users-tile"]) { const tile = el(id); if (tile) tile.remove(); }
+    if (!meta.edge && !entries().some(x => x.overview && x.view === "usage")) registerPanel("views", "overview-usage", "Overview", { view: "usage", overview: true });
+    if (meta.edge && !entries().some(x => x.view === "health"))
+      registerPanel("views", "overview-health", "Overview", { view: "health", overview: true, placeholder: true,
+        caption: "The health of an Edge Transport server.", render: body => body.append(make("p", "muted", "Health for Edge Transport servers is being built: this view will show the performance counters of the Edge servers.")) });
+    const x = resolveRoute(initialHash, false);
+    if (!x) return null;
+    route.view = x.view; route.sub = subOf(x); routed = true;
+    if (isPanel(x)) openPanelTab(x); else showChrome();
+    return x;
+  }
+
   // ---- Page modules ---------------------------------------------------------------------------------------
   // The Report.module.<name>.js files (the same script, in front of this code) each register { name, init(api) } in __exl.modules. A module
   // reaches the page only through its api: it reads no variable of this script, builds its nodes with make and textContent, and calls the
@@ -1789,15 +2122,20 @@
   }
   function openPanelTab(p) {
     closePanel(); closePanelTab();
-    panelOpen = p; tab = null; grid = null; previewIds = null; pendingHash = null; noticeSet = null; view = new Int32Array(0);
+    panelOpen = p; tab = null; grid = null; previewIds = null; pendingHash = null; noticeSet = null; view = new Int32Array(0); extras = []; drawChips();
     for (const x of tabs) x.button.classList.remove("active");
     for (const x of panelTabs) { x.button.classList.toggle("active", x === p); x.body.hidden = x !== p; }
-    p.button.setAttribute("aria-selected", "true");
+    setRoute(p);
     for (const part of dataParts) part.hidden = true;
     el("tab-notice").hidden = true;
     el("tab-caption").textContent = p.caption; captionHooks(p.id);
-    if (!p.rendered) { p.rendered = true; guarded(p.module, `tab ${p.id}`, () => p.render && p.render(p.body)); }
-    try { const h = new URLSearchParams(); h.set("tab", p.id); if (served) portal.hash(h); history.replaceState(null, "", `#${h}`); } catch { }
+    if (!p.rendered) {
+      p.rendered = true; p.settled = false;
+      const out = guarded(p.module, `tab ${p.id}`, () => p.render && p.render(p.body));
+      p.drawn = Promise.resolve(out).then(() => { }, error => moduleFailed(p.module, `tab ${p.id}`, error)).then(() => { p.settled = true; });
+    }
+    if (p.opened) guarded(p.module, `tab ${p.id}`, p.opened);
+    try { history.replaceState(null, "", `#${panelAddress(p)}`); } catch { }
   }
   const sizeText = n => {
     n = Number(n);
@@ -1822,6 +2160,12 @@
   function makeApi(name) {
     const api = {
       name, meta, served, help: meta.help || {}, reasons: meta.reasons || {},
+      // A sentence of help.functions about what a server is read for; {declared} is made from values.functions (the functions a server is read for, "ClientAccess,Transport").
+      functions: (key, values = {}) => {
+        const f = (meta.help && meta.help.functions) || {}, words = f.declared || {};
+        const declared = String(values.functions == null ? "" : values.functions).split(",").filter(Boolean).map(x => words[x] || x.toLowerCase()).join(" and ");
+        return String(f[key] || "").replace(/\{(\w+)\}/g, (m, k) => k === "declared" ? declared : values[k] == null ? m : String(values[k]));
+      },
       ext: key => Promise.resolve(meta.ext && meta.ext[key] !== undefined ? meta.ext[key] : { available: false, reason: "This report holds no data for this module." }),
       get: (path, extra) => {
         if (!served) return Promise.reject(new Error("The local API is available in the portal only."));
@@ -1858,29 +2202,32 @@
         host.append(section);
         return body;
       },
-      addTab: (id, label, options = {}) => {
-        const key = moduleId(id), body = make("div", "tab-panel");
-        if ((options.edge && !meta.edge) || (options.usage && meta.edge)) return body;
-        if (panelTabs.some(x => x.id === key) || tabs.some(x => x.name === key)) throw new Error(`The tab ${key} exists already.`);
-        const button = make("button", null, String(label)); button.type = "button"; button.setAttribute("role", "tab");
-        body.hidden = true; body.id = `tab-panel-${key}`; body.setAttribute("role", "tabpanel");
-        const p = { id: key, module: name, button, body, render: options.render, caption: options.caption ? String(options.caption) : "", rendered: false };
-        button.addEventListener("click", () => openPanelTab(p));
-        const before = options.before ? lowerKey(options.before) : null;
-        const ref = before ? (tabs.find(x => lowerKey(x.name) === before) || panelTabs.find(x => x.id === before) || {}).button : null;
-        if (ref) el("tabs").insertBefore(button, ref); else el("tabs").append(button);
-        el("tab-panels").append(body); panelTabs.push(p);
-        return body;
-      },
+      // A sub-view that is a panel. options.view names its view (mail, client, usage, health, decommission; by default the view of the tab named in
+      // options.before (a name, or a list of names of which the first that exists is taken), else Mail flow); the other options are those of the tabs of the page.
+      // options.render(body) may return a promise when it draws later (a link that names a block then waits for it). options.focus(focus, element) is called when
+      // a link opens the sub-view with a focus: element is the block or the element of the server that was shown, or null.
+      addTab: (id, label, options = {}) => registerPanel(name, moduleId(id), label, options),
+      // Calls fn(card, server) for each card of a server of the Usage overview, those that are drawn already and those that are drawn later.
+      decorateServerCards: fn => { cardDecorators.push(fn); for (const card of el("cards").children) fn(card, card.dataset.server); },
+      // The overview of a view: its first sub-view. render(body) runs when it opens for the first time. The overview of Usage holds the Servers cards and Activity by day when it is drawn (see adoptLegacy).
+      addOverview: (view, render, options = {}) => { const v = viewIdOf(view); return registerPanel(name, `overview-${v}`, "Overview", { ...options, view: v, overview: true, render }); },
+      // Moves the Servers cards and Activity by day into `parent`; they are in the Usage overview unless a module takes them.
+      adoptLegacy: parent => { adoptLegacy(parent); },
+      // The header door of a view: its figure (value) and the line under it (note). The core fills the doors of the three first views from the overview data.
+      setDoor: (view, door = {}) => { setDoor(viewIdOf(view), door); },
+      nav: (target = {}) => nav(target),
+      back: () => { back(); },
+      route: () => ({ view: route.view, sub: route.sub }),
+      // The scope of the page: the server and the user, and the period of a static report (wall-clock seconds of the report time zone, null when open).
+      scope: () => served ? { server: portal.selection.server || "", user: portal.selection.user || "", from: null, to: null } : scopeInfo(),
+      onScope: fn => { if (typeof fn === "function") scopeHooks.push({ module: name, fn }); },
+      onRoute: fn => { if (typeof fn === "function") routeHooks.push({ module: name, fn }); },
       openTab: (id, expression) => {
-        const key = lowerKey(id), p = panelTabs.find(x => x.id === key);
-        if (p) { openPanelTab(p); return true; }
-        const t = tabs.find(x => lowerKey(x.name) === key);
-        if (!t) return false;
-        const restore = new URLSearchParams(); restore.set("tab", t.name);
-        if (expression) restore.set("q", String(expression));
-        if (ready[t.name] || skipped[t.name]) openTab(t, restore); else pendingHash = { t, p: restore };
-        return true;
+        const key = lowerKey(id), x = entries().find(e => !e.overview && lowerKey(subOf(e)) === key);
+        if (!x) return false;
+        let restore = null;
+        if (!isPanel(x)) { restore = new URLSearchParams(); restore.set("tab", x.name); if (expression) restore.set("q", String(expression)); }
+        return nav({ entry: x, restore });
       },
       openDetail: (title, node) => {
         detailSeq++;
@@ -1897,7 +2244,8 @@
     };
     return Object.freeze(api);
   }
-  // Called once, when every helper above exists and before the first table is drawn.
+  // Called once, when every helper above exists and before the first table is drawn: the modules register their sub-views, then the first place of the
+  // page opens (a table opens when its rows are in). Returns that place.
   function initModules() {
     const registered = Array.isArray(live.modules) ? live.modules.splice(0) : [], seen = new Set();
     for (const module of registered) {
@@ -1907,8 +2255,7 @@
       try { Promise.resolve(module.init(makeApi(name))).catch(error => moduleFailed(name, "init", error)); }
       catch (error) { moduleFailed(name, "init", error); }
     }
-    const first = panelTabs.find(x => x.id === initialHash.get("tab"));
-    if (first) openPanelTab(first);
+    return startRoute();
   }
 
   // ---- Portal (served mode) -------------------------------------------------------------------------------
@@ -2086,10 +2433,10 @@
         if (answer.ok) return answer.value;
         const { response, body } = answer;
         const error = body && body.error, after = response.headers.get("Retry-After");
-        // options.busyMessage: a request that the server turns away as busy for a reason of its own is not retried and shows the server's words.
-        const ownBusy = response.status === 429 && options.busyMessage && error && typeof error.message === "string";
+        // options.busyMessage: a request that the server turns away as busy for a reason of its own (a code other than Busy) is not retried and shows the server's words.
+        const ownBusy = response.status === 429 && options.busyMessage && error && error.code !== "Busy" && typeof error.message === "string";
         let delay = ownBusy ? null : retryDelay(response.status, error, after, attempt);
-        if (delay == null && response.status === 429 && (options.lane || options.patient) && performance.now() - began < patience()) delay = Math.min(10, Math.max(1, Number(after) || 1)) * 1000;
+        if (delay == null && !ownBusy && response.status === 429 && (options.lane || options.patient) && performance.now() - began < patience()) delay = Math.min(10, Math.max(1, Number(after) || 1)) * 1000;
         if (delay != null) { if (response.status === 429 && (options.lane || options.patient)) (options.busy || busyServer)(); await sleep(delay, options.signal); continue; }
         throw failure(ownBusy ? error.message : errorText(response.status, error), response.status, error && error.code);
       }
@@ -2178,7 +2525,7 @@
       for (const f of rm.data.files) if (datasets[f.set]) files.push({ name: f.name, kind: "c", set: f.set, day: f.day || null, url: f.url,
         orderFrom: f.orderFrom ? Date.parse(f.orderFrom) : null, orderTo: f.orderTo ? Date.parse(f.orderTo) : null });
       return { served: true, title: rm.title, toolVersion: rm.toolVersion, generated: rm.generated, timeZone: rm.timeZone, periodStart: rm.periodStart, periodEnd: rm.periodEnd,
-        detailed: true, edge: false, includeRouting: rm.includeRouting, includeSessions: rm.includeSessions, slowRequestMs: rm.slowRequestMs, users: rm.users, servers: rm.servers,
+        detailed: true, edge: rm.edge === true, edgeServers: rm.edgeServers || [], includeRouting: rm.includeRouting, includeSessions: rm.includeSessions, slowRequestMs: rm.slowRequestMs, users: rm.users, servers: rm.servers,
         configuredServers: rm.configuredServers, notes: rm.notes, clientRowsMax: rm.clientRowsMax, longRunningPatterns: rm.longRunningPatterns, help: rm.help, reasons: rm.reasons, ext: rm.ext,
         datasets, data: { id: "", folder: null, files } };
     }
@@ -2186,7 +2533,7 @@
     // ---- Day bar (above the overview and the tabs), hero buttons, footer.
     function controls() {
       el("loading").hidden = true; progress.hidden = false;
-      for (const id of ["metric-servers", "metric-users", "metric-requests", "metric-messages", "metric-auth"]) if (el(id)) el(id).textContent = "...";
+      for (const id of ["metric-servers", "metric-users", "metric-requests", "metric-messages"]) if (el(id)) el(id).textContent = "...";
       el("servers-caption").textContent = `${el("servers-caption").textContent} Reading the overview of the selection...`;
       // Hero: theme and Stop portal.
       // The container is the one of the page modules' header buttons (header-actions): theirs come first, then these two.
@@ -2204,7 +2551,7 @@
 
       // Day bar: presets keep the end day, Previous / Next day move the period by one day, Jump to day keeps its length, From / To set any
       // period; the server and the user filter the rows the server sends. Apply reads the selection.
-      const bar = make("section", "block day-bar"); bar.id = "day-bar";
+      const bar = make("section", "block day-bar"); bar.id = "day-bar"; bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "Scope");
       const head = make("div", "day-row"), label = make("span", "label", "Days");
       const button = (text, title, action) => { const b = make("button", null, text); b.type = "button"; if (title) b.title = title; b.addEventListener("click", action); return b; };
       const n = days.count(selection), end = days.endDay(selection);
@@ -2244,7 +2591,8 @@
       });
       apply.classList.add("primary-button"); apply.id = "day-apply";
       user.addEventListener("keydown", e => { if (e.key === "Enter") apply.click(); });
-      head.append(label, presets, prev, next, jumpLabel, fromLabel, toLabel, serverLabel, userLabel, apply);
+      // An Edge Transport server knows no account: its portal has no User filter.
+      head.append(label, presets, prev, next, jumpLabel, fromLabel, toLabel, serverLabel, ...(meta.edge ? [] : [userLabel]), apply);
       // A day of the period: reads that day alone; on a table browsed on the server, scrolls to the first row of that day (the rows of the newer
       // days come before it) and shows the rows of that day. The title says which (dayCounts).
       const list = make("div", "day-list");
@@ -2701,17 +3049,17 @@
       el("export").title = "Exports every row of the selection with the filters of the list, in the order of the list: the server writes the file day by day, and the download list of the browser shows its progress.";
     }
     async function exportRemote(set) {
-      const b = el("export");
+      const b = el("export"), state = el("result-state"), waited = "Waiting for the server: other requests are in progress...", shown = state.textContent;
       if (b.disabled) return;
       b.disabled = true;
       try {
         const { query } = serverQuery(set), dir = sortState && sortState[1] > 0 ? "asc" : null;
         const list = new URLSearchParams(Object.entries({ ...params(), ...query, dir }).filter(([, v]) => v != null && v !== "")).toString();
-        // A ticket refused as busy says why (the exports waiting to be downloaded): waiting a few seconds would not change it.
-        const t = await request("/api/export/ticket", null, { method: "POST", body: JSON.stringify({ view: set, query: list }), busyMessage: true });
+        // A ticket refused because the workers of the server are busy is asked again, as a filtered count is; a ticket refused for its own reason (the exports waiting to be downloaded) says why: waiting a few seconds would not change it.
+        const t = await request("/api/export/ticket", null, { method: "POST", body: JSON.stringify({ view: set, query: list }), busyMessage: true, patient: true, busy: () => { state.textContent = waited; } });
         const a = document.createElement("a"); a.href = t.url; a.download = ""; document.body.append(a); a.click(); a.remove();
       } catch (e) { el("result-state").textContent = `The export could not start: ${e.message}`; }
-      finally { b.disabled = false; }
+      finally { b.disabled = false; if (state.textContent === waited) state.textContent = shown; }
     }
     // The value lists of a list browsed on the server: per day (/facets, every text and list column of the grid and the listed columns), summed;
     // a column with more values than the page lists is a text box, as in the static report. The lists that an index answers (Direction and
@@ -2767,6 +3115,13 @@
         const values = facetValues(set, f.c);
         if (f.type === "multi") {
           if (values) { for (const v of f.sel) if (!values.has(v)) values.set(v, 0); f.values = values; }
+          // A column that the first values counted made a list, and that has more values than a list holds, is a text box again.
+          else if (values === null && !f.sel.size && f.button.parentNode && f.button.parentNode.parentNode === filterRow) {
+            if (openPanel && openPanel.owner === f) closePanel();
+            const b = boxControl(f.c, tab.filters.includes(f.c.name)), help = boxHelp(set, f.c);
+            if (help) b.input.title = b.help = `${b.help} ${help}`;
+            f.button.replaceWith(b.input); filterDefs[k] = b; continue;
+          }
           f.counting = counting(f.c.name); continue;
         }
         if (values && values.size >= 2 && !f.input.value.trim() && document.activeElement !== f.input) {
@@ -2804,6 +3159,8 @@
           active.push(`${f.c.name} ${f.exclude ? "not in" : "in"} ${f.sel.size <= 2 ? Array.from(f.sel).join(", ") : `${f.sel.size} values`}`);
         }
       }
+      // The filters set by a link come first, each whole (their quotes are balanced), so that an open quote of the search box cannot join them.
+      if (extras.length) { query.q = [...extras.map(c => c.expr), query.q].filter(Boolean).join(" "); for (const c of extras) active.push(c.label); }
       // An exact Message-ID that the index does not hold in any of its spellings is searched in every row when the person asks for it (and in an
       // address that asked for it).
       const key = JSON.stringify(query);
@@ -3127,22 +3484,20 @@
   // ---- Progressive display --------------------------------------------------------------------------------
   // The overview needs servers and daily; a table opens once its own dataset is complete. The tab named in the
   // address, else the first one, opens by itself.
-  const initialHash = parseHash(), wanted = tabs.find(t => t.name === initialHash.get("tab")) || tabs[0];
+  const initialHash = parseHash(); let wanted = null;
   const guardOverride = Number(initialHash.get("maxbytes"));
   restorePeriod(initialHash);
   let overviewDone = false, noticeSet = null;
   function datasetReady(set) {
     if (!overviewDone && (!meta.datasets.servers || ready.servers) && (!meta.datasets.daily || ready.daily)) renderOverview();
-    if (overviewDone && meta.edge && (set === "smtpclients" || set === "smtpdestinations")) edgeTiles();
-    if (overviewDone && (set === "users" || set === "authentication")) authTile();
     const t = tabs.find(x => x.name === set);
     if (served && t) queueMicrotask(() => portal.tableReady(set));
     if (!t) return;
     t.button.disabled = false; t.button.classList.remove("loading"); t.button.removeAttribute("title"); if (TAB_HINTS[t.name]) t.button.title = TAB_HINTS[t.name];
     // A tab asked for by an address change while its rows were still loading opens when it is complete.
-    if (noticeSet === set) { noticeSet = null; openTab(t, null); }
+    if (noticeSet === set) { const p = pendingHash && pendingHash.t === t ? pendingHash.p : null; noticeSet = null; openTab(t, p); }
     else if (pendingHash && pendingHash.t === t) { const { p } = pendingHash; pendingHash = null; openTab(t, p); }
-    else if (t === wanted && !tab && !panelOpen) openTab(t, initialHash.get("tab") === t.name ? initialHash : null);
+    else if (t === wanted && !tab && !panelOpen && !pendingHash) openTab(t, initialHash.get("tab") === t.name ? initialHash : null);
   }
 
   // ---- Memory guard -----------------------------------------------------------------------------------
@@ -3170,7 +3525,7 @@
     skipped[set] = estimate(set);
     const t = tabs.find(x => x.name === set); if (!t) return;
     t.button.disabled = false; t.button.classList.remove("loading"); t.button.classList.add("skipped"); t.button.title = "Not loaded automatically (memory)";
-    if (t === wanted && !tab && !panelOpen) openTab(t, null);
+    if (t === wanted && !tab && !panelOpen && !pendingHash) openTab(t, null);
   }
   function showSkipped(t) {
     const box = el("tab-notice"), d = meta.datasets[t.name], button = make("button", "primary-button", "Load anyway"); button.type = "button";
@@ -3191,6 +3546,8 @@
   // ---- Loading ----------------------------------------------------------------------------------------
   // The small tables in the order of the report description, then the table that opens (so that its preview comes first), then
   // the other large tables; the files are read in that order.
+  const started = initModules();
+  wanted = started && !isPanel(started) ? started : tabs.find(t => t.name === initialHash.get("tab")) || tabs.find(t => started && t.view === started.view) || tabs[0];
   const manifestOrder = Array.from(new Set(summaryFiles.map(f => f.set)));
   const setOrder = [...manifestOrder.filter(s => !HEAVY.has(s)), ...manifestOrder.filter(s => HEAVY.has(s) && wanted && s === wanted.name), ...manifestOrder.filter(s => HEAVY.has(s) && !(wanted && s === wanted.name))];
   const loadFiles = summaryFiles.map((f, i) => ({ f, i })).sort((a, b) => setOrder.indexOf(a.f.set) - setOrder.indexOf(b.f.set) || a.i - b.i).map(x => x.f);
@@ -3277,7 +3634,6 @@
     for (const t of tabs) if (!ready[t.name] && !skipped[t.name]) t.button.title = message;
     if (!tab && !panelOpen) el("tab-caption").textContent = message;
   }
-  initModules();
   if (!tabs.length && !panelTabs.length) el("data").hidden = true;
   if (served) { portal.controls(); portal.restoreOpen(initialHash, wanted); }
   for (const name in ready) if (ready[name]) datasetReady(name);

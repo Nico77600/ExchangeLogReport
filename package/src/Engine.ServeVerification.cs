@@ -163,7 +163,7 @@ namespace ExchangeLogReport
         }
 
         /// <summary>
-        /// Explicit maintenance validation of committed schema 14, never called by Serve or collection.
+        /// Explicit maintenance validation of committed schema 15, never called by Serve or collection.
         /// The derived rows are recomputed in a read-only snapshot by a merge scan: the tracking events and the SMTP transactions are each read once,
         /// sorted by their BINARY Message-ID, and compared with message_rollup read in the same order (RollupMergeScan); every row is checked on the way.
         /// The sort files go to the folder of the database (about 15 % of its size must be free there). A default run has no row budget: it is stopped
@@ -299,7 +299,7 @@ namespace ExchangeLogReport
             var clock = Stopwatch.StartNew();
             bool explicitDeadline = timeoutSeconds > 0;
             int stall = VerificationStallSeconds;
-            var result = new ServeRollupVerification { SchemaVersion = 14, ReadOnlySnapshot = true, CacheKilobytes = MergeVerification ? VerificationCacheKilobytes : 16384,
+            var result = new ServeRollupVerification { SchemaVersion = 15, ReadOnlySnapshot = true, CacheKilobytes = MergeVerification ? VerificationCacheKilobytes : 16384,
                 DeadlineExplicit = explicitDeadline, DeadlineSeconds = explicitDeadline ? timeoutSeconds : MaxVerificationDeadlineSeconds, StallSeconds = stall,
                 Method = MergeVerification ? "merge-scan" : "per-identity" };
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -457,7 +457,7 @@ namespace ExchangeLogReport
 
         /// <summary>
         /// Merge scan of the message identities (kind 0): the tracking events (EventsSql) and the SMTP transactions (SmtpSql) are each read once, sorted by
-        /// their BINARY Message-ID (time_ms,id within one identity), and the stored rollup rows (StoredSql, the UNIQUE(kind,identity) index in the same
+        /// their BINARY Message-ID (MessageEventOrder within one identity for the events, time_ms,id for the SMTP transactions), and the stored rollup rows (StoredSql, the UNIQUE(kind,identity) index in the same
         /// order) are walked alongside. One identity is in memory at a time. Every source row is checked: a NULL Message-ID has a NULL hash, any other row
         /// the canonical hash of its Message-ID. The rows of an identity give the expected rollup row through the rules plug (tracking identities) or the
         /// SMTP-only row (rule-independent); a stored identity below the current one is extra, above it the current one is missing, the same one twice a
@@ -465,8 +465,10 @@ namespace ExchangeLogReport
         /// </summary>
         internal sealed class RollupMergeScan
         {
-            internal const string EventsSql = "SELECT message_id,msg_hash,time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality,recipient_status,related_recipient,connector,server_host,server_ip" +
-                " FROM message_event NOT INDEXED ORDER BY message_id COLLATE BINARY,time_ms,id;";
+            const string EventsColumns = "SELECT message_id,msg_hash,time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality,recipient_status,related_recipient,connector,server_host,server_ip FROM message_event NOT INDEXED ORDER BY message_id COLLATE BINARY,";
+            internal static readonly string EventsSql = EventsColumns + MessageEventOrder.SqlOrder + ";";
+            /// <summary>The events in the order of their row ids, for a database written before their order was settled by content (the verification of a copy of schema 14 or older).</summary>
+            internal const string StoredEventsSql = EventsColumns + "time_ms,id;";
             internal const string SmtpSql = "SELECT message_id,msg_hash,time_ms,end_ms,server,mail_from,rcpts,status,direction FROM smtp_transaction NOT INDEXED ORDER BY message_id COLLATE BINARY,time_ms,id;";
             internal const string StoredSql = "SELECT r.id,r.kind,r.identity,r.msg_hash,r.first_ms,r.last_ms,r.member_first_ms,r.member_last_ms,s.text,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,d.text,v.text,x.text,r.events_count,r.smtp_count" +
                 " FROM message_rollup r LEFT JOIN message_rollup_value s ON s.id=r.status LEFT JOIN message_rollup_value d ON d.id=r.direction LEFT JOIN message_rollup_value v ON v.id=r.servers LEFT JOIN message_rollup_value x ON x.id=r.events" +
@@ -510,12 +512,14 @@ namespace ExchangeLogReport
             readonly ReportBuilder.RollupRules _rules;
             readonly Func<Failure, string, Exception> _fail;
             readonly Action _identityDone;
+            readonly string _eventsSql;
             internal long TrackingIdentities, SmtpOnlyIdentities, EventGroups, SmtpGroups, SourceRows;
 
             /// <param name="identityDone">Called after each identity was compared (counters, heartbeat, deadline).</param>
-            internal RollupMergeScan(Func<string, SqliteCommand> command, ReportBuilder.RollupRules rules, Func<Failure, string, Exception> fail, Action identityDone)
+            /// <param name="storedOrder">The events are read in the order of their row ids (a database before schema 15).</param>
+            internal RollupMergeScan(Func<string, SqliteCommand> command, ReportBuilder.RollupRules rules, Func<Failure, string, Exception> fail, Action identityDone, bool storedOrder = false)
             {
-                _command = command; _rules = rules; _fail = fail; _identityDone = identityDone;
+                _command = command; _rules = rules; _fail = fail; _identityDone = identityDone; _eventsSql = storedOrder ? StoredEventsSql : EventsSql;
             }
 
             static readonly IComparer<string> Binary = Comparer<string>.Create(CompareUtf8Binary);
@@ -532,7 +536,7 @@ namespace ExchangeLogReport
             /// <param name="compare">Compares the expected values of an identity with the current stored row (throws on a difference).</param>
             internal void Run(SqliteDataReader stored, Action<Identity, SqliteDataReader> compare)
             {
-                using (var events = new Stream(this, EventsSql, "message_event"))
+                using (var events = new Stream(this, _eventsSql, "message_event"))
                 using (var smtp = new Stream(this, SmtpSql, "smtp_transaction"))
                 {
                     events.Next(); smtp.Next();
@@ -630,16 +634,22 @@ namespace ExchangeLogReport
         }
 
         /// <summary>
-        /// Exact check that the result columns of every message_rollup row (family, result, sendings, marks) equal the result the model gives from the events
+        /// Exact check that the result columns of every message_rollup row (family, result, sendings, marks and, from schema 15, defers) equal the result the model gives from the events
         /// of its identity, with the context the database holds (the stored rules, the Discover snapshots, the end of the logs of each server, the expiry
         /// time). The queue of the rows to reconcile must be empty. Throws InvalidDataException at the first difference; returns the rows checked. Read-only.
         /// </summary>
-        internal static long VerifyResultsCore(Func<string, SqliteCommand> command, Action tick)
+        internal static long VerifyResultsCore(Func<string, SqliteCommand> command, Action tick, bool storedOrder = false)
         {
             using (var c = command("SELECT COUNT(*) FROM pragma_table_info('message_rollup') WHERE name IN('family','result','sendings','marks');"))
                 if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 4) return 0;
             using (var c = command("SELECT EXISTS(SELECT 1 FROM message_rollup_dirty);"))
                 if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 0) throw new InvalidDataException("InvalidServeRollup: unreconciled message work is queued.");
+            bool counted;
+            using (var c = command("SELECT COUNT(*) FROM pragma_table_info('message_rollup') WHERE name='defers';"))
+                counted = Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) == 1;
+            if (counted)
+                using (var c = command("SELECT EXISTS(SELECT 1 FROM metadata WHERE key='" + DefersKey + "' AND value<>'done');"))
+                    if (Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture) != 0) throw new InvalidDataException("InvalidServeRollup: the deferrals of the stored messages are not all counted.");
             long expiry = 0;
             using (var c = command("SELECT value FROM metadata WHERE key='" + MessageExpiryKey + "';"))
             { long value; if (long.TryParse(c.ExecuteScalar() as string, NumberStyles.None, CultureInfo.InvariantCulture, out value)) expiry = value; }
@@ -647,10 +657,10 @@ namespace ExchangeLogReport
             using (var c = command("SELECT server,MAX(last_ms) FROM source_file WHERE kind='Tracking' AND last_ms IS NOT NULL GROUP BY server;"))
             using (var r = c.ExecuteReader())
                 while (r.Read()) if (!r.IsDBNull(0) && !r.IsDBNull(1)) ends[r.GetString(0)] = r.GetInt64(1);
-            var calculation = new ReportBuilder.ResultReads(ReportBuilder.ResultReads.Context(MailFlowRules.Read(command), DirectoryLookup.ReadFrom(command), expiry, ends));
+            var calculation = new ReportBuilder.ResultReads(ReportBuilder.ResultReads.Context(MailFlowRules.Read(command), DirectoryLookup.ReadFrom(command), expiry, ends), storedOrder);
             long rows = 0;
             using (var reads = new VerificationReads(command, true))
-            using (var stored = command("SELECT r.kind,r.identity,r.msg_hash,r.events_count,s.text,r.family,r.result,r.sendings,r.marks FROM message_rollup r LEFT JOIN message_rollup_value s ON s.id=r.status ORDER BY r.id;"))
+            using (var stored = command("SELECT r.kind,r.identity,r.msg_hash,r.events_count,s.text,r.family,r.result,r.sendings,r.marks" + (counted ? ",r.defers" : "") + " FROM message_rollup r LEFT JOIN message_rollup_value s ON s.id=r.status ORDER BY r.id;"))
             using (var r = stored.ExecuteReader())
                 while (r.Read())
                 {
@@ -658,7 +668,7 @@ namespace ExchangeLogReport
                     string identity = r.GetString(1);
                     reads.Identity(smtp ? "smtp" : "message", identity, r.IsDBNull(2) ? (object)DBNull.Value : r.GetInt64(2));
                     var expected = calculation.Compute(reads.Command, smtp ? "smtp" : "message", r.IsDBNull(4) ? null : r.GetString(4), r.GetInt64(3));
-                    if (r.IsDBNull(5) || r.IsDBNull(6) || r.GetInt64(5) != expected.Family || r.GetInt64(6) != expected.Code || r.GetInt64(7) != expected.Sendings || r.GetInt64(8) != expected.Marks)
+                    if (r.IsDBNull(5) || r.IsDBNull(6) || r.GetInt64(5) != expected.Family || r.GetInt64(6) != expected.Code || r.GetInt64(7) != expected.Sendings || r.GetInt64(8) != expected.Marks || (counted && (r.IsDBNull(9) || r.GetInt64(9) != expected.Defers)))
                         throw new InvalidDataException("InvalidServeRollup: the result of a message differs from the one its events give.");
                     rows++;
                     if (tick != null && (rows & 255) == 0) tick();
@@ -670,7 +680,7 @@ namespace ExchangeLogReport
         {
             var expected = new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
-                { "message_rollup", new[] { "table", "message_rollup", Schema14RollupTableSql } },
+                { "message_rollup", new[] { "table", "message_rollup", Schema15RollupTableSql } },
                 { "message_rollup_dirty", new[] { "table", "message_rollup_dirty", ServeRollupDirtyTableSql } },
                 { "message_rollup_value", new[] { "table", "message_rollup_value", ServeRollupValueTableSql } },
                 { "sqlite_autoindex_message_rollup_value_1", new[] { "index", "message_rollup_value", (string)null } },
@@ -690,6 +700,8 @@ namespace ExchangeLogReport
             foreach (var table in Schema14Tables) expected.Add(table[0], new[] { "table", table[0], table[1] });
             foreach (var index in Schema14AutoIndexes) expected.Add(index[0], new[] { "index", index[1], (string)null });
             foreach (var trigger in Schema14Triggers) expected.Add(trigger[0], new[] { "trigger", trigger[1], trigger[2] });
+            foreach (var table in Schema15Tables) expected.Add(table[0], new[] { "table", table[0], table[1] });
+            foreach (var index in Schema15AutoIndexes) expected.Add(index[0], new[] { "index", index[1], (string)null });
             foreach (string table in new[] { "message_event", "smtp_transaction" })
             {
                 foreach (string operation in new[] { "INSERT", "UPDATE", "DELETE" })
@@ -709,8 +721,8 @@ namespace ExchangeLogReport
                         throw new InvalidDataException("InvalidServeSchema: missing or noncanonical object: " + entry.Key + ".");
                 }
             }
-            // The columns schema 14 added to the tables that are not derived (the text of those tables is not compared): present with their declared type.
-            foreach (var column in Schema14Columns.Where(col => col[0] != "message_rollup"))
+            // The columns schemas 14 and 15 added to the tables that are not derived (the text of those tables is not compared): present with their declared type.
+            foreach (var column in Schema14Columns.Concat(Schema15Columns).Where(col => col[0] != "message_rollup"))
                 using (var c = read.Command("SELECT type FROM pragma_table_info(@t) WHERE name=@n;"))
                 {
                     c.Parameters.AddWithValue("@t", column[0]); c.Parameters.AddWithValue("@n", column[1]);

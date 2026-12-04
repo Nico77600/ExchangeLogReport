@@ -27,124 +27,6 @@ using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
 {
-    /// <summary>The numbers stored in queue_metric and in the source columns of the queue history tables; once written they are never renumbered.</summary>
-    internal static class QueueMetrics
-    {
-        // queue_metric.id
-        public const int Messages = 1, Poison = 2, SubmissionQueue = 3, LargestQueue = 4, LargestDeferredQueue = 5;
-        // the source columns: 1 queue log, 2 performance log, 3 connectivity log, 4 estimate from the stored events
-        public const int SourceQueueLog = 1, SourcePerformanceLog = 2, SourceConnectivity = 3, SourceEstimate = 4;
-        public static readonly string[] Names = { null, "Messages", "Poison", "SubmissionQueue", "LargestQueue", "LargestDeferredQueue" };
-
-        // The counters of the performance log (PerfLogCounters). Poison and SubmissionQueue are the same quantities as the ones the queue log gives (told apart by
-        // the source column); the others are new: 6 to 15 the queue lengths, 16 to 19 the sustained back-pressure time of the four transport processes.
-        public const int Unreachable = 6, InternalDeliveryQueue = 7, ExternalDeliveryQueue = 8, InternalLargestQueue = 9, ExternalLargestQueue = 10, RetryMailboxQueue = 11,
-            InternalRetryQueue = 12, ExternalRetryQueue = 13, RetryNonSmtpQueue = 14, MessagesQueuedForDelivery = 15,
-            BackPressureEdgeTransport = 16, BackPressureFrontEndTransport = 17, BackPressureDelivery = 18, BackPressureSubmission = 19;
-        public static readonly string[] PerfLogNames = { "Poison", "SubmissionQueue", "Unreachable", "InternalDeliveryQueue", "ExternalDeliveryQueue", "InternalLargestQueue", "ExternalLargestQueue",
-            "RetryMailboxQueue", "InternalRetryQueue", "ExternalRetryQueue", "RetryNonSmtpQueue", "MessagesQueuedForDelivery", "BackPressureEdgeTransport", "BackPressureFrontEndTransport",
-            "BackPressureDelivery", "BackPressureSubmission" };
-        public static readonly int[] PerfLogMetrics = { Poison, SubmissionQueue, Unreachable, InternalDeliveryQueue, ExternalDeliveryQueue, InternalLargestQueue, ExternalLargestQueue,
-            RetryMailboxQueue, InternalRetryQueue, ExternalRetryQueue, RetryNonSmtpQueue, MessagesQueuedForDelivery, BackPressureEdgeTransport, BackPressureFrontEndTransport,
-            BackPressureDelivery, BackPressureSubmission };
-
-        /// <summary>The metrics a source writes, as (id, name) pairs for queue_metric.</summary>
-        public static IEnumerable<KeyValuePair<int, string>> MetricsOf(int source)
-        {
-            if (source == SourcePerformanceLog)
-            {
-                for (int i = 0; i < PerfLogMetrics.Length; i++) yield return new KeyValuePair<int, string>(PerfLogMetrics[i], PerfLogNames[i]);
-                yield break;
-            }
-            for (int m = 1; m < Names.Length; m++) yield return new KeyValuePair<int, string>(m, Names[m]);
-        }
-
-        /// <summary>The row of queue_nexthop_hour that holds the next hops that are not among the busiest of their hour.</summary>
-        public const string OtherNextHop = "(other)";
-        /// <summary>Next hops kept per server and hour; the others are added to OtherNextHop.</summary>
-        public const int NextHopsPerHour = 50;
-        /// <summary>A figure above this is not a queue length (log noise or a hostile file).</summary>
-        public const long MaxCount = 100000000L;
-    }
-
-    /// <summary>
-    /// The percentile histogram of a queue_stat_hour row: counts per logarithmic bin (twelve bins per decade, so a bin is about 21 % wide), bin 0
-    /// for the value 0. Stored sparsely: a byte for the bin and the count as a variable-length number, for each non-empty bin.
-    /// </summary>
-    internal static class QueueHist
-    {
-        public const int Bins = 128, PerDecade = 12;
-
-        public static int Bin(double value)
-        {
-            if (!(value >= 1)) return 0;
-            int bin = 1 + (int)Math.Floor(Math.Log10(value) * PerDecade);
-            return bin >= Bins ? Bins - 1 : bin;
-        }
-
-        /// <summary>The smallest value of a bin.</summary>
-        public static double Lower(int bin) { return bin <= 0 ? 0 : Math.Pow(10, (bin - 1) / (double)PerDecade); }
-
-        public static byte[] Encode(long[] counts)
-        {
-            var bytes = new List<byte>();
-            for (int i = 0; i < counts.Length && i < Bins; i++)
-            {
-                if (counts[i] <= 0) continue;
-                bytes.Add((byte)i);
-                ulong v = (ulong)counts[i];
-                while (v >= 0x80) { bytes.Add((byte)(v | 0x80)); v >>= 7; }
-                bytes.Add((byte)v);
-            }
-            return bytes.Count == 0 ? null : bytes.ToArray();
-        }
-
-        /// <summary>Adds the counts of a stored histogram to counts; a malformed tail is ignored.</summary>
-        public static void Decode(object stored, long[] counts)
-        {
-            var blob = stored as byte[];
-            if (blob == null) return;
-            int p = 0;
-            while (p < blob.Length)
-            {
-                int bin = blob[p++];
-                ulong v = 0; int shift = 0; bool done = false;
-                while (p < blob.Length && shift <= 56)
-                {
-                    byte b = blob[p++];
-                    v |= (ulong)(b & 0x7F) << shift;
-                    shift += 7;
-                    if ((b & 0x80) == 0) { done = true; break; }
-                }
-                if (!done) return;
-                if (bin < counts.Length && v <= long.MaxValue) counts[bin] += (long)v;
-            }
-        }
-
-        /// <summary>
-        /// The value at the quantile q (0 to 1) of the counted samples, interpolated inside its bin and kept between the minimum and the maximum
-        /// the row recorded; NaN when nothing is counted.
-        /// </summary>
-        public static double Quantile(long[] counts, double q, double min, double max)
-        {
-            long total = 0;
-            foreach (long c in counts) total += c;
-            if (total == 0) return double.NaN;
-            double target = Math.Max(1, Math.Ceiling(q * total)), before = 0;
-            for (int i = 0; i < counts.Length; i++)
-            {
-                if (counts[i] == 0) continue;
-                if (before + counts[i] >= target)
-                {
-                    if (i == 0) return Math.Max(min, 0);
-                    double lo = Lower(i), hi = i >= Bins - 1 ? lo : Lower(i + 1), v = lo + (target - before) / counts[i] * (hi - lo);
-                    return Math.Min(Math.Max(v, min), max);
-                }
-                before += counts[i];
-            }
-            return max;
-        }
-    }
 
     /// <summary>What one parsed file adds to the transport history, kept between its parse stage and its apply stage.</summary>
     internal sealed class TransportAcc
@@ -464,14 +346,6 @@ namespace ExchangeLogReport
 
         void ApplyPerfLog(ApplyFile f, ParseContext c) { WriteTransport(f, c, QueueMetrics.SourcePerformanceLog, "performance log"); }
 
-        const string UpsertFive = "INSERT INTO queue_stat_5m(bucket_ms,server,metric,source,n,sum,min,max) VALUES(@b,@s,@m,@src,@n,@sum,@min,@max) " +
-            "ON CONFLICT(bucket_ms,server,metric,source) DO UPDATE SET n=n+excluded.n,sum=sum+excluded.sum,min=MIN(min,excluded.min),max=MAX(max,excluded.max);";
-        const string UpsertHour = "INSERT INTO queue_stat_hour(hour_ms,server,metric,source,n,sum,min,max,hist) VALUES(@h,@s,@m,@src,@n,@sum,@min,@max,@hist) " +
-            "ON CONFLICT(hour_ms,server,metric,source) DO UPDATE SET n=n+excluded.n,sum=sum+excluded.sum,min=MIN(min,excluded.min),max=MAX(max,excluded.max),hist=excluded.hist;";
-        const string UpsertHop = "INSERT INTO queue_nexthop_hour(hour_ms,server,next_hop,sessions,failed,messages,bytes,queue_max,queue_sum) VALUES(@h,@s,@hop,@sessions,@failed,@messages,@bytes,@qmax,@qsum) " +
-            "ON CONFLICT(hour_ms,server,next_hop) DO UPDATE SET sessions=COALESCE(sessions,0)+excluded.sessions,failed=COALESCE(failed,0)+excluded.failed,messages=COALESCE(messages,0)+excluded.messages," +
-            "bytes=COALESCE(bytes,0)+excluded.bytes,queue_max=MAX(COALESCE(queue_max,0),COALESCE(excluded.queue_max,0)),queue_sum=COALESCE(queue_sum,0)+COALESCE(excluded.queue_sum,0);";
-
         readonly HashSet<string> _transportWarned = new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>Writes what a file added to the history, in the batch transaction of the apply thread; a missing log folder or a shape this version does not know never fails the run.</summary>
@@ -480,23 +354,57 @@ namespace ExchangeLogReport
             TransportAcc acc;
             if (!TransportAccs.TryGetValue(c, out acc)) return;
             TransportAccs.Remove(c);
-            var tx = _batch.Tx;
-            string server = f.Server;
-            long rows = 0;
             WarnTransportOnce(label, acc);
+            long rows = _store.WriteTransportRows(_batch.Tx, f.Server, acc, source, OptionalLong("QueueDetailCutoffMs"));
+            f.Result.Stored += rows;
+            _batch.Rows += rows;
+        }
+
+        /// <summary>One warning per collection for a column or an event id of a log that this version does not read.</summary>
+        void WarnTransportOnce(string label, TransportAcc acc)
+        {
+            var run = _run;
+            if (run == null) return;
+            foreach (var pair in new[] { Tuple.Create("column", acc.UnknownColumns), Tuple.Create("event id", acc.UnknownEvents) })
+            {
+                if (pair.Item2.Count == 0) continue;
+                string names = string.Join(", ", pair.Item2);
+                if (!_transportWarned.Add(label + "\u0001" + pair.Item1 + "\u0001" + names)) continue;
+                lock (run.Lock) run.LogLines.Add("WARN|The " + label + " has " + (pair.Item2.Count == 1 ? "a " : "") + pair.Item1 + (pair.Item2.Count == 1 ? "" : "s") + " that this version does not read (" + names + "): ignored.");
+            }
+        }
+    }
+
+    public sealed partial class Store
+    {
+        const string UpsertFive = "INSERT INTO queue_stat_5m(bucket_ms,server,metric,source,n,sum,min,max) VALUES(@b,@s,@m,@src,@n,@sum,@min,@max) " +
+            "ON CONFLICT(bucket_ms,server,metric,source) DO UPDATE SET n=n+excluded.n,sum=sum+excluded.sum,min=MIN(min,excluded.min),max=MAX(max,excluded.max);";
+        const string UpsertHour = "INSERT INTO queue_stat_hour(hour_ms,server,metric,source,n,sum,min,max,hist) VALUES(@h,@s,@m,@src,@n,@sum,@min,@max,@hist) " +
+            "ON CONFLICT(hour_ms,server,metric,source) DO UPDATE SET n=n+excluded.n,sum=sum+excluded.sum,min=MIN(min,excluded.min),max=MAX(max,excluded.max),hist=excluded.hist;";
+        const string UpsertHop = "INSERT INTO queue_nexthop_hour(hour_ms,server,next_hop,sessions,failed,messages,bytes,queue_max,queue_sum) VALUES(@h,@s,@hop,@sessions,@failed,@messages,@bytes,@qmax,@qsum) " +
+            "ON CONFLICT(hour_ms,server,next_hop) DO UPDATE SET sessions=COALESCE(sessions,0)+excluded.sessions,failed=COALESCE(failed,0)+excluded.failed,messages=COALESCE(messages,0)+excluded.messages," +
+            "bytes=COALESCE(bytes,0)+excluded.bytes,queue_max=MAX(COALESCE(queue_max,0),COALESCE(excluded.queue_max,0)),queue_sum=COALESCE(queue_sum,0)+COALESCE(excluded.queue_sum,0);";
+
+        /// <summary>
+        /// Writes what a source added to the transport queue history, in the transaction given: the five-minute and hourly queue figures of the metrics of the source (the histogram of an hour
+        /// is added to the one stored), the service starts and the next hops. The queue log, the connectivity log, the performance log and the performance counters all write through this one function.
+        /// Returns the rows written.
+        /// </summary>
+        internal long WriteTransportRows(SqliteTransaction tx, string server, TransportAcc acc, int source, long detailCutoff)
+        {
+            long rows = 0;
             if (acc.Five.Count > 0)
             {
-                using (var seed = _store.Command("INSERT OR IGNORE INTO queue_metric(id,name) VALUES(@i,@n);", tx))
+                using (var seed = Command("INSERT OR IGNORE INTO queue_metric(id,name) VALUES(@i,@n);", tx))
                 {
                     var i = seed.Parameters.Add("@i", SqliteType.Integer); var n = seed.Parameters.Add("@n", SqliteType.Text);
                     foreach (var metric in QueueMetrics.MetricsOf(source)) { i.Value = (long)metric.Key; n.Value = metric.Value; seed.ExecuteNonQuery(); }
                 }
-                using (var five = _store.Command(UpsertFive, tx))
+                using (var five = Command(UpsertFive, tx))
                 {
                     var b = five.Parameters.Add("@b", SqliteType.Integer); var s = five.Parameters.Add("@s", SqliteType.Text); var m = five.Parameters.Add("@m", SqliteType.Integer);
                     var src = five.Parameters.Add("@src", SqliteType.Integer); var n = five.Parameters.Add("@n", SqliteType.Integer); var sum = five.Parameters.Add("@sum", SqliteType.Real);
                     var min = five.Parameters.Add("@min", SqliteType.Real); var max = five.Parameters.Add("@max", SqliteType.Real);
-                    long detailCutoff = OptionalLong("QueueDetailCutoffMs");
                     s.Value = server; src.Value = (long)source;
                     foreach (var kv in acc.Five.OrderBy(x => x.Key.Item1).ThenBy(x => x.Key.Item2))
                     {
@@ -505,8 +413,8 @@ namespace ExchangeLogReport
                         rows += five.ExecuteNonQuery();
                     }
                 }
-                using (var read = _store.Command("SELECT hist FROM queue_stat_hour WHERE hour_ms=@h AND server=@s AND metric=@m AND source=@src;", tx))
-                using (var hour = _store.Command(UpsertHour, tx))
+                using (var read = Command("SELECT hist FROM queue_stat_hour WHERE hour_ms=@h AND server=@s AND metric=@m AND source=@src;", tx))
+                using (var hour = Command(UpsertHour, tx))
                 {
                     var rh = read.Parameters.Add("@h", SqliteType.Integer); var rs = read.Parameters.Add("@s", SqliteType.Text); var rm = read.Parameters.Add("@m", SqliteType.Integer); var rsrc = read.Parameters.Add("@src", SqliteType.Integer);
                     var h = hour.Parameters.Add("@h", SqliteType.Integer); var s = hour.Parameters.Add("@s", SqliteType.Text); var m = hour.Parameters.Add("@m", SqliteType.Integer);
@@ -525,21 +433,20 @@ namespace ExchangeLogReport
                 }
             }
             if (acc.Starts.Count > 0)
-                using (var start = _store.Command("INSERT OR IGNORE INTO transport_episode(server,kind,start_ms,end_ms,source,detail) VALUES(@s,'ServiceStart',@t,NULL,@src,NULL);", tx))
+                using (var start = Command("INSERT OR IGNORE INTO transport_episode(server,kind,start_ms,end_ms,source,detail) VALUES(@s,'ServiceStart',@t,NULL,@src,NULL);", tx))
                 {
                     var s = start.Parameters.Add("@s", SqliteType.Text); var t = start.Parameters.Add("@t", SqliteType.Integer); var src = start.Parameters.Add("@src", SqliteType.Integer);
                     s.Value = server; src.Value = (long)source;
                     foreach (long at in acc.Starts.OrderBy(x => x)) { t.Value = at; rows += start.ExecuteNonQuery(); }
                 }
             if (acc.Hops.Count > 0) rows += WriteNextHops(tx, server, acc);
-            f.Result.Stored += rows;
-            _batch.Rows += rows;
+            return rows;
         }
 
         long WriteNextHops(SqliteTransaction tx, string server, TransportAcc acc)
         {
             long rows = 0;
-            using (var hop = _store.Command(UpsertHop, tx))
+            using (var hop = Command(UpsertHop, tx))
             {
                 var h = hop.Parameters.Add("@h", SqliteType.Integer); var s = hop.Parameters.Add("@s", SqliteType.Text); var name = hop.Parameters.Add("@hop", SqliteType.Text);
                 var sessions = hop.Parameters.Add("@sessions", SqliteType.Integer); var failed = hop.Parameters.Add("@failed", SqliteType.Integer); var messages = hop.Parameters.Add("@messages", SqliteType.Integer);
@@ -560,7 +467,7 @@ namespace ExchangeLogReport
         void FoldNextHops(SqliteTransaction tx, string server, long hour)
         {
             long count;
-            using (var c = _store.Command("SELECT COUNT(*) FROM queue_nexthop_hour WHERE hour_ms=@h AND server=@s AND next_hop<>@o;", tx))
+            using (var c = Command("SELECT COUNT(*) FROM queue_nexthop_hour WHERE hour_ms=@h AND server=@s AND next_hop<>@o;", tx))
             {
                 c.Parameters.AddWithValue("@h", hour); c.Parameters.AddWithValue("@s", server); c.Parameters.AddWithValue("@o", QueueMetrics.OtherNextHop);
                 count = Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -568,7 +475,7 @@ namespace ExchangeLogReport
             if (count <= QueueMetrics.NextHopsPerHour) return;
             var extra = new List<string>();
             var total = new TransportAcc.Hop();
-            using (var c = _store.Command("SELECT next_hop,COALESCE(sessions,0),COALESCE(failed,0),COALESCE(messages,0),COALESCE(bytes,0),COALESCE(queue_max,0),COALESCE(queue_sum,0) FROM queue_nexthop_hour " +
+            using (var c = Command("SELECT next_hop,COALESCE(sessions,0),COALESCE(failed,0),COALESCE(messages,0),COALESCE(bytes,0),COALESCE(queue_max,0),COALESCE(queue_sum,0) FROM queue_nexthop_hour " +
                 "WHERE hour_ms=@h AND server=@s AND next_hop<>@o ORDER BY COALESCE(sessions,0) DESC, COALESCE(queue_max,0) DESC, next_hop LIMIT -1 OFFSET @k;", tx))
             {
                 c.Parameters.AddWithValue("@h", hour); c.Parameters.AddWithValue("@s", server); c.Parameters.AddWithValue("@o", QueueMetrics.OtherNextHop); c.Parameters.AddWithValue("@k", (long)QueueMetrics.NextHopsPerHour);
@@ -580,32 +487,18 @@ namespace ExchangeLogReport
                         total.QueueMax = Math.Max(total.QueueMax, r.GetInt64(5)); total.QueueSum += r.GetInt64(6);
                     }
             }
-            using (var remove = _store.Command("DELETE FROM queue_nexthop_hour WHERE hour_ms=@h AND server=@s AND next_hop=@n;", tx))
+            using (var remove = Command("DELETE FROM queue_nexthop_hour WHERE hour_ms=@h AND server=@s AND next_hop=@n;", tx))
             {
                 var n = remove.Parameters.Add("@n", SqliteType.Text);
                 remove.Parameters.AddWithValue("@h", hour); remove.Parameters.AddWithValue("@s", server);
                 foreach (string name in extra) { n.Value = name; remove.ExecuteNonQuery(); }
             }
-            using (var other = _store.Command(UpsertHop, tx))
+            using (var other = Command(UpsertHop, tx))
             {
                 other.Parameters.AddWithValue("@h", hour); other.Parameters.AddWithValue("@s", server); other.Parameters.AddWithValue("@hop", QueueMetrics.OtherNextHop);
                 other.Parameters.AddWithValue("@sessions", total.Sessions); other.Parameters.AddWithValue("@failed", total.Failed); other.Parameters.AddWithValue("@messages", total.Messages);
                 other.Parameters.AddWithValue("@bytes", total.Bytes); other.Parameters.AddWithValue("@qmax", total.QueueMax); other.Parameters.AddWithValue("@qsum", total.QueueSum);
                 other.ExecuteNonQuery();
-            }
-        }
-
-        /// <summary>One warning per collection for a column or an event id of a log that this version does not read.</summary>
-        void WarnTransportOnce(string label, TransportAcc acc)
-        {
-            var run = _run;
-            if (run == null) return;
-            foreach (var pair in new[] { Tuple.Create("column", acc.UnknownColumns), Tuple.Create("event id", acc.UnknownEvents) })
-            {
-                if (pair.Item2.Count == 0) continue;
-                string names = string.Join(", ", pair.Item2);
-                if (!_transportWarned.Add(label + "\u0001" + pair.Item1 + "\u0001" + names)) continue;
-                lock (run.Lock) run.LogLines.Add("WARN|The " + label + " has " + (pair.Item2.Count == 1 ? "a " : "") + pair.Item1 + (pair.Item2.Count == 1 ? "" : "s") + " that this version does not read (" + names + "): ignored.");
             }
         }
     }

@@ -41,6 +41,8 @@ namespace ExchangeLogReport
         public TimeZoneInfo Zone = TimeZoneInfo.Utc;
         public int TopDomains = 20, MinDomainMessages = 5, MaxDomains = 50000, TopRelays = 20, TopRefusals = 20;
         public bool TopAddresses;
+        /// <summary>Every server of the selection is an Edge Transport server: what an Edge server hands to the next hop counts as delivered, the refusals say who refused, the top lists are the sending hosts and the destinations.</summary>
+        public bool Edge;
         /// <summary>Only what the tiles and the description need (cheap, from the hourly tables).</summary>
         public bool Summary;
         /// <summary>The most messages whose delivery times and sizes are sorted for exact figures; beyond it they are interpolated inside their classes.</summary>
@@ -60,6 +62,83 @@ namespace ExchangeLogReport
     {
         public Dictionary<string, object> Ext;
         public List<object[]> HourlyRows = new List<object[]>(), ConnectorRows = new List<object[]>(), DomainRows = new List<object[]>();
+    }
+
+    /// <summary>
+    /// Who refused or deferred a mail on an Edge Transport server, deduced from the SMTP response that the protocol log kept. This table is the one place of the
+    /// product that says so: an entry names an origin only for a response that identifies it by its text or by its enhanced status code; every other response
+    /// (a transport rule, which says what its author wrote, and the answers that several agents share) has no origin ("not determined"), and nothing is
+    /// guessed. A response that the log of a send connector holds was given by the destination.
+    /// </summary>
+    internal static class RefusedBy
+    {
+        internal const string Connection = "Connection filtering", Recipient = "Recipient filtering", Sender = "Sender filtering", Content = "Content filtering",
+            Connector = "Receive connector", BackPressure = "Back pressure", Destination = "Destination";
+
+        sealed class Entry
+        {
+            public string Direction, Origin, Words, Enhanced;
+            public string[] Needles;
+        }
+
+        // The needles are searched in the whole response, in any letter case; Enhanced, when given, is the enhanced status code of the response. Both must hold.
+        static readonly Entry[] Table =
+        {
+            new Entry { Direction = "Receive", Origin = Sender, Enhanced = "5.1.0", Needles = new[] { "Sender denied" }, Words = "the sender is on the blocked senders list" },
+            new Entry { Direction = "Receive", Origin = Content, Needles = new[] { "rejected as spam by Content Filtering" }, Words = "the message was refused as spam" },
+            new Entry { Direction = "Receive", Origin = Connection, Needles = new[] { "Client host [", "] blocked" }, Words = "the address of the sending host is blocked" },
+            new Entry { Direction = "Receive", Origin = Connection, Needles = new[] { "External client with IP address ", "does not have permissions to submit to this server" }, Words = "the address of the sending host is blocked" },
+            new Entry { Direction = "Receive", Origin = Connection, Needles = new[] { "your IP has been found on a block list" }, Words = "the address of the sending host is blocked" },
+            new Entry { Direction = "Receive", Origin = Recipient, Enhanced = "5.1.1", Needles = new[] { "User unknown" }, Words = "the recipient does not exist in your organization" },
+            new Entry { Direction = "Receive", Origin = Connector, Enhanced = "5.7.54", Needles = new string[0], Words = "the server does not relay mail to this domain for this client" },
+            new Entry { Direction = "Receive", Origin = Connector, Needles = new[] { "Unable to relay" }, Words = "the server does not relay mail to this domain for this client" },
+            new Entry { Direction = "Receive", Origin = Connector, Enhanced = "5.7.57", Needles = new string[0], Words = "the client must sign in before sending" },
+            new Entry { Direction = "Receive", Origin = Connector, Enhanced = "5.3.4", Needles = new[] { "Message size exceeds fixed maximum message size" }, Words = "the message is too large" },
+            new Entry { Direction = "Receive", Origin = BackPressure, Enhanced = "4.3.1", Needles = new string[0], Words = "the server was short of disk or memory (back pressure): the sender tries again" }
+        };
+
+        /// <summary>The origin of a refusal or a deferral and its words; null when the response does not identify it.</summary>
+        internal static string Of(string direction, bool deferred, string enhanced, string response, out string words)
+        {
+            words = null;
+            if (string.Equals(direction, "Send", StringComparison.OrdinalIgnoreCase))
+            {
+                words = deferred ? "the destination asked to try again later, or did not answer" : "the destination refused the mail";
+                return Destination;
+            }
+            if (!string.Equals(direction, "Receive", StringComparison.OrdinalIgnoreCase)) return null;
+            foreach (var e in Table)
+            {
+                if (e.Enhanced != null && !string.Equals(e.Enhanced, enhanced, StringComparison.Ordinal)) continue;
+                bool all = true;
+                foreach (var needle in e.Needles) if ((response ?? "").IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0) { all = false; break; }
+                if (!all) continue;
+                words = e.Words;
+                return e.Origin;
+            }
+            return null;
+        }
+    }
+
+    /// <summary>The side of an SMTP client or destination of an Edge Transport server: the Internet, or your organization (its Exchange servers, which an Edge server serves).</summary>
+    internal static class PerimeterSide
+    {
+        internal const string Internet = "Internet", Organization = "Your organization";
+
+        /// <summary>A client of a receive connector: a private address, or a HELO name of an accepted domain of the organization.</summary>
+        internal static string OfClient(MailFlowRules rules, string ip, string helo)
+        {
+            if (MailStatFigures.PrivateAddress(ip)) return Organization;
+            string name = (helo ?? "").Trim().ToLowerInvariant();
+            return name.Length > 0 && rules != null && rules.IsAcceptedDomain(name) ? Organization : Internet;
+        }
+
+        /// <summary>A destination of a send connector: a private address, or a connector that stays inside the organization (EdgeSync, the connectors of Exchange Online).</summary>
+        internal static string OfDestination(MailFlowRules rules, string ip, string connector)
+        {
+            if (MailStatFigures.PrivateAddress(ip)) return Organization;
+            return rules != null && !string.IsNullOrWhiteSpace(connector) && rules.IsInternalConnector(connector) ? Organization : Internet;
+        }
     }
 
     internal static class MailStatFigures
@@ -153,7 +232,7 @@ namespace ExchangeLogReport
             return version.StartsWith("SSL", StringComparison.OrdinalIgnoreCase) || version.StartsWith("TLS 1.0", StringComparison.OrdinalIgnoreCase) || version.StartsWith("TLS 1.1", StringComparison.OrdinalIgnoreCase);
         }
 
-        static bool PrivateAddress(string host)
+        internal static bool PrivateAddress(string host)
         {
             System.Net.IPAddress ip;
             if (string.IsNullOrEmpty(host) || !System.Net.IPAddress.TryParse(host, out ip)) return false;
@@ -233,7 +312,7 @@ namespace ExchangeLogReport
             long delivered = 0, deliveredMs = 0, sized = 0, bytes = 0;
             foreach (var r in rows)
             {
-                if (r.Fam == (int)ResultFamily.Delivered && r.Dc >= 0)
+                if (MailFlowView.CountsForDelivery(r.Fam, q.Edge) && r.Dc >= 0)
                 {
                     deliveryCounts[r.Dc] += r.N; delivered += r.N; deliveredMs += r.Du;
                     long[] d; if (byDirection.TryGetValue(r.Dr, out d)) d[r.Dc] += r.N;
@@ -295,7 +374,16 @@ namespace ExchangeLogReport
             ext["connectors"] = smtp.ConnectorObjects;
             result.ConnectorRows = smtp.ConnectorCsv;
             ext["tls"] = smtp.TlsObjects;
-            ext["relays"] = Relays(ctx, q, from, to);
+            if (q.Edge)
+            {
+                // On an Edge Transport server the senders are Internet hosts and the Exchange servers of the organization, not applications: the top lists are the hosts and the destinations.
+                var rules = MailFlowRules.Read(ctx.Command);
+                ext["edge"] = true;
+                ext["relays"] = new List<object>();
+                ext["hosts"] = Hosts(ctx, q, rules, from, to);
+                ext["destinations"] = Destinations(ctx, q, rules, from, to);
+            }
+            else ext["relays"] = Relays(ctx, q, from, to);
             ext["refusals"] = Refusals(ctx, q, from, to, smtp);
             var domains = Domains(ctx, q, from, to, messages, result.DomainRows);
             ext["domains"] = domains.Item1;
@@ -383,7 +471,7 @@ namespace ExchangeLogReport
             var durations = new List<long>();
             var sizes = new List<long>();
             long recipients = 0, counted = 0;
-            using (var command = ctx.Command("SELECT r.member_last_ms-r.member_first_ms,COALESCE(r.family,0)=1,r.size_kb,r.recipient_count FROM message_rollup r WHERE r.kind=0 AND r.events_count>0 AND r.member_last_ms>=@a AND r.member_last_ms<@b AND " + system + selection + ";"))
+            using (var command = ctx.Command("SELECT r.member_last_ms-r.member_first_ms,COALESCE(r.family,0)" + (q.Edge ? " IN(1,2)" : "=1") + ",r.size_kb,r.recipient_count FROM message_rollup r WHERE r.kind=0 AND r.events_count>0 AND r.member_last_ms>=@a AND r.member_last_ms<@b AND " + system + selection + ";"))
             {
                 command.Parameters.AddWithValue("@a", from);
                 command.Parameters.AddWithValue("@b", to);
@@ -822,6 +910,73 @@ namespace ExchangeLogReport
             return list;
         }
 
+        // ------------------------------------------------------------------ the sending hosts and the destinations of an Edge Transport server
+
+        /// <summary>The hosts that send the most to the servers (remote address and HELO name, all servers and connectors together): transactions, refused, deferred, the TLS version most used and the side.</summary>
+        static List<object> Hosts(Ctx ctx, MailStatQuery q, MailFlowRules rules, long from, long to)
+        {
+            var list = new List<object>();
+            if (q.Direction == Store.StatDirectionOutbound || !ctx.Table("smtp_client_hour") || !ctx.Table("smtp_client")) return list;
+            long a = Store.FloorHour(from), b = Store.CeilHour(to);
+            var p = new List<object> { "@a", a, "@b", b };
+            string where = ctx.Where("c.server", p);
+            foreach (var top in ctx.Read("SELECT MIN(COALESCE(c.remote_host,'') COLLATE BINARY),COALESCE(c.helo,'') COLLATE BINARY,SUM(h.n) FROM smtp_client_hour h JOIN smtp_client c ON c.id=h.client_id " +
+                "WHERE h.hour_ms>=@a AND h.hour_ms<@b AND c.direction='Receive'" + where + " GROUP BY COALESCE(c.remote_host,'') COLLATE BINARY,COALESCE(c.helo,'') COLLATE BINARY ORDER BY 3 DESC,1,2 LIMIT " +
+                Math.Max(0, q.TopRelays).ToString(CultureInfo.InvariantCulture) + ";", p.ToArray()))
+            {
+                string host = T(top[0]) ?? "", helo = T(top[1]) ?? "";
+                var one = new List<object> { "@a", a, "@b", b, "@h", host, "@e", helo };
+                var figures = CountsOf(ctx, "SELECT s.text,t.text,SUM(h.n) FROM smtp_client_hour h JOIN smtp_client c ON c.id=h.client_id LEFT JOIN smtp_client_value s ON s.id=h.status LEFT JOIN smtp_client_value t ON t.id=h.tls " +
+                    "WHERE h.hour_ms>=@a AND h.hour_ms<@b AND c.direction='Receive' AND COALESCE(c.remote_host,'')=@h COLLATE BINARY AND COALESCE(c.helo,'')=@e COLLATE BINARY" + ctx.Where("c.server", one) + " GROUP BY s.text,t.text;", one.ToArray(), "Rejected", "Deferred");
+                list.Add(new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    { "host", host }, { "helo", helo }, { "side", PerimeterSide.OfClient(rules, host, helo) }, { "transactions", figures.Item1 }, { "refused", figures.Item2 }, { "deferred", figures.Item3 }, { "tls", figures.Item4 }
+                });
+            }
+            return list;
+        }
+
+        /// <summary>The destinations that receive the most from the servers (remote address and send connector): transactions, deferred, failed, the TLS version most used and the side.</summary>
+        static List<object> Destinations(Ctx ctx, MailStatQuery q, MailFlowRules rules, long from, long to)
+        {
+            var list = new List<object>();
+            if (q.Direction == Store.StatDirectionInbound || !ctx.Table("smtp_client_hour") || !ctx.Table("smtp_client")) return list;
+            long a = Store.FloorHour(from), b = Store.CeilHour(to);
+            var p = new List<object> { "@a", a, "@b", b };
+            string where = ctx.Where("c.server", p);
+            foreach (var top in ctx.Read("SELECT MIN(COALESCE(c.remote_host,'') COLLATE BINARY),COALESCE(c.connector,'') COLLATE BINARY,SUM(h.n) FROM smtp_client_hour h JOIN smtp_client c ON c.id=h.client_id " +
+                "WHERE h.hour_ms>=@a AND h.hour_ms<@b AND c.direction='Send'" + where + " GROUP BY COALESCE(c.remote_host,'') COLLATE BINARY,COALESCE(c.connector,'') COLLATE BINARY ORDER BY 3 DESC,1,2 LIMIT " +
+                Math.Max(0, q.TopRelays).ToString(CultureInfo.InvariantCulture) + ";", p.ToArray()))
+            {
+                string host = T(top[0]) ?? "", connector = T(top[1]) ?? "";
+                var one = new List<object> { "@a", a, "@b", b, "@h", host, "@e", connector };
+                var figures = CountsOf(ctx, "SELECT s.text,t.text,SUM(h.n) FROM smtp_client_hour h JOIN smtp_client c ON c.id=h.client_id LEFT JOIN smtp_client_value s ON s.id=h.status LEFT JOIN smtp_client_value t ON t.id=h.tls " +
+                    "WHERE h.hour_ms>=@a AND h.hour_ms<@b AND c.direction='Send' AND COALESCE(c.remote_host,'')=@h COLLATE BINARY AND COALESCE(c.connector,'')=@e COLLATE BINARY" + ctx.Where("c.server", one) + " GROUP BY s.text,t.text;", one.ToArray(), "Deferred", "Rejected");
+                list.Add(new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    { "host", host }, { "connector", connector }, { "side", PerimeterSide.OfDestination(rules, host, connector) }, { "transactions", figures.Item1 }, { "deferred", figures.Item2 }, { "failed", figures.Item3 }, { "tls", figures.Item4 }
+                });
+            }
+            return list;
+        }
+
+        /// <summary>The transactions, those of the two named statuses and the TLS version with the most transactions ("No" when none was used) of a statement that groups status, TLS and count.</summary>
+        static Tuple<long, long, long, string> CountsOf(Ctx ctx, string sql, object[] parameters, string first, string second)
+        {
+            long all = 0, one = 0, two = 0;
+            var tls = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var r in ctx.Read(sql, parameters))
+            {
+                string status = T(r[0]) ?? "", version = T(r[1]) ?? "";
+                long n = L(r[2]);
+                all += n;
+                if (status == first) one += n; else if (status == second) two += n;
+                long have; tls.TryGetValue(version, out have); tls[version] = have + n;
+            }
+            string best = tls.Count == 0 ? "" : tls.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal).First().Key;
+            return Tuple.Create(all, one, two, best.Length == 0 ? "No" : best);
+        }
+
         // ------------------------------------------------------------------ why mail was refused or deferred
 
         static List<object> Refusals(Ctx ctx, MailStatQuery q, long from, long to, SmtpData smtp)
@@ -839,13 +994,22 @@ namespace ExchangeLogReport
                 var m = System.Text.RegularExpressions.Regex.Match(response, @"^\s*([2-5]\d\d)(?:[ -]+([2-5]\.\d{1,3}\.\d{1,3}))?", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
                 if (m.Success) { code = m.Groups[1].Value; enhanced = m.Groups[2].Value; }
                 string kind = T(r[0]) == "Deferred" ? "deferred" : "refused";
-                string key = code + "\u0001" + enhanced + "\u0001" + kind;
+                // An Edge Transport server also says who refused (the direction and the origin are part of the key, so the same code from two origins is two lines).
+                string by = null, words = null, direction = "";
+                if (q.Edge) { direction = NormalDirection(T(r[2])); by = RefusedBy.Of(direction, kind == "deferred", enhanced, response, out words); }
+                string key = code + "\u0001" + enhanced + "\u0001" + kind + (q.Edge ? "\u0001" + direction + "\u0001" + (by ?? "") + "\u0001" + (words ?? "") : "");
                 long have; counts.TryGetValue(key, out have); counts[key] = have + 1;
             }
             foreach (var kv in counts.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal).Take(q.TopRefusals))
             {
                 var parts = kv.Key.Split('\u0001');
-                list.Add(new Dictionary<string, object>(StringComparer.Ordinal) { { "code", parts[0] }, { "enhanced", parts[1] }, { "meaning", MeaningOf(parts[1]) }, { "n", kv.Value }, { "kind", parts[2] } });
+                var line = new Dictionary<string, object>(StringComparer.Ordinal) { { "code", parts[0] }, { "enhanced", parts[1] }, { "meaning", MeaningOf(parts[1]) }, { "n", kv.Value }, { "kind", parts[2] } };
+                if (q.Edge)
+                {
+                    line["direction"] = parts[3]; line["by"] = parts[4].Length == 0 ? null : parts[4];
+                    if (parts[5].Length > 0) line["meaning"] = parts[5];
+                }
+                list.Add(line);
             }
             return list;
         }
@@ -1016,7 +1180,7 @@ namespace ExchangeLogReport
             {
                 From = q.StartMs, To = q.EndMs, Servers = q.Servers.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray(), Zone = q.Zone, Local = x.Local,
                 TopDomains = q.MailStatisticsTopDomains, MinDomainMessages = q.MailStatisticsMinDomainMessages, MaxDomains = q.MailStatisticsMaxDomains, TopAddresses = q.MailStatisticsTopAddresses,
-                MemoryBytes = q.WorkingBudgetBytes
+                MemoryBytes = q.WorkingBudgetBytes, Edge = q.Edge
             };
             var result = MailStatFigures.Compute(sql => x.Store.Command(sql), query);
             x.Ext["mailStatistics"] = result.Ext;

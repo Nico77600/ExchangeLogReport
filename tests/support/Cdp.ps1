@@ -32,6 +32,8 @@ function Start-ExlEdge {
     [void]$socket.ConnectAsync([Uri]$target.webSocketDebuggerUrl, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
     $session = [pscustomobject]@{ Process = $process; Profile = $profileFolder; Socket = $socket; Id = 0; Events = [Collections.Generic.List[object]]::new(); Width = $Width; Height = $Height }
     [void](Invoke-ExlCdp $session 'Emulation.setDeviceMetricsOverride' @{ width = $Width; height = $Height; deviceScaleFactor = 1; mobile = $false })
+    # A hidden window of a session with no desktop is never the active window, and a page that is not focused fires no focus event: the page is focused whatever the window does.
+    [void](Invoke-ExlCdp $session 'Emulation.setFocusEmulationEnabled' @{ enabled = $true })
     [void](Invoke-ExlCdp $session 'Page.enable')
     [void](Invoke-ExlCdp $session 'Network.enable')
     return $session

@@ -130,7 +130,7 @@ Describe 'Discovery helper directory objects' {
             $result.Method | Should -Be $baseline.Method
             $result.ExchangeCount | Should -Be $baseline.ExchangeCount
             @($result.EdgeServers) | Should -Be @($baseline.EdgeServers)
-            $added = 'QueueLogPath', 'ConnectivityLogPath'
+            $added = 'QueueLogPath', 'ConnectivityLogPath', 'Databases'
             @($result.Servers) | Should -HaveCount @($baseline.Servers).Count
             for ($i = 0; $i -lt @($baseline.Servers).Count; $i++) {
                 $new = @($result.Servers)[$i]; $old = @($baseline.Servers)[$i]
@@ -1007,5 +1007,62 @@ Describe 'Discover snapshots in the engine' {
             $type.GetMethod('AsKnownOn', $script:Flags).Invoke($null, @('TransportRule', 'Legacy journaling bypass', $ms)) | Should -Be 'Transport rule "Legacy journaling bypass" as known on 2026-11-01.'
             $type.GetMethod('UnknownRule', $script:Flags).Invoke($null, @('1f6a5b21')) | Should -Be 'Rejected by a transport rule (identifier 1f6a5b21).'
         }
+    }
+}
+
+Describe 'Discovery helper mailbox databases' {
+    BeforeAll {
+        $script:DatabaseScenario = {
+            $s = Get-Scenario
+            $databases = @(
+                [pscustomobject]@{ Name = 'DB01'; EdbFilePath = 'D:\Databases\DB01\DB01.edb'; LogFolderPath = 'D:\Databases\DB01'; Servers = @([pscustomobject]@{ Name = 'EXCH01' }, [pscustomobject]@{ Name = 'EXCH02' }); Server = [pscustomobject]@{ Name = 'EXCH01' } }
+                [pscustomobject]@{ Name = 'DB02'; EdbFilePath = 'E:\Databases\DB02\DB02.edb'; LogFolderPath = 'F:\Logs\DB02'; Servers = @(); Server = [pscustomobject]@{ Name = 'exch01' } }
+                [pscustomobject]@{ Name = 'DB03'; EdbFilePath = 'D:\Databases\DB03\DB03.edb'; LogFolderPath = 'D:\Databases\DB03'; Servers = @([pscustomobject]@{ Name = 'EXCH02' }) }
+                [pscustomobject]@{ Name = 'Orphan'; EdbFilePath = 'D:\Databases\Orphan.edb'; LogFolderPath = 'D:\Databases'; Servers = @(); Server = $null }
+            )
+            $s | Add-Member -NotePropertyName databases -NotePropertyValue $databases -Force
+            $s
+        }
+    }
+
+    It 'lists the databases under the server that holds each of them, with the file and the folder of the logs as Exchange writes them' {
+        $run = Invoke-Helper (& $script:DatabaseScenario) 'fr-FR'
+        $run.ExitCode | Should -Be 0
+        $servers = @($run.Result.Servers)
+        $one = @($servers | Where-Object Name -eq 'EXCH01')[0]
+        $two = @($servers | Where-Object Name -eq 'EXCH02')[0]
+        @($one.Databases | ForEach-Object Name) | Should -Be @('DB01', 'DB02')
+        @($two.Databases | ForEach-Object Name) | Should -Be @('DB01', 'DB03')
+        Get-Names $one.Databases[0] | Should -Be @('Name', 'EdbFilePath', 'LogFolderPath')
+        $one.Databases[0].EdbFilePath | Should -BeExactly 'D:\Databases\DB01\DB01.edb'
+        $one.Databases[1].LogFolderPath | Should -BeExactly 'F:\Logs\DB02'
+        @($run.Result.Servers | ForEach-Object { @($_.Warnings) }) | Should -HaveCount 0
+    }
+
+    It 'reads them once for the organisation, without -Status' {
+        # The stand-in cmdlet takes no parameter: a call with -Status would have failed the helper.
+        $run = Invoke-Helper (& $script:DatabaseScenario)
+        $run.ExitCode | Should -Be 0
+        $run.Lines | Should -Not -Match 'Status'
+    }
+
+    It 'gives a server that holds none an empty list, and a warning with the error id only when the cmdlet is refused, in any language' {
+        $s = & $script:DatabaseScenario
+        Set-Refusal $s 'Get-MailboxDatabase' 'DeniedForTheTest' "Acc$([char]0xE8)s refus$([char]0xE9) pour ce compte"
+        $run = Invoke-Helper $s 'fr-FR'
+        $run.ExitCode | Should -Be 0
+        foreach ($server in @($run.Result.Servers)) {
+            @($server.Databases) | Should -HaveCount 0
+            ($server.Warnings -join ' ') | Should -Match 'The mailbox databases were not read \(DeniedForTheTest'
+            ($server.Warnings -join ' ') | Should -Not -Match 'refus'
+        }
+    }
+
+    It 'says that the cmdlet is missing, by its error id' {
+        $s = & $script:DatabaseScenario
+        $s | Add-Member -NotePropertyName absent -NotePropertyValue @('Get-MailboxDatabase') -Force
+        $run = Invoke-Helper $s
+        $run.ExitCode | Should -Be 0
+        (@($run.Result.Servers)[0].Warnings -join ' ') | Should -Match 'The mailbox databases were not read \(CommandNotFoundException\)'
     }
 }

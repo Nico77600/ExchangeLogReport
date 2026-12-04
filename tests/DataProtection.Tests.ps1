@@ -626,6 +626,22 @@ Describe 'Temporary and work files, and reports that outlive the database' -Skip
         foreach ($kept in $recent, $foreign, $near, $held) { Test-Path $kept | Should -BeTrue -Because $kept }
     }
 
+    It 'sweeps the work file and the mail archive that a report left in its own folder, and nothing in a folder without the mark of the tool' {
+        $i = New-Install 'sweep-report-folders'
+        $report = Join-Path $i.Reports 'ExchangeLogs_Usage_20261101-0000_20261102-0000_070000_abcdef12'
+        $other = Join-Path $i.Reports 'not-a-report'
+        foreach ($d in $report, $other) { [void][IO.Directory]::CreateDirectory($d) }
+        [IO.File]::WriteAllText((Join-Path $report '.exl-report'), "Exchange Log Report: report folder`r`n")
+        $work = New-WorkFile $report ".report-$($script:Hex).tmp" 5
+        $zip = New-WorkFile $report ".mail-$($script:Hex).zip.partial" 5
+        $recent = New-WorkFile $report ".mail-$('3' * 31)c.zip.partial" 1
+        $near = New-WorkFile $report ".mail-$($script:Hex).zip" 100
+        $unmarked = New-WorkFile $other ".report-$($script:Hex).tmp" 100
+        $count = & $script:Module { param($s, $n) Remove-ExlStaleWorkFile -Settings $s -Now $n } $i.Settings $script:T0
+        $count | Should -Be 2
+        foreach ($gone in $work, $zip) { Test-Path $gone | Should -BeFalse -Because $gone }
+        foreach ($kept in $recent, $near, $unmarked) { Test-Path $kept | Should -BeTrue -Because $kept }
+    }
     It 'puts the temporary files of SQLite inside the folder of the database unless Storage.TempFolder says otherwise' {
         $i = New-Install 'temp'
         (& $script:Module { param($s) Get-ExlTempFolder -Settings $s } $i.Settings) | Should -Be (Join-Path $i.Data 'tmp')

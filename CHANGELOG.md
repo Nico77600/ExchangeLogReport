@@ -3,6 +3,31 @@
 All notable changes are listed here. Versions follow MAJOR.MINOR.PATCH (see the developer guide, Annex C).
 Author: Nicolas Fabert.
 
+## [3.3.0] — 2026-12-04
+
+Five views of the same history, the size and health of your servers, and a console to get started. The database is upgraded once, by itself (see the upgrade notes below).
+
+### Added
+
+- **Five views.** The report and the Portal open on Mail flow, Client access, Usage, Health or, when you list servers to remove, Servers to decommission. A summary in words, links between the views, trends week by week, modern against legacy authentication, and a Deferrals column in Messages. The Edge Transport report has its own two views, Mail flow (perimeter tiles, Refused by, Top sending hosts and destinations, Side column) and Health (transport and machine counters, queue database volume free space, measured queue history from counters), plus Servers to decommission when listed.
+- **Sizes and health.** The size of `mail.que` and of the mailbox databases, their growth and the time left before a volume is full. With the optional performance counters, Health hour by hour and the back pressure that your servers measured: a Windows collector set that you paste on each server from a text the tool prints.
+- **The setup console.** `Start-Setup.cmd` writes the configuration for you and lists the commands that start the collection.
+- **Servers and rhythm.** `Functions` and `Sources` for one server, and a collection every 2 to 24 hours.
+
+### Changed
+
+- The engine ships as a signed library, checked before it loads (twelve signatures); nothing is compiled when the tool starts.
+- PowerShell 7.7 (.NET 11) and SQLite 3.54.1.
+- After the upgrade, events of the same instant are shown in a fixed order, client session detail no longer depends on file read order, the last error of a session matches its own time, SMTP sessions straddling an open session are counted once, line counters no longer drift, and a waiting message shows its right result sooner.
+
+### Fixed
+
+- A report no longer fails when an antivirus holds a work file for a moment, and **Export view to CSV** works right after a list is opened.
+
+### Upgrade from 3.2.0
+
+Stop the Portal and wait for any running collection to finish before replacing the package folder (while a process runs, the verified scripts and manifest are held open for reading). Keep `config` and `data`, then run `.\Run-Collector.cmd -Mode Status` once from a console run as administrator, and `-Mode Discover` once. The database is upgraded once; version 3.2 cannot open it afterwards, so keep a copy if you may go back. Your configuration loads unchanged. The details are in the user guide, chapter 8.
+
 ## [3.2.0] — 2026-11-30
 
 A report that a reader who does not know Exchange can follow, and more of what happens to mail. The database is upgraded once, by itself (see the upgrade notes below).

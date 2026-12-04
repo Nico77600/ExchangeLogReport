@@ -36,7 +36,7 @@ namespace ExchangeLogReport
 
         // The page script is one text: the page modules (Report.module.<name>.js, each registers itself in __exl.modules), then the core script.
         // The static report copies it into its one nonced script element and the portal serves it as report.js, so neither policy changes.
-        internal static readonly string[] TemplateModules = { "devices", "onboarding", "mailstats", "chronology", "messages", "queues" };
+        internal static readonly string[] TemplateModules = { "devices", "onboarding", "mailstats", "chronology", "messages", "queues", "views", "mailflow", "clientaccess", "usage", "decommission", "health" };
         // The help and reasons data of the page: read once, validated as JSON and embedded in the report description as "help" and "reasons".
         internal const string HelpFileName = "Report.help.json", ReasonsFileName = "Report.reasons.json";
 
@@ -430,9 +430,12 @@ namespace ExchangeLogReport
 
         static void DeleteHtmlDataFolder(string folder)
         {
-            if (!Directory.Exists(folder)) return;
-            ClearHtmlDataAttributes(folder);
-            Directory.Delete(folder, true);
+            WorkFiles.Retry(() =>
+            {
+                if (!Directory.Exists(folder)) return;
+                ClearHtmlDataAttributes(folder);
+                Directory.Delete(folder, true);
+            });
         }
 
         // Before a report is written: a data folder of that name must be one this tool may replace, and the .partial
@@ -444,7 +447,7 @@ namespace ExchangeLogReport
         {
             DeleteHtmlDataFolder(folder + ".partial");
             string previous = folder + ".previous";
-            if (!Directory.Exists(folder) && Directory.Exists(previous)) Directory.Move(previous, folder);
+            if (!Directory.Exists(folder) && Directory.Exists(previous)) WorkFiles.Retry(() => { if (!Directory.Exists(folder) && Directory.Exists(previous)) Directory.Move(previous, folder); });
             else DeleteHtmlDataFolder(previous);
             CheckHtmlDataFolder(folder);
         }
@@ -454,11 +457,16 @@ namespace ExchangeLogReport
         // until the new report is in place. Returns false when there was no earlier folder.
         static bool RetireHtmlDataFolder(string folder)
         {
-            if (!Directory.Exists(folder)) return false;
-            CheckHtmlDataFolder(folder);
-            ClearHtmlDataAttributes(folder);
-            Directory.Move(folder, folder + ".previous");
-            return true;
+            bool moved = false;
+            WorkFiles.Retry(() =>
+            {
+                if (!Directory.Exists(folder)) return;
+                CheckHtmlDataFolder(folder);
+                ClearHtmlDataAttributes(folder);
+                Directory.Move(folder, folder + ".previous");
+                moved = true;
+            });
+            return moved;
         }
 
         // A data file of the template as a value of the description. The value is written through the JSON writer, which escapes < and >, so
@@ -490,6 +498,8 @@ namespace ExchangeLogReport
                     w.WritePropertyName("users"); WriteValue(w, (q.Users ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray());
                     w.WritePropertyName("servers"); WriteValue(w, (q.Servers ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray());
                     w.WritePropertyName("configuredServers"); WriteValue(w, q.ConfiguredServers ?? new string[0]);
+                    // The Edge Transport servers of a report of both roles: the page leaves them out of client access and usage.
+                    if (!q.Edge && q.EdgeServers != null && q.EdgeServers.Length > 0) { w.WritePropertyName("edgeServers"); WriteValue(w, q.EdgeServers); }
                     w.WritePropertyName("longRunningPatterns"); WriteValue(w, q.LongRunningPatterns ?? new string[0]);
                     w.WritePropertyName("notes"); WriteValue(w, result.Notes.ToArray());
                     w.WritePropertyName("datasets");
@@ -585,7 +595,7 @@ namespace ExchangeLogReport
             CheckTemplate(template, null, q.TemplatePath);
             string script = TemplateScript(q.TemplatePath);
             CheckTemplate(template, script, q.TemplatePath);
-            string help = TemplateData(q.TemplatePath, HelpFileName), reasons = TemplateData(q.TemplatePath, ReasonsFileName);
+            string help = HelpData(TemplateData(q.TemplatePath, HelpFileName), q.DecommissionServers != null && q.DecommissionServers.Length > 0), reasons = TemplateData(q.TemplatePath, ReasonsFileName);
             bool nonced = template.IndexOf(NonceMarker, StringComparison.Ordinal) >= 0;
             string nonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18));
             if (nonced) template = template.Replace(NonceMarker, nonce);
@@ -642,9 +652,9 @@ namespace ExchangeLogReport
                 }
                 // The earlier report keeps its data folder, under <folder>.previous, until the new page is in place.
                 retired = RetireHtmlDataFolder(folder);
-                if (inline) Directory.Delete(folderPartial, true);
-                else Directory.Move(folderPartial, folder);
-                File.Move(pagePartial, path, true);
+                if (inline) WorkFiles.Retry(() => Directory.Delete(folderPartial, true));
+                else WorkFiles.Retry(() => Directory.Move(folderPartial, folder));
+                WorkFiles.Retry(() => File.Move(pagePartial, path, true));
                 done = true;
             }
             finally
@@ -659,7 +669,7 @@ namespace ExchangeLogReport
                         if (retired && Directory.Exists(previous))
                         {
                             DeleteHtmlDataFolder(folder);
-                            Directory.Move(previous, folder);
+                            WorkFiles.Retry(() => Directory.Move(previous, folder));
                         }
                     }
                     catch { }

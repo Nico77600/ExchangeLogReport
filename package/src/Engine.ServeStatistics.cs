@@ -35,7 +35,7 @@ namespace ExchangeLogReport
             var q = new MailStatQuery
             {
                 From = f.From, To = f.To, Servers = f.Server == null ? new string[0] : new[] { f.Server }, Direction = direction, Zone = _options.Zone, Summary = summary,
-                ExactRowsMax = StatisticsExactRows, DomainRowsMax = StatisticsDomainRows, TransactionRowsMax = StatisticsTransactionRows, Cancel = _cancel
+                ExactRowsMax = StatisticsExactRows, DomainRowsMax = StatisticsDomainRows, TransactionRowsMax = StatisticsTransactionRows, Cancel = _cancel, Edge = Edges(f.To).Only
             };
             return MailStatFigures.Compute(sql => Command(sql), q).Ext;
         }

@@ -58,7 +58,7 @@ BeforeAll {
     $r.OutputFolder = Join-Path $script:Work 'static-report'
     $store = Open-ExlStore -Settings $script:Settings -ReadOnly
     try { $script:Report = [ExchangeLogReport.ReportBuilder]::Build($store, $r) } finally { $store.Dispose() }
-    $script:ReportUrl = [Uri]::new($script:Report.HtmlPath).AbsoluteUri
+    $script:ReportUrl = [Uri]::new($script:Report.HtmlPath).AbsoluteUri + '#tab=sessions'
 
     # The portal of the same database.
     $o = [ExchangeLogReport.ServeOptions]::new()
@@ -130,14 +130,14 @@ Describe 'Page: mail statistics in a static report' -Tag 'Browser' -Skip:$script
         (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].map(b => b.firstChild.textContent).join("|")') | Should -Match 'Mail statistics\|Messages'
         Open-StatisticsTab
         @(Get-PageFaults).Count | Should -Be 0
-        (Invoke-ExlJs $script:Edge 'location.hash') | Should -Be '#tab=mailstats'
+        (Invoke-ExlJs $script:Edge 'location.hash') | Should -Be '#view=mail&tab=mailstats'
         (Invoke-ExlJs $script:Edge 'document.querySelectorAll("footer .module-failure").length') | Should -Be 0
     }
 
     It 'shows the six tiles with the figures of the fixture' {
         $tiles = Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-tile")].map(t => t.querySelector("span").textContent + "=" + t.querySelector("strong").textContent)'
         $tiles.Count | Should -Be 6
-        $tiles[0] | Should -BeExactly 'Messages=15'
+        $tiles[0] | Should -BeExactly 'Messages per day=15'
         $tiles[2] | Should -Match '^Slowest 1%=> '
         $tiles[3] | Should -Match '^Refused or deferred='
     }
@@ -151,15 +151,17 @@ Describe 'Page: mail statistics in a static report' -Tag 'Browser' -Skip:$script
     It 'lists the classes of delivery time and of size, the connectors, the TLS versions, the domains, the relays and the reasons' {
         $state = Invoke-ExlJs $script:Edge @'
 (() => { const p = document.getElementById("tab-panel-mailstats"), rows = s => p.querySelectorAll(s + " tr").length - 1;
-  const heads = [...p.querySelectorAll(".ms-panel h3")].map(h => h.textContent);
+  const heads = [...p.querySelectorAll(".ms-fold > summary .ms-ft")].map(h => h.textContent);
   const tables = [...p.querySelectorAll("table.ms-table")].map(t => t.rows.length - 1);
   return { heads, tables, warn: [...p.querySelectorAll(".pill.warn")].map(x => x.textContent) }; })()
 '@
         $state.heads | Should -Contain 'Delivery time'
         $state.heads | Should -Contain 'Message size'
         $state.heads | Should -Contain 'By server and connector'
-        $state.heads | Should -Contain 'TLS versions'
+        $state.heads | Should -Contain 'TLS versions and ciphers'
         $state.heads | Should -Contain 'Top domains'
+        $state.heads | Should -Contain 'Top relays'
+        $state.heads | Should -Contain 'Why mail was refused or deferred'
         $state.tables[0] | Should -Be 10
         $state.tables[1] | Should -Be 6
         $state.warn | Should -Contain 'TLS 1.0'
@@ -169,6 +171,52 @@ Describe 'Page: mail statistics in a static report' -Tag 'Browser' -Skip:$script
         (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-source")].length') | Should -BeGreaterThan 4
         (Invoke-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats").textContent') | Should -Match 'Delivery time on the collected servers\.'
         (Invoke-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats").textContent') | Should -Match 'Transactions are the MAIL FROM commands'
+    }
+
+    It 'shows the head, the tiles and Messages per hour first, and folds the seven other blocks, each with its summary' {
+        Open-StatisticsTab
+        $state = Invoke-ExlJs $script:Edge @'
+(() => { const p = document.getElementById("tab-panel-mailstats"), kids = [...p.firstElementChild.children];
+  return { order: kids.map(k => k.id || k.className.split(" ")[0]), hours: p.querySelector("#ms-hours").tagName,
+    folds: [...p.querySelectorAll("details.ms-fold")].map(d => ({ id: d.id, open: d.open, line: d.querySelector(".ms-fs").textContent })) }; })()
+'@
+        $state.hours | Should -Be 'SECTION'
+        @($state.folds | ForEach-Object id) -join ',' | Should -BeExactly 'ms-delivery,ms-size,ms-connectors,ms-tls,ms-domains,ms-relays,ms-refusals'
+        @($state.folds | Where-Object open).Count | Should -Be 0
+        foreach ($fold in $state.folds) { $fold.line | Should -Not -BeNullOrEmpty -Because $fold.id }
+        ($state.folds | Where-Object id -EQ 'ms-delivery').line | Should -Match '^\d+ classes, from under .+ to over .+; medians per direction$'
+        ($state.folds | Where-Object id -EQ 'ms-connectors').line | Should -Match '^\d+ connectors? on \d+ servers?: '
+        $before = [array]::IndexOf($state.order, 'ms-hours'); $before | Should -BeGreaterThan 1
+        [array]::IndexOf($state.order, 'ms-delivery') | Should -BeGreaterThan $before
+    }
+
+    It 'opens the folded block that a tile names, and leaves the others folded' {
+        Open-StatisticsTab
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-tile")].find(t => t.querySelector("span").textContent === "Refused or deferred").click(), true' | Out-Null
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats details.ms-fold")].filter(d => d.open).map(d => d.id).join(",")') | Should -BeExactly 'ms-refusals'
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-tile")].find(t => t.querySelector("span").textContent === "SMTP with TLS").click(), true' | Out-Null
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats details.ms-fold")].filter(d => d.open).map(d => d.id).join(",")') | Should -BeExactly 'ms-tls,ms-refusals'
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-tile")].find(t => t.querySelector("span").textContent === "Messages per day").click(), true' | Out-Null
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-mailstats details.ms-fold[open]").length') | Should -Be 2
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+
+    It 'folds and unfolds a block with the keyboard' {
+        Open-StatisticsTab
+        Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-mailstats details.ms-fold[open]").forEach(d => d.open = false), true' | Out-Null
+        Tab-To 'a.tagName === "SUMMARY" && a.parentElement.id === "ms-size"' | Should -BeTrue
+        Send-Key 'Enter' 'Enter' 13 "`r"
+        Wait-ExlJs $script:Edge 'document.getElementById("ms-size").open' 10 | Should -BeTrue
+        Send-Key ' ' 'Space' 32 ' '
+        Wait-ExlJs $script:Edge '!document.getElementById("ms-size").open' 10 | Should -BeTrue
+    }
+
+    It 'opens SMTP clients with a chip from a response, the most affected clients first' {
+        Open-StatisticsTab
+        Invoke-ExlJs $script:Edge '(() => { document.getElementById("ms-refusals").open = true; document.querySelector("#ms-refusals table.ms-table tr.ms-click").click(); return true; })()' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelector("#tabs button.active")?.firstChild.textContent === "SMTP clients"' 30 | Should -BeTrue
+        (Invoke-ExlJs $script:Edge 'document.getElementById("xchips").textContent') | Should -Match '^Clients with (refused|deferred) transactions'
+        @(Get-PageFaults).Count | Should -Be 0
     }
 
     It 'shows no mailbox address on the tab' {
@@ -217,7 +265,7 @@ Describe 'Page: mail statistics in a static report' -Tag 'Browser' -Skip:$script
         Invoke-ExlJs $script:Edge 'document.documentElement.setAttribute("data-theme", "dark"), true' | Out-Null
         try {
             Start-Sleep -Milliseconds 300
-            $colors = Invoke-ExlJs $script:Edge '(() => { const p = getComputedStyle(document.querySelector("#tab-panel-mailstats .ms-panel")), t = getComputedStyle(document.querySelector("#tab-panel-mailstats .ms-panel td")); return [p.backgroundColor, t.color]; })()'
+            $colors = Invoke-ExlJs $script:Edge '(() => { const p = getComputedStyle(document.querySelector("#tab-panel-mailstats .ms-panel")), t = getComputedStyle(document.querySelector("#tab-panel-mailstats .ms-fold td")); return [p.backgroundColor, t.color]; })()'
             $colors[0] | Should -Not -Be 'rgb(255, 255, 255)'
             $colors[1] | Should -Not -Be $colors[0]
         } finally { Invoke-ExlJs $script:Edge 'document.documentElement.removeAttribute("data-theme"), true' | Out-Null }
@@ -242,6 +290,18 @@ Describe 'Page: mail statistics in the portal' -Tag 'Browser' -Skip:$script:NoEd
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-head button")].find(b => b.textContent === "Incoming").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats .ms-tile strong")?.textContent === "10"' 30 | Should -BeTrue
         (Invoke-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats .ms-head button.on").textContent') | Should -BeExactly 'Incoming'
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-head button")].find(b => b.textContent === "All").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats .ms-tile strong")?.textContent === "15"' 30 | Should -BeTrue
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+
+    It 'keeps a block open when the figures are asked again for another direction, and says the direction on the first tile' {
+        Invoke-ExlJs $script:Edge 'document.querySelector("#ms-delivery > summary").click(), true' | Out-Null
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-head button")].find(b => b.textContent === "Incoming").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats .ms-tile strong")?.textContent === "10"' 30 | Should -BeTrue
+        (Invoke-ExlJs $script:Edge 'document.getElementById("ms-delivery").open') | Should -BeTrue
+        (Invoke-ExlJs $script:Edge 'document.getElementById("ms-size").open') | Should -BeFalse
+        (Invoke-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats .ms-tile small").textContent') | Should -Match '10 incoming in the period$'
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-mailstats .ms-head button")].find(b => b.textContent === "All").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.querySelector("#tab-panel-mailstats .ms-tile strong")?.textContent === "15"' 30 | Should -BeTrue
         @(Get-PageFaults).Count | Should -Be 0

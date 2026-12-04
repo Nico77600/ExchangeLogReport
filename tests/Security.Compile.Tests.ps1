@@ -4,8 +4,8 @@
     Compilation of the engine: the sources that are hashed are the sources that are compiled.
     Initialize-ExlEngine opens every engine source once, with writers and renames excluded, hashes the bytes it reads through that handle, compares each
     hash with the one the signed manifest lists (when the package has one), and keeps the handles until the compiler is done. A source that differs from
-    the manifest, or that cannot be locked, stops the engine from being compiled. The compile itself (Add-Type with the same references and options)
-    is unchanged.
+    the manifest, or that cannot be locked, stops the engine from being compiled. The compile itself is the recipe of the engine (Get-ExlEngineRecipe), the one
+    that tools\Build-Engine.ps1 uses; Engine.Recipe.Tests.ps1 covers the recipe.
 
     Nothing here compiles the engine in this process: a process holds one compiled engine. The one test that compiles runs in a child process.
     The manifest of a package is simulated: the module judges a package from the copy of the signed manifest that the verifier accepted, and
@@ -51,17 +51,31 @@ BeforeAll {
 }
 
 Describe 'Engine sources, hashed once and locked' {
-    It 'hashes the set the way the engine identified its sources before: file name and SHA256 of each file in name order' {
+    It 'hashes the set the way the engine identifies its sources: file name and SHA256 of each file in ordinal name order' {
         $locked = Lock-Sources $script:Root
         try {
+            $names = [string[]]@(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src') -Filter 'Engine.*.cs' -File | ForEach-Object Name)
+            [Array]::Sort($names, [StringComparer]::Ordinal)
             $text = [Text.StringBuilder]::new()
-            foreach ($f in Get-ChildItem -LiteralPath (Join-Path $script:Root 'src') -Filter 'Engine.*.cs' -File | Sort-Object Name) {
-                [void]$text.Append($f.Name).Append((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash)
+            foreach ($n in $names) {
+                [void]$text.Append($n).Append((Get-FileHash -LiteralPath (Join-Path $script:Root "src\$n") -Algorithm SHA256).Hash)
             }
             $expected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString())))
             $locked.Hash | Should -BeExactly $expected
-            $locked.Files.Count | Should -Be @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src') -Filter 'Engine.*.cs' -File).Count
-            $locked.Files | Should -Be @($locked.Files | Sort-Object { [IO.Path]::GetFileName($_) })
+            $locked.Files.Count | Should -Be $names.Count
+            @($locked.Files | ForEach-Object { [IO.Path]::GetFileName($_) }) | Should -Be $names
+            @($locked.Sources | ForEach-Object Name) | Should -Be $names
+        } finally { Unlock-Sources $locked }
+    }
+
+    It 'gives the compiler the bytes it hashed, one entry per file, in the order of the files' {
+        $locked = Lock-Sources $script:Root @('Engine.*.cs', 'Storage.*.cs')
+        try {
+            $locked.Sources.Count | Should -Be $locked.Files.Count
+            for ($i = 0; $i -lt $locked.Files.Count; $i++) {
+                $locked.Sources[$i].Name | Should -BeExactly ([IO.Path]::GetFileName($locked.Files[$i]))
+                [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($locked.Sources[$i].Bytes)) | Should -BeExactly (Get-FileHash -LiteralPath $locked.Files[$i] -Algorithm SHA256).Hash
+            }
         } finally { Unlock-Sources $locked }
     }
 
@@ -299,7 +313,7 @@ Describe 'Compile path of the module' {
         function Get-Function([string]$Name) { $script:Ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true) }
     }
 
-    It 'compiles the files that were locked and no others: no path of its own, no second read' {
+    It 'compiles the bytes that were locked and hashed and no others: no path of its own, no second read' {
         $import = Get-Function 'Import-ExlEngineAssembly'
         $import | Should -Not -BeNullOrEmpty
         $commands = @($import.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true))
@@ -307,9 +321,10 @@ Describe 'Compile path of the module' {
         $names | Should -Not -Contain 'Get-FileHash'
         $names | Should -Not -Contain 'Get-ChildItem'
         $names | Should -Not -Contain 'Get-Content'
-        $compile = @($commands | Where-Object { $_.GetCommandName() -eq 'Add-Type' -and $_.Extent.Text -match 'ReferencedAssemblies' })
+        $names | Should -Not -Contain 'Add-Type'
+        $compile = @($commands | Where-Object { $_.GetCommandName() -eq 'Invoke-ExlEngineCompile' })
         $compile.Count | Should -Be 1
-        $compile[0].Extent.Text | Should -Match '-LiteralPath \$Locked\.Files '
+        $compile[0].Extent.Text | Should -Match '-Sources \$Locked\.Sources '
     }
 
     It 'reads the sources only through Lock-ExlEngineSources, and always releases them' {
@@ -319,8 +334,15 @@ Describe 'Compile path of the module' {
         $initialize.Extent.Text | Should -Not -Match 'Get-FileHash'
     }
 
-    It 'still ignores the warnings of the compiler, which Add-Type would otherwise turn into errors' {
-        (Get-Function 'Import-ExlEngineAssembly').Extent.Text | Should -Match 'Add-Type -LiteralPath \$Locked\.Files .*-IgnoreWarnings'
+    It 'loads the compiled image into the default load context from memory, so that the engine has no location on disk' {
+        $text = (Get-Function 'Import-ExlEngineAssembly').Extent.Text
+        $text | Should -Match 'AssemblyLoadContext\]::Default\.LoadFromStream\(\[IO\.MemoryStream\]::new\(\$compiled\.Image'
+    }
+
+    It 'only stops at the errors of the compiler, not at its warnings' {
+        $text = (Get-Function 'Invoke-ExlEngineCompile').Extent.Text
+        $text | Should -Match '\[string\]\$_\.Severity -ceq ''Error'''
+        $text | Should -Match 'if \(-not \$result\.Success\)'
     }
 }
 
@@ -391,7 +413,8 @@ $names = & $module { $script:CollectionEngineSources }
 & $module { param($p) Initialize-ExlEngine -Root $p -Collection } $Package
 $type = 'ExchangeLogReport.Store' -as [type]
 $text = [Text.StringBuilder]::new()
-foreach ($n in ($names | Sort-Object)) { [void]$text.Append($n).Append((Get-FileHash -LiteralPath (Join-Path $Package "src\$n") -Algorithm SHA256).Hash) }
+$ordered = [string[]]@($names); [Array]::Sort($ordered, [StringComparer]::Ordinal)
+foreach ($n in $ordered) { [void]$text.Append($n).Append((Get-FileHash -LiteralPath (Join-Path $Package "src\$n") -Algorithm SHA256).Hash) }
 $second = try { & $module { param($p) Initialize-ExlEngine -Root $p } $Package; 'compiled' } catch { $_.Exception.Message }
 [pscustomobject]@{
     Store = [bool]$type; InMemory = [bool]$type -and -not $type.Assembly.Location
@@ -419,5 +442,153 @@ $second = try { & $module { param($p) Initialize-ExlEngine -Root $p } $Package; 
         $text = [IO.File]::ReadAllText((Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'))
         $text | Should -Match "Initialize-ExlEngine -Root \`$PSScriptRoot -Collection:\(\`$Mode -eq 'Collect'\)"
         ([regex]::Matches($text, 'Initialize-ExlEngine .*-Collection')).Count | Should -Be 1
+    }
+}
+
+Describe 'Portal-only compile' {
+    It 'leaves out sources that exist, and keeps the rest of the engine, so that a new source is compiled for the portal unless it is listed' {
+        $left = & $script:Module { $script:PortalExcludedEngineSources }
+        $all = @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src') -Filter 'Engine.*.cs' -File | ForEach-Object Name)
+        foreach ($name in $left) { $all | Should -Contain $name }
+        @($left | Select-Object -Unique).Count | Should -Be $left.Count
+        $left | Should -Contain 'Engine.Collector.cs'
+        $left | Should -Not -Contain 'Engine.Store.cs'
+        $left | Should -Not -Contain 'Engine.Serve.cs'
+        $kept = ($all | Where-Object { $_ -cnotin $left } | ForEach-Object { (Get-Item -LiteralPath (Join-Path $script:Root "src\$_")).Length } | Measure-Object -Sum).Sum
+        $total = ($all | ForEach-Object { (Get-Item -LiteralPath (Join-Path $script:Root "src\$_")).Length } | Measure-Object -Sum).Sum
+        $kept | Should -BeLessThan ($total * 0.8)
+    }
+
+    It 'compiles the other files, in memory, with the hash of the files compiled, and leaves the collection code out' {
+        $pkg = New-Package 'portal'
+        Copy-Item -LiteralPath (Join-Path $script:Root 'lib') -Destination $pkg -Recurse
+        $listedFile = Join-Path $pkg 'listed.json'
+        [IO.File]::WriteAllText($listedFile, (@(Get-Listed $pkg) + @(Get-ListedLibraries $pkg) | ConvertTo-Json -Depth 3))
+        $child = Join-Path $pkg 'child.ps1'
+        [IO.File]::WriteAllText($child, @'
+param([string]$ModulePath, [string]$Package, [string]$ListedFile)
+Import-Module $ModulePath -Force 3>$null
+$module = Get-Module ExchangeLogReport
+& $module {
+    param($package, $listedFile)
+    $files = @(Get-Content -LiteralPath $listedFile -Raw | ConvertFrom-Json | ForEach-Object { @{ Path = $_.Path; Sha256 = $_.Sha256 } })
+    $script:PackageVerified = $true
+    $script:VerifiedManifest = [pscustomobject]@{ Root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($package)); Files = $files }
+    function script:Assert-ExlPackageIntegrity { }
+} $Package $ListedFile
+$left = & $module { $script:PortalExcludedEngineSources }
+& $module { param($p) Initialize-ExlEngine -Root $p -Portal } $Package
+$type = 'ExchangeLogReport.Store' -as [type]
+$text = [Text.StringBuilder]::new()
+$ordered = [string[]]@(Get-ChildItem -LiteralPath (Join-Path $Package 'src') -Filter 'Engine.*.cs' -File | Where-Object { $_.Name -cnotin $left } | ForEach-Object Name); [Array]::Sort($ordered, [StringComparer]::Ordinal)
+foreach ($n in $ordered) { [void]$text.Append($n).Append((Get-FileHash -LiteralPath (Join-Path $Package "src\$n") -Algorithm SHA256).Hash) }
+$whole = try { & $module { param($p) Initialize-ExlEngine -Root $p } $Package; 'compiled' } catch { $_.Exception.Message }
+$again = try { & $module { param($p) Initialize-ExlEngine -Root $p -Portal } $Package; 'covered' } catch { $_.Exception.Message }
+$collection = try { & $module { param($p) Initialize-ExlEngine -Root $p -Collection } $Package; 'compiled' } catch { $_.Exception.Message }
+[pscustomobject]@{
+    Store = [bool]$type; InMemory = [bool]$type -and -not $type.Assembly.Location
+    Collector = [bool]('ExchangeLogReport.Collector' -as [type]); Request = [bool]('ExchangeLogReport.ReportRequest' -as [type]); Serve = [bool]('ExchangeLogReport.ServeHost' -as [type])
+    Builder = [bool]('ExchangeLogReport.ReportBuilder' -as [type]); Mail = [bool]('ExchangeLogReport.SmtpSender' -as [type]); Identity = [bool]($type.Assembly.GetType('ExchangeLogReport.IdentityMap'))
+    EngineHash = [AppDomain]::CurrentDomain.GetData('ExchangeLogReport.EngineSourceHash')
+    Expected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString())))
+    Whole = $whole; Again = $again; Collection = $collection
+} | ConvertTo-Json -Compress
+'@)
+        $out = & $script:Pwsh -NoLogo -NoProfile -File $child -ModulePath (Join-Path $script:Root 'ExchangeLogReport.psd1') -Package $pkg -ListedFile $listedFile 2>&1 | Where-Object { $_ -is [string] -and $_ -like '{*' }
+        $result = $out | Select-Object -Last 1 | ConvertFrom-Json
+        $result.Store | Should -BeTrue
+        $result.InMemory | Should -BeTrue
+        $result.Serve | Should -BeTrue
+        $result.Builder | Should -BeTrue
+        $result.Request | Should -BeTrue
+        $result.Identity | Should -BeTrue
+        $result.Collector | Should -BeFalse
+        $result.Mail | Should -BeFalse
+        $result.EngineHash | Should -BeExactly $result.Expected
+        $result.Whole | Should -Match 'different source is already loaded'
+        $result.Collection | Should -Match 'different source is already loaded'
+        $result.Again | Should -Be 'covered'
+    }
+
+    It 'is what the portal of the host asks for' {
+        $text = [IO.File]::ReadAllText((Join-Path $script:Root 'ExchangeLogReport.psm1'))
+        $text | Should -Match 'function Start-ExlServe[\s\S]*?Initialize-ExlEngine -Portal'
+        ([IO.File]::ReadAllText((Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'))) | Should -Match 'Invoke-ExlDataFolderProtection -Settings \$protection -Root \$PSScriptRoot -PortalEngine'
+    }
+}
+
+Describe 'Report-only compile' {
+    It 'leaves out sources that exist, and keeps the rest of the engine, so that a new source is compiled for the portal unless it is listed' {
+        $left = & $script:Module { $script:ReportExcludedEngineSources }
+        $all = @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src') -Filter 'Engine.*.cs' -File | ForEach-Object Name)
+        foreach ($name in $left) { $all | Should -Contain $name }
+        @($left | Select-Object -Unique).Count | Should -Be $left.Count
+        $left | Should -Contain 'Engine.Collector.cs'
+        $left | Should -Not -Contain 'Engine.Store.cs'
+        $left | Should -Not -Contain 'Engine.Serve.cs'
+        $kept = ($all | Where-Object { $_ -cnotin $left } | ForEach-Object { (Get-Item -LiteralPath (Join-Path $script:Root "src\$_")).Length } | Measure-Object -Sum).Sum
+        $total = ($all | ForEach-Object { (Get-Item -LiteralPath (Join-Path $script:Root "src\$_")).Length } | Measure-Object -Sum).Sum
+        $kept | Should -BeLessThan ($total * 0.8)
+    }
+
+    It 'compiles the other files, in memory, with the hash of the files compiled, leaves the collection code out and keeps the mail' {
+        $pkg = New-Package 'report'
+        Copy-Item -LiteralPath (Join-Path $script:Root 'lib') -Destination $pkg -Recurse
+        $listedFile = Join-Path $pkg 'listed.json'
+        [IO.File]::WriteAllText($listedFile, (@(Get-Listed $pkg) + @(Get-ListedLibraries $pkg) | ConvertTo-Json -Depth 3))
+        $child = Join-Path $pkg 'child.ps1'
+        [IO.File]::WriteAllText($child, @'
+param([string]$ModulePath, [string]$Package, [string]$ListedFile)
+Import-Module $ModulePath -Force 3>$null
+$module = Get-Module ExchangeLogReport
+& $module {
+    param($package, $listedFile)
+    $files = @(Get-Content -LiteralPath $listedFile -Raw | ConvertFrom-Json | ForEach-Object { @{ Path = $_.Path; Sha256 = $_.Sha256 } })
+    $script:PackageVerified = $true
+    $script:VerifiedManifest = [pscustomobject]@{ Root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($package)); Files = $files }
+    function script:Assert-ExlPackageIntegrity { }
+} $Package $ListedFile
+$left = & $module { $script:ReportExcludedEngineSources }
+& $module { param($p) Initialize-ExlEngine -Root $p -Report } $Package
+$type = 'ExchangeLogReport.Store' -as [type]
+$text = [Text.StringBuilder]::new()
+$ordered = [string[]]@(Get-ChildItem -LiteralPath (Join-Path $Package 'src') -Filter 'Engine.*.cs' -File | Where-Object { $_.Name -cnotin $left } | ForEach-Object Name); [Array]::Sort($ordered, [StringComparer]::Ordinal)
+foreach ($n in $ordered) { [void]$text.Append($n).Append((Get-FileHash -LiteralPath (Join-Path $Package "src\$n") -Algorithm SHA256).Hash) }
+$whole = try { & $module { param($p) Initialize-ExlEngine -Root $p } $Package; 'compiled' } catch { $_.Exception.Message }
+$again = try { & $module { param($p) Initialize-ExlEngine -Root $p -Report } $Package; 'covered' } catch { $_.Exception.Message }
+$collection = try { & $module { param($p) Initialize-ExlEngine -Root $p -Collection } $Package; 'compiled' } catch { $_.Exception.Message }
+[pscustomobject]@{
+    Store = [bool]$type; InMemory = [bool]$type -and -not $type.Assembly.Location
+    Collector = [bool]('ExchangeLogReport.Collector' -as [type]); Request = [bool]('ExchangeLogReport.ReportRequest' -as [type]); Serve = [bool]('ExchangeLogReport.ServeHost' -as [type])
+    Builder = [bool]('ExchangeLogReport.ReportBuilder' -as [type]); Mail = [bool]('ExchangeLogReport.SmtpSender' -as [type]); Identity = [bool]($type.Assembly.GetType('ExchangeLogReport.IdentityMap'))
+    EngineHash = [AppDomain]::CurrentDomain.GetData('ExchangeLogReport.EngineSourceHash')
+    Expected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text.ToString())))
+    Whole = $whole; Again = $again; Collection = $collection
+} | ConvertTo-Json -Compress
+'@)
+        $out = & $script:Pwsh -NoLogo -NoProfile -File $child -ModulePath (Join-Path $script:Root 'ExchangeLogReport.psd1') -Package $pkg -ListedFile $listedFile 2>&1 | Where-Object { $_ -is [string] -and $_ -like '{*' }
+        $result = $out | Select-Object -Last 1 | ConvertFrom-Json
+        $result.Store | Should -BeTrue
+        $result.InMemory | Should -BeTrue
+        $result.Serve | Should -BeTrue
+        $result.Builder | Should -BeTrue
+        $result.Request | Should -BeTrue
+        $result.Identity | Should -BeTrue
+        $result.Collector | Should -BeFalse
+        $result.Mail | Should -BeTrue
+        $result.EngineHash | Should -BeExactly $result.Expected
+        $result.Whole | Should -Match 'different source is already loaded'
+        $result.Collection | Should -Match 'different source is already loaded'
+        $result.Again | Should -Be 'covered'
+    }
+
+    It 'is what a status and a report that reads the data as it is ask for, and the portal engine covers nothing more than the report engine' {
+        $text = [IO.File]::ReadAllText((Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'))
+        $text | Should -Match '-Report:\$withoutCollection'
+        $text | Should -Match ([regex]::Escape('$withoutCollection = $Mode -eq ''Status'' -or ($Mode -eq ''Report'' -and (Test-ExlReportUsesDataAsCollected'))
+        $report = & $script:Module { $script:ReportExcludedEngineSources }
+        $portal = & $script:Module { $script:PortalExcludedEngineSources }
+        foreach ($name in $report) { $portal | Should -Contain $name }
+        $portal.Count | Should -BeGreaterThan $report.Count
     }
 }

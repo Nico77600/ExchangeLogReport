@@ -21,3 +21,5 @@ Signed-off-by: Your Name <you@example.com>
 ```
 
 A pull request that changes the signed package files cannot be merged as it is: the maintainer re-signs them when preparing a release.
+
+The engine library (`package\engine\ExchangeLogReport.Engine.dll`) and its record are built from the C# sources by `tools\Build-Standalone.ps1` with the PowerShell that `product.json` pins, and are never committed: do not add them to a pull request. A source tree has no library and compiles the sources in memory.

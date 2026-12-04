@@ -6,7 +6,9 @@
 .DESCRIPTION
     Reads product.json and PackageIntegrity.psd1 of the built package folder and lists what the ZIP ships: the package itself,
     the bundled PowerShell with its .NET runtime, the SQLite command-line tools, the SQLite library with Microsoft.Data.Sqlite and
-    the SQLitePCLRaw packages. Every checksum is the SHA-256 of the shipped bytes, taken from the folder.
+    the SQLitePCLRaw packages, and the engine assembly (engine\ExchangeLogReport.Engine.dll), a first-party component. Every checksum is the SHA-256 of the shipped bytes, taken from the folder.
+    The engine assembly carries the SHA-256 of the signed file as its checksum and, in its comment, the SHA-256 of the image before it was signed, as its build record
+    (engine\ExchangeLogReport.Engine.json) states it. A release build requires the assembly and its record; a continuous-integration build lists them when the folder holds them.
     Release build: each shipped file used here must equal its entry in the signed manifest and its pin in product.json, or the
     script stops. -Unsigned (continuous integration): the committed manifest is not authoritative and is not compared.
     The SPDX output is <zip name>.spdx.json by default; its path is returned. The CycloneDX 1.6 document is written next to it as
@@ -137,12 +139,22 @@ $packages.Add((New-SpdxPackage -Id $rootId -Name ([string]$product.name) -Versio
 $relationships.Add([ordered]@{ spdxElementId = 'SPDXRef-DOCUMENT'; relationshipType = 'DESCRIBES'; relatedSpdxElement = $rootId })
 
 $pwshExe = Get-ShippedSha256 'powershell\pwsh.exe' $null
+$engineLibrary = 'engine\ExchangeLogReport.Engine.dll'
+$engineRecordFile = 'engine\ExchangeLogReport.Engine.json'
+$engineRecord = $null
+if (-not $Unsigned -or (Test-Path -LiteralPath (Join-Path $PackageRoot $engineLibrary) -PathType Leaf)) {
+    [void](Get-ShippedSha256 $engineRecordFile $null)
+    $engineRecord = Get-Content -LiteralPath (Join-Path $PackageRoot $engineRecordFile) -Raw | ConvertFrom-Json
+    if ([string]$engineRecord.version -cne $version -or [string]$engineRecord.unsignedSha256 -cnotmatch '^[0-9A-F]{64}$') { throw "The build record of the engine assembly is not the record of version $version." }
+}
 $powerShellId = 'SPDXRef-Package-PowerShell'
 $packages.Add((New-SpdxPackage -Id $powerShellId -Name 'PowerShell' -Version ([string]$product.powerShell.version) -Supplier 'Organization: Microsoft Corporation' `
     -DownloadLocation ([string]$product.powerShell.url) -Sha256 ([string]$product.powerShell.sha256).ToLowerInvariant() -License 'MIT' -Purpose 'APPLICATION' `
     -Purl "pkg:github/PowerShell/PowerShell@v$($product.powerShell.version)" `
     -Cpe "cpe:2.3:a:microsoft:powershell:$($product.powerShell.version):*:*:*:*:*:*:*" `
-    -Comment "Portable win-x64 archive extracted to powershell\; the checksum is the archive. pwsh.exe SHA-256 $pwshExe."))
+    -Comment ("Portable win-x64 archive extracted to powershell\; the checksum is the archive. pwsh.exe SHA-256 $pwshExe." +
+        $(if ($product.powerShell.PSObject.Properties['runtimeConfiguration']) { " One file is edited at build: powershell\$($product.powerShell.runtimeConfiguration.file) receives the $(@($product.powerShell.runtimeConfiguration.properties).Count) runtime properties that product.json declares (powerShell.runtimeConfiguration)." }) +
+        $(if ($engineRecord) { " Its C# compiler, Microsoft.CodeAnalysis.CSharp $($engineRecord.compiler.version), builds the engine assembly; it is a build tool and is not part of it." }))))
 $relationships.Add([ordered]@{ spdxElementId = $rootId; relationshipType = 'CONTAINS'; relatedSpdxElement = $powerShellId })
 
 $coreLib = 'powershell\System.Private.CoreLib.dll'
@@ -187,6 +199,19 @@ foreach ($library in $product.sqliteLibraries.packages) {
     }
 }
 
+if ($engineRecord) {
+    $engineSha256 = Get-ShippedSha256 $engineLibrary $null
+    $engineId = 'SPDXRef-Package-ExchangeLogReport.Engine'
+    $packages.Add((New-SpdxPackage -Id $engineId -Name ([string]$engineRecord.assemblyName) -Version $version -Supplier 'Person: Nico77600' -Sha256 $engineSha256 -License 'MIT' `
+        -Purl "pkg:github/Nico77600/ExchangeLogReport@v$version#engine/ExchangeLogReport.Engine.dll" `
+        -Comment ("First-party assembly built from the C# sources of the package by the pinned PowerShell and signed by the publisher; the checksum is the signed file engine\ExchangeLogReport.Engine.dll. " +
+            "SHA-256 of the image before it was signed: $(([string]$engineRecord.unsignedSha256).ToLowerInvariant()), as the build record engine\ExchangeLogReport.Engine.json states.")))
+    $relationships.Add([ordered]@{ spdxElementId = $rootId; relationshipType = 'CONTAINS'; relatedSpdxElement = $engineId })
+    foreach ($dependency in 'SPDXRef-Package-Microsoft.Data.Sqlite.Core', 'SPDXRef-Package-SQLitePCLRaw.core', $runtimeId) {
+        $relationships.Add([ordered]@{ spdxElementId = $engineId; relationshipType = 'DEPENDS_ON'; relatedSpdxElement = $dependency })
+    }
+}
+
 $document = [ordered]@{
     spdxVersion = 'SPDX-2.3'
     dataLicense = 'CC0-1.0'
@@ -216,7 +241,7 @@ foreach ($package in $packages) {
 $contained = [Collections.Generic.Dictionary[string, Collections.Generic.List[string]]]::new([StringComparer]::Ordinal)
 foreach ($package in $packages) { $contained[[string]$package['SPDXID']] = [Collections.Generic.List[string]]::new() }
 foreach ($relationship in $relationships) {
-    if ($relationship['relationshipType'] -ceq 'CONTAINS') { $contained[[string]$relationship['spdxElementId']].Add([string]$relationship['relatedSpdxElement']) }
+    if ($relationship['relationshipType'] -cin 'CONTAINS', 'DEPENDS_ON') { $contained[[string]$relationship['spdxElementId']].Add([string]$relationship['relatedSpdxElement']) }
 }
 $cycloneDxDependencies = foreach ($package in $packages) {
     [ordered]@{ ref = [string]$package['SPDXID']; dependsOn = @($contained[[string]$package['SPDXID']]) }

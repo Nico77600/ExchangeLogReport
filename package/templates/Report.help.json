@@ -2,7 +2,8 @@
   "version": 1,
   "panels": {
     "summary": "What this report says",
-    "howToRead": "How to read this report (1 minute)",
+    "selectionSays": "What this selection says",
+    "howToRead":"How to read this report (1 minute)",
     "coverage": "What the data covers",
     "glossary": "Glossary",
     "warnings": "Warnings",
@@ -46,7 +47,7 @@
     { "id": "tls", "term": "TLS", "aliases": [], "definition": "The encryption of a connection. Without TLS, the mail travels in clear text between the two machines.", "more": "" },
     { "id": "queue", "term": "Queue", "aliases": [ "queues" ], "definition": "Where a server keeps messages that wait to be sent or delivered.", "more": "" },
     { "id": "delay-deferral", "term": "Delay (deferral)", "aliases": [ "deferral", "deferrals", "deferred" ], "definition": "A try that did not work for now. The message stays in a queue and the server tries again later.", "more": "" },
-    { "id": "back-pressure", "term": "Back pressure", "aliases": [ "back-pressure" ], "definition": "A protection of Exchange: when the server is short of disk or memory, it slows down or refuses incoming mail.", "more": "" },
+    { "id": "back-pressure", "term": "Back pressure", "aliases": [ "back-pressure" ], "definition": "A protection of Exchange: when the server is short of disk or memory, it slows down or refuses incoming mail.", "more": "The report measures it with a performance counter, which shows a pressure only once it has lasted about five minutes; a shorter one is an estimate from the answers 452 4.3.1 of the SMTP log. An hour is measured or estimated, never both." },
     { "id": "ndr", "term": "NDR (non-delivery report)", "aliases": [ "NDR", "NDRs", "non-delivery report", "non-delivery reports" ], "definition": "The message Exchange sends back to the sender to say that a message could not be delivered.", "more": "" },
     { "id": "list-expansion", "term": "Distribution list expansion", "aliases": [ "expanded list", "list expansion" ], "definition": "Exchange replaces the address of a list by the addresses of its members. The list itself receives nothing.", "more": "" },
     { "id": "moderation", "term": "Moderation", "aliases": [], "definition": "A message waits until a moderator approves or rejects it.", "more": "" },
@@ -54,61 +55,75 @@
     { "id": "poison-message", "term": "Poison message", "aliases": [ "poison messages" ], "definition": "A message the server set aside because handling it made the transport service crash several times.", "more": "" }
   ],
   "howToRead": [
-    { "step": 1, "title": "Start with the servers.", "text": "One card per server, with a verdict: In use, Client access only, No real usage. Probes are already removed.", "tab": "overview" },
-    { "step": 2, "title": "Then the accounts.", "text": "Tab Users: one row per account. Click an account: its devices, then what each device did, in order.", "tab": "users" },
-    { "step": 3, "title": "Then the mail.", "text": "Tab Mail statistics for volumes and delays. Tab SMTP clients for the machines that send mail. Tab Messages for one message and its route.", "tab": "mailstats" },
-    { "step": 4, "title": "Follow one problem.", "text": "A red pill is a failure. Click the row, read its timeline from the oldest step, and click a red step to find its raw log lines.", "tab": "issues" }
+    { "step": 1, "title": "Start with the servers.", "text": "Usage: one card per server, with a verdict: In use, Client access only, No real usage. Probes are already removed.", "nav": { "view": "usage" } },
+    { "step": 2, "title": "Then the accounts.", "text": "Client access, Users and devices: one row per account. Click an account: its devices, then what each device did, in order.", "nav": { "view": "client", "sub": "users" } },
+    { "step": 3, "title": "Then the mail.", "text": "Mail flow: the overview says what was late, refused or deferred. Mail statistics gives volumes and delays, SMTP clients the machines that send mail, Messages one message and its route.", "nav": { "view": "mail" } },
+    { "step": 4, "title": "Follow one problem.", "text": "A red pill is a failure. Click the row, read its timeline from the oldest step, and click a red step to find its raw log lines.", "nav": { "view": "client", "sub": "issues" } }
   ],
-  "howToReadClosing": "Every list reads the same way: one row is the thing named above the list. Type under a column to filter. Click a row for its detail. A word with a dotted line has an explanation: point at it, or open the Glossary. More: user guide, chapter \"Read a report in five minutes\".",
+  "howToReadClosing": "Every list reads the same way: one row is the thing named above the list. Type under a column to filter. Click a row for its detail. A word with a dotted line has an explanation: point at it, or open the Glossary. Before you read an absence as \"not used\", read Health, What the data covers. More: user guide, chapter \"Read a report in five minutes\".",
   "captions": {
     "sessions": { "short": "One row = what one device did for one account until it went idle.", "more": "" }
   },
   "summary": {
+    "others": "and other servers",
     "read": {
-      "template": "**What was read:** the logs of {n} servers ({names}), from {first} to {last}.",
-      "gaps": "Days with data: {d} of the {p} calendar days of the period (the first and the last may be partial). Days without data: {g}.",
-      "complete": "Every day of the period has data."
-    },
-    "who": {
-      "template": "**Who uses them:** {u} accounts made {r} requests.",
-      "serves": "{server} serves {n} of them",
-      "nobody": "{server} serves nobody ({verdict})",
-      "none": "**Who uses them:** No account used these servers in the logs that were read.",
-      "edge": "**Who uses them:** This is an Edge server: it has mail logs only, no client access."
-    },
-    "clients": {
-      "template": "**With what:** {parts}.",
-      "mostly": "mostly {family} ({protocol})",
-      "mostlyNamed": "mostly {family}",
-      "phones": "{n} phones or tablets (ActiveSync)",
-      "phonesPassword": "{n} phones or tablets (ActiveSync), of which {b} still send a password",
-      "applications": "{n} applications (EWS)",
-      "smtpNoTls": "{n} SMTP clients send mail without TLS"
+      "template": "**What was read:** the logs of {names}, from {first} to {last}. {parts}",
+      "none": "**What was read:** no log line of this period was read for {names}. {parts}",
+      "unknown": "**What was read:** the logs of {names}. What they cover is not available for this selection.",
+      "gaps": "Some days of the period have no data: see [[What the data covers]].",
+      "complete": "Every day of the period has data: [[What the data covers]] shows it log by log.",
+      "edge": "They are Edge Transport servers: they have mail logs only, no client access."
     },
     "mail": {
-      "template": "**Mail:** {m} messages; {in} received and {out} sent over SMTP; {x} refused.",
-      "none": "**Mail:** No mail log was read for these servers, so this report cannot say whether they carry mail."
+      "template": "**Mail flow:** {parts}.",
+      "none": "**Mail flow:** nothing needs attention: no message was late, refused, deferred or held back.",
+      "noLog": "**Mail flow:** No mail log was read for these servers, so this report cannot say whether they carry mail.",
+      "noneEdge": "**Mail flow:** nothing needs attention: no message was late or deferred, and no server was under back pressure.",
+      "unavailable": "**Mail flow:** not available for this selection.",
+      "userFilter": "**Mail flow:** not built for one user: clear the user to see it.",
+      "late": "[[some messages were late]]",
+      "refused": "[[some messages were refused, not delivered or are still pending]]",
+      "deferred": "[[some messages were deferred]]",
+      "deferredOn": "[[some messages were deferred]], most of them on {server}",
+      "backPressure": "[[{server} was under back pressure]]",
+      "backPressureMany": "[[some servers were under back pressure]]",
+      "poison": "[[poison messages were set aside on {servers}]]",
+      "noTls": "[[some SMTP clients send mail without TLS]]"
     },
-    "problems": {
-      "template": "**Problems:** {p} % of the client requests failed; {k} failures were not followed by a success: see Failed and slow requests.",
-      "templateNoTab": "**Problems:** {p} % of the client requests failed; {k} failures were not followed by a success.",
-      "none": "**Problems:** No failed client request in the logs that were read.",
-      "linkText": "Failed and slow requests"
+    "client": {
+      "template": "**Client access:** {parts}.",
+      "none": "**Client access:** no failed or slow client request in the logs that were read.",
+      "unavailable": "**Client access:** not available for this selection.",
+      "failedSessions": "[[some sessions have failed requests]]",
+      "failedRequests": "[[some requests failed]]",
+      "unresolved": "[[some failures were not followed by a success]]",
+      "slowSessions": "[[some sessions were slow]]",
+      "slowRequests": "[[some requests were slow]]"
     },
-    "caution": "**Before you decide anything about {server}:** \"No real usage\" is evidence, not an authorisation. Check that its mail logging is on and that the period is long enough for monthly and quarterly jobs (user guide, chapter 4, step 6).",
-    "singular": [
-      [ "failures were not", "failure was not" ],
-      [ "calendar days", "calendar day" ],
-      [ "SMTP clients send mail", "SMTP client sends mail" ],
-      [ "still send a password", "still sends a password" ],
-      [ "phones or tablets", "phone or tablet" ],
-      [ "applications", "application" ],
-      [ "accounts", "account" ],
-      [ "requests", "request" ],
-      [ "messages", "message" ],
-      [ "servers", "server" ],
-      [ "days", "day" ]
-    ]
+    "usage": {
+      "template": "**Usage:** {parts}.",
+      "none": "**Usage:** nothing needs attention: every server has real usage and no account signs in with legacy authentication.",
+      "noAccount": "**Usage:** No account used these servers in the logs that were read.",
+      "unused": "[[{names} has no real usage]]",
+      "unusedMany": "[[{names} have no real usage]]",
+      "basic": "[[some accounts still sign in with Basic]]",
+      "legacy": "[[some accounts still sign in with legacy authentication]]",
+      "old": "[[some accounts use old protocols]]"
+    },
+    "health": {
+      "none": "**Health:** No performance counter is collected on these servers. {parts} says what the logs hold.",
+      "link": "[[What the data covers]]",
+      "template": "**Health:** {parts}.",
+      "over": "[[{names} went over a threshold]]",
+      "within": "**Health:** every server that has counters stayed within its thresholds."
+    },
+    "decommission": {
+      "template": "**Servers to decommission:** {parts}.",
+      "ready": "[[ready to remove: {names}]] (evidence, not an authorisation)",
+      "used": "[[still used: {names}]]",
+      "notProven": "[[not proven: {names}]]"
+    },
+    "caution": "**Before you decide anything about {server}:** \"No real usage\" is evidence, not an authorisation. Check that its mail logging is on and that the period is long enough for monthly and quarterly jobs (user guide, chapter 4, step 6)."
   },
   "coverage": {
     "intro": "One line per server and kind of log. A gap is a time without any log line: the server was off, the log is not enabled, or those days are not collected yet. Read this before you read an absence as 'not used'.",
@@ -119,6 +134,9 @@
     "gaps": "Days without data: {g} of the {p} calendar days of the period.",
     "rowClientAccess": "{server} — client access",
     "rowMail": "{server} — mail",
+    "rowCounters": "{server} — performance counters",
+    "notCollected": "not collected",
+    "countersCollected": "collected",
     "kindClientAccess": "client access",
     "kindMail": "mail",
     "probesOnly": "(probes only)",
@@ -126,6 +144,15 @@
     "sinceConnections": "Connections are counted since {date}.",
     "sinceTls": "TLS details are recorded since {date}.",
     "sinceCustomData": "Transport rule identifiers are recorded since {date}."
+  },
+  "functions": {
+    "declared": { "ClientAccess": "client access", "Transport": "transport" },
+    "clientAccessNotCollected": "Client access: not collected on this server (declared {declared} only).",
+    "clientAccessNotCollectedOn": "Client access: not collected on {servers} (declared {declared} only).",
+    "mailNotCollected": "Mail flow: not collected on this server (declared {declared} only).",
+    "queuesNotCollected": "Queues: not collected on this server (declared {declared} only), so nothing is measured or estimated for it.",
+    "countersNotCollected": "No performance counter is collected on this server.",
+    "countersNewest": "No performance counter is collected on this server. The newest sample is from {time}."
   },
   "emptyStates": {
     "filters": "No {rows} match. Filters in use: {filters}. Remove a filter, or click Clear filters. Details are kept {n} days; this report starts {date}.",

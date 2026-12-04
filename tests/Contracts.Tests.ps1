@@ -8,6 +8,10 @@ $script:Routes = @(
     @{ Name = 'user timeline'; Path = '/api/users/YWxpY2VAY29udG9zby5leGFtcGxl/timeline'; Extra = 'orderFrom=2026-10-14T00%3A00%3A00Z&orderTo=2026-10-15T00%3A00%3A00Z' }
 )
 
+# The routes of the views: each one that is not built yet answers that it is not available, through the pipeline of the other routes.
+$script:ViewRoutes = @('/api/views/mail', '/api/views/client', '/api/views/usage', '/api/views/health', '/api/usage/trends', '/api/decommission', '/api/summary',
+    '/api/coverage', '/api/health/hours', '/api/health/counters', '/api/health/databases', '/api/queues/database') | ForEach-Object { @{ Path = $_ } }
+
 # The shared vocabulary, the classes of the columns, the hooks, the stub files and the portal routes that several parts of the engine agree on.
 # Everything here is neutral: no stub produces a figure, and the product behaves as before.
 
@@ -297,6 +301,7 @@ Recipient results|text
 Report of|text
 Reported by|text
 Chronology|text
+Deferrals|none
 '@
         smtp = @'
 Time|none
@@ -471,6 +476,8 @@ Describe 'Column classes' {
         $clientAccess = 'Real users', 'Requests', 'Failed requests', 'Unresolved failures', 'Protocols', 'Protocol detail'
         foreach ($name in $result.Schema.Keys) {
             $expected = @(Get-Expected $name | Where-Object { $_.Name -notin $clientAccess -or $name -notin 'servers', 'daily' })
+            # The side of a client or a destination (the Internet, or your organization) is a fixed vocabulary, in the page and not in the CSV file.
+            if ($name -in 'smtpclients', 'smtpdestinations') { $expected += [pscustomobject]@{ Name = 'Side'; Class = 'none' } }
             $actual = @($result.Schema[$name])
             ($actual | ForEach-Object Name) -join '|' | Should -BeExactly (($expected | ForEach-Object Name) -join '|') -Because "the columns of $name are not in the table"
             for ($i = 0; $i -lt $actual.Count; $i++) { $actual[$i].Class | Should -BeExactly $expected[$i].Class -Because "$name / $($actual[$i].Name)" }
@@ -586,6 +593,9 @@ Describe 'Stub files' {
         }
         $serve = $script:Assembly.GetType('ExchangeLogReport.ServeRead')
         foreach ($name in 'UserTimeline', 'MailStatistics', 'Queues', 'ExtendReportMeta') { $serve.GetMethod($name, $script:Internal) | Should -Not -BeNullOrEmpty -Because $name }
+        foreach ($name in 'ViewMail', 'ViewClient', 'ViewUsage', 'ViewHealth', 'UsageTrends', 'Decommission', 'Summary', 'Coverage', 'HealthHours', 'HealthCounters', 'HealthDatabases') {
+            $serve.GetMethod($name, $script:Internal) | Should -Not -BeNullOrEmpty -Because $name
+        }
         $result = Get-ReportSchema $script:Store $false
         $result.Warnings.Count | Should -Be 0
     }
@@ -788,5 +798,75 @@ Describe 'Portal routes of the modules' {
             (Request "${path}?$script:Period").StatusCode | Should -Be 200 -Because $path
         }
         (Request "/api/users/YWxpY2U?$script:Period").StatusCode | Should -BeIn 200, 404
+    }
+}
+
+Describe 'Portal routes of the views' {
+    # The views that are built answer with their figures, whatever the store holds (their own tests read them): here the answer says whether it is available, through the pipeline of the other routes.
+    It 'answers with an available member, with the headers of the other routes, for the built view <Path>' -ForEach @('/api/views/usage', '/api/views/health', '/api/summary', '/api/coverage', '/api/health/hours', '/api/health/counters' | ForEach-Object { @{ Path = $_ } }) {
+        $response = Request "${Path}?$script:Period"
+        $response.StatusCode | Should -Be 200
+        @(($response.Content | ConvertFrom-Json).PSObject.Properties.Name) | Should -Contain 'available'
+        $response.Headers['Content-Type'] | Should -Match 'application/json'
+        $own = @($response.Headers.Keys | Where-Object { $_ -notin 'Content-Length', 'Date' } | Sort-Object)
+        $reference = @((Request "/api/queues?$script:Period").Headers.Keys | Where-Object { $_ -notin 'Content-Length', 'Date' } | Sort-Object)
+        $own | Should -Be $reference
+        (Request $Path).StatusCode | Should -Be 200
+    }
+
+    It 'answers that the view is not available, with the headers of the other routes, for <Path>' -ForEach @('/api/views/mail', '/api/usage/trends', '/api/decommission' | ForEach-Object { @{ Path = $_ } }) {
+        $response = Request "${Path}?$script:Period"
+        $response.StatusCode | Should -Be 200
+        # An answer kept in the response cache starts with its mark.
+        ($response.Content -replace '^\{"cached":(true|false),', '{') | Should -BeExactly '{"available":false}'
+        $response.Headers['Content-Type'] | Should -Match 'application/json'
+        $own = @($response.Headers.Keys | Where-Object { $_ -notin 'Content-Length', 'Date' } | Sort-Object)
+        $reference = @((Request "/api/queues?$script:Period").Headers.Keys | Where-Object { $_ -notin 'Content-Length', 'Date' } | Sort-Object)
+        $own | Should -Be $reference
+        (Request $Path).StatusCode | Should -Be 200
+    }
+
+    It 'answers a route that is built with its own figures, with the headers of the other routes, for <Path>' -ForEach @($script:ViewRoutes | Where-Object { $_.Path -in '/api/queues/database', '/api/health/databases' }) {
+        $response = Request "${Path}?$script:Period"
+        $response.StatusCode | Should -Be 200
+        $response.Headers['Content-Type'] | Should -Match 'application/json'
+        ($response.Content | ConvertFrom-Json).available | Should -BeTrue
+        $own = @($response.Headers.Keys | Where-Object { $_ -notin 'Content-Length', 'Date' } | Sort-Object)
+        $reference = @((Request "/api/queues?$script:Period").Headers.Keys | Where-Object { $_ -notin 'Content-Length', 'Date' } | Sort-Object)
+        $own | Should -Be $reference
+    }
+
+    It 'refuses a request without the session token and a method other than GET, for <Path>' -ForEach $script:ViewRoutes {
+        (Request "${Path}?$script:Period" $false).StatusCode | Should -Be 401
+        (Request "${Path}?$script:Period" $true 'POST').StatusCode | Should -BeIn 400, 405
+    }
+
+    It 'refuses a parameter it does not take and a period it cannot read, for <Path>' -ForEach $script:ViewRoutes {
+        (Request "${Path}?$script:Period&bogus=1").StatusCode | Should -Be 400
+        (Request "${Path}?$script:Period&direction=Receive").StatusCode | Should -Be 400
+        (Request "${Path}?$script:Period&from=2026-10-15T00%3A00%3A00Z").StatusCode | Should -Be 400
+        (Request "${Path}?from=2026-10-16T00%3A00%3A00Z&to=2026-10-14T00%3A00%3A00Z").StatusCode | Should -Be 400
+        (Request "${Path}?from=not-a-date").StatusCode | Should -Be 400
+        (Request "${Path}?$script:Period&server=EX1&user=alice").StatusCode | Should -Be 200
+    }
+
+    It 'answers 503 while the rollup queues are not empty, for <Path>' -ForEach $script:ViewRoutes {
+        if (-not $script:Pending) {
+            $store = New-ContractStore 'pending'
+            $store.Exec("INSERT INTO message_event(time_ms,server,event_id,message_id,log_id,sender,recipients) VALUES($script:Epoch,'EX1','RECEIVE','<queued@contoso.example>','q1','a@contoso.example','b@contoso.example');")
+            $script:Pending = [pscustomobject]@{ Store = $store; Host = Start-ContractHost $store.FilePath }
+        }
+        $response = Invoke-WebRequest -Uri ($script:Pending.Host.Url + "${Path}?$script:Period") -Headers @{ 'X-Portal-Token' = $script:Pending.Host.Token } -SkipHttpErrorCheck -TimeoutSec 20
+        $response.StatusCode | Should -Be 503
+        ($response.Content | ConvertFrom-Json).error.retryable | Should -BeTrue
+    }
+
+    It 'does not take another path of the same shape, for <Path>' -ForEach $script:ViewRoutes {
+        (Request "${Path}/extra?$script:Period").StatusCode | Should -Be 404
+    }
+
+    It 'lists the page modules in the order they are declared, the modules of the views last' {
+        $field = [ExchangeLogReport.ReportBuilder].GetField('TemplateModules', $script:Internal)
+        @($field.GetValue($null)) -join ',' | Should -BeExactly 'devices,onboarding,mailstats,chronology,messages,queues,views,mailflow,clientaccess,usage,decommission,health'
     }
 }

@@ -16,15 +16,25 @@ BeforeAll {
     $script:Edge = $null; $script:Portal = $null
     if (-not (Get-ExlEdgePath)) { return }
     [void][IO.Directory]::CreateDirectory($script:Work)
-    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') | ConvertFrom-Json
+    # The synthetic logs end at the fixed instant of the tests and span three days, whatever its hour: a series that starts at midnight and ends before the third
+    # midnight touches only two days, and the day by day chart needs three.
+    . (Join-Path $PSScriptRoot 'support\DemoEnd.ps1')
+    $end = Get-DemoEnd
+    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') -End $end -Days 3 | ConvertFrom-Json
     $script:Database = $demo.Database
     $script:Settings = Import-ExlConfiguration -Path $demo.Config -Root $script:Root
 
-    # A destination whose name is markup, to see it drawn as text.
+    # A destination whose name is markup, to see it drawn as text; and periods of back pressure: one on the first server, two on the second.
     $store = Open-ExlStore -Settings $script:Settings
     try {
         $hour = [long]$store.Query('SELECT MAX(hour_ms) FROM queue_stat_hour', $null).Rows[0][0]
         $store.Exec("INSERT INTO queue_nexthop_hour VALUES($hour,'DEMO01','<img src=x onerror=alert(1)>.example',5,1,5,100,999,999);")
+        foreach ($period in @(@('DEMO01', ($hour + 600000)), @('DEMO02', ($hour - 7200000)), @('DEMO02', ($hour + 600000)))) {
+            $store.Exec("INSERT INTO transport_episode(server,kind,start_ms,end_ms,source) VALUES('$($period[0])','BackPressure',$($period[1]),$($period[1] + 120000),1);")
+        }
+        # The size of mail.que: thirty hourly readings on the first server (growing, on a volume that shrinks), one on the second, none on the others.
+        $sizes = @(foreach ($h in 0..29) { '({0},''DEMO01'',''QueueDatabase'',''mail.que'',{1},{2},{3})' -f ($hour - (29 - $h) * 3600000), (2GB + $h * 64MB), (80GB - $h * 100MB), 200GB }) + @('({0},''DEMO02'',''QueueDatabase'',''mail.que'',{1},NULL,NULL)' -f $hour, 300MB)
+        $store.Exec('INSERT INTO size_hour(hour_ms,server,kind,name,bytes,volume_free,volume_total) VALUES' + ($sizes -join ',') + ';')
     } finally { $store.Dispose() }
     $script:Hour = $hour
 
@@ -39,7 +49,7 @@ BeforeAll {
         try { [ExchangeLogReport.ReportBuilder]::Build($store, $q) } finally { $store.Dispose() }
     }
     $script:Report = New-StaticReport 'static-report'
-    $script:ReportUrl = [Uri]::new($script:Report.HtmlPath).AbsoluteUri
+    $script:ReportUrl = [Uri]::new($script:Report.HtmlPath).AbsoluteUri + '#tab=sessions'
 
     $o = [ExchangeLogReport.ServeOptions]::new()
     $o.DatabasePath = $script:Database; $o.WebRoot = Join-Path $script:Root 'templates'; $o.Port = 0; $o.NoBrowser = $true
@@ -70,6 +80,10 @@ BeforeAll {
         [void](Invoke-ExlCdp $script:Edge 'Runtime.evaluate' @{ expression = '0'; returnByValue = $true })
         @($script:Edge.Events | Where-Object { ($_.method -eq 'Log.entryAdded' -and $_.params.entry.text -match 'Content Security Policy') -or $_.method -eq 'Runtime.exceptionThrown' })
     }
+    function Show-QueuesTab {
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Queues over time").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues .q-server").length > 0' 60 | Should -BeTrue
+    }
     function Open-QueuesTab {
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Queues over time").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues .q-server").length > 0' 60 | Should -BeTrue
@@ -96,7 +110,7 @@ Describe 'The queues tab in a static report' -Tag 'Browser' -Skip:$script:NoEdge
     It 'opens under the Content-Security-Policy with no violation and no page exception' {
         @(Get-PageFaults).Count | Should -Be 0
         (Invoke-ExlJs $script:Edge 'document.getElementById("tab-panel-queues").hidden') | Should -BeFalse
-        (Invoke-ExlJs $script:Edge 'location.hash') | Should -Be '#tab=queues'
+        (Invoke-ExlJs $script:Edge 'location.hash') | Should -Be '#view=mail&tab=queues'
     }
     It 'draws a panel per server: the measured ones with their three views, and the one without a measurement with its reason' {
         $names = Invoke-ExlJs $script:Edge '[...document.querySelectorAll(".q-server > summary")].map(s => s.firstChild.textContent).join(",")'
@@ -131,21 +145,160 @@ Describe 'The queues tab in a static report' -Tag 'Browser' -Skip:$script:NoEdge
         $dark | Should -Not -Be $light
     }
     It 'gives the tab back to the grids when another tab opens' {
-        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users").click(), true' | Out-Null
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users and devices").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.getElementById("tab-panel-queues").hidden && !document.querySelector(".grid").hidden' 30 | Should -BeTrue
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+}
+
+Describe 'The cards of the queues in a static report' -Tag 'Browser' -Skip:$script:NoEdge {
+    BeforeAll {
+        Open-Fresh $script:ReportUrl
+        Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 120 | Should -BeTrue
+        Show-QueuesTab
+    }
+
+    It 'opens one card, the one with the highest queue' {
+        $state = Invoke-ExlJs $script:Edge @'
+(() => { const cards = [...document.querySelectorAll("#tab-panel-queues .q-server")];
+  const highest = c => { const svg = c.querySelector("svg"), m = svg && /highest ([\d,]+)/.exec(svg.getAttribute("aria-label") || ""); return m ? Number(m[1].replace(/,/g, "")) : 0; };
+  const best = cards.reduce((b, c) => highest(c) > highest(b) ? c : b, cards[0]);
+  return { open: cards.filter(c => c.open).map(c => c.firstElementChild.firstChild.textContent), best: best.firstElementChild.firstChild.textContent, count: cards.length }; })()
+'@
+        $state.count | Should -BeGreaterThan 1
+        @($state.open).Count | Should -Be 1
+        $state.open[0] | Should -BeExactly $state.best
+    }
+
+    It 'shows the chart first and folds Profiles, Peaks, Destinations and Pressure indicators, each with a summary' {
+        $state = Invoke-ExlJs $script:Edge @'
+(() => { const card = document.getElementById("qs-demo01");
+  return { open: card.open, chartFolded: !!card.querySelector("svg").closest("details.q-fold"),
+    folds: [...card.querySelectorAll("details.q-fold")].map(d => ({ id: d.id, open: d.open, title: d.querySelector(".q-ft").textContent, line: d.querySelector(".q-fs").textContent })) }; })()
+'@
+        $state.chartFolded | Should -BeFalse
+        @($state.folds | ForEach-Object id) -join ',' | Should -BeExactly 'qm-demo01,qw-demo01,qk-demo01,qd-demo01,qp-demo01'
+        @($state.folds | ForEach-Object title) -join ',' | Should -BeExactly 'Queue database (mail.que),Profiles,Peaks,Destinations,Pressure indicators'
+        @($state.folds | Where-Object open).Count | Should -Be 0
+        foreach ($fold in $state.folds) { $fold.line | Should -Not -BeNullOrEmpty -Because $fold.id }
+        ($state.folds | Where-Object id -EQ 'qd-demo01').line | Should -Match '^\d+ next hops?, \d+ failed connections?$'
+    }
+
+    It 'folds the queue database block with the size now and the free space of its volume, the one reading of a server, or that nothing was read' {
+        $summary = { param($id) Invoke-ExlJs $script:Edge "(() => { const d = document.getElementById('$id'); return d ? d.querySelector('.q-fs').textContent : null; })()" }
+        & $summary 'qm-demo01' | Should -BeExactly 'now 3.8 GB, 77 GB free of 200 GB'
+        & $summary 'qm-demo02' | Should -BeExactly 'now 300 MB'
+        & $summary 'qm-demo03' | Should -BeExactly 'No size collected yet'
+        & $summary 'qm-edge01' | Should -BeExactly 'No size collected yet'
+        (Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo01").open') | Should -BeFalse
+    }
+
+    It 'draws the size of the file and the free space of its volume as two curves, with a cursor, and says what is missing for the others' {
+        Invoke-ExlJs $script:Edge '(() => { document.getElementById("qs-demo01").open = true; document.getElementById("qm-demo01").open = true; document.getElementById("qs-demo02").open = true; document.getElementById("qm-demo02").open = true; document.getElementById("qs-demo03").open = true; document.getElementById("qm-demo03").open = true; return true; })()' | Out-Null
+        $state = Invoke-ExlJs $script:Edge @'
+(() => { const d = document.getElementById("qm-demo01");
+  return { labels: [...d.querySelectorAll("svg")].map(s => s.getAttribute("aria-label")), lines: [...d.querySelectorAll("path.q-size, path.q-room")].map(p => p.getAttribute("class")), help: d.querySelector(".q-fb > p").textContent, tab: d.querySelectorAll("svg[tabindex]").length }; })()
+'@
+        @($state.lines) | Should -Be @('q-size', 'q-room')
+        $state.labels[0] | Should -Match '^Size of mail\.que, DEMO01: from 2 GB to 3\.8 GB, '
+        $state.labels[1] | Should -Match '^Free space of its volume, DEMO01: from 80 GB to 77 GB, '
+        $state.help | Should -Match '^Size of the file at each hourly collection'
+        $state.tab | Should -Be 2
+        (Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo02").querySelectorAll("svg").length') | Should -Be 0
+        (Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo02").textContent') | Should -Match 'Only one reading so far'
+        (Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo03").textContent') | Should -Match 'Nothing was read for this server yet'
+        $keys = 'document.getElementById("qm-demo01").querySelector("svg[tabindex]").focus(), document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })), true'
+        Invoke-ExlJs $script:Edge $keys | Out-Null
+        (Invoke-ExlJs $script:Edge 'document.activeElement.parentElement.querySelector(".q-tip").textContent') | Should -Match '^\d{4}-\d\d-\d\d \d\d:\d\d\s[\d.]+ [KMGT]B$'
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-queues details.q-fold[id^=qm-]")].forEach(d => d.open = false), true' | Out-Null
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+
+    It 'says in the card of a server that it was under back pressure, as an estimate' {
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#qs-demo01 > summary .pill.warn")].map(p => p.textContent).filter(t => t.startsWith("Back pressure")).join("|")') | Should -Match '^Back pressure \d\d-\d\d \d\d:\d\d to \d\d:\d\d, estimate$'
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#qs-demo02 > summary .pill.warn")].map(p => p.textContent).filter(t => t.startsWith("Back pressure")).join("|")') | Should -BeExactly 'Back pressure: 2 periods, estimate'
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#qs-demo03 > summary .pill.warn")].filter(p => p.textContent.startsWith("Back pressure")).length') | Should -Be 0
+    }
+
+    It 'opens the card around a block that a link opens' {
+        Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues .q-server").forEach(c => c.open = false), true' | Out-Null
+        Invoke-ExlJs $script:Edge 'document.querySelector("#qs-demo03 details.q-fold").open = true, true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.getElementById("qs-demo03").open' 10 | Should -BeTrue
+        (Invoke-ExlJs $script:Edge 'document.querySelector("#qs-demo03 details.q-fold").open') | Should -BeTrue
+    }
+
+    It 'folds and unfolds a block with the keyboard' {
+        Invoke-ExlJs $script:Edge '(() => { document.getElementById("qs-demo01").open = true; document.querySelectorAll("#qs-demo01 details.q-fold").forEach(d => d.open = false); const s = document.querySelector("#qk-demo01 > summary"); s.focus(); return document.activeElement === s; })()' | Out-Null
+        $send = {
+            param([string]$Key, [string]$Code, [int]$VirtualKey, [string]$Text)
+            [void](Invoke-ExlCdp $script:Edge 'Input.dispatchKeyEvent' @{ type = 'keyDown'; key = $Key; code = $Code; windowsVirtualKeyCode = $VirtualKey; text = $Text })
+            [void](Invoke-ExlCdp $script:Edge 'Input.dispatchKeyEvent' @{ type = 'keyUp'; key = $Key; code = $Code; windowsVirtualKeyCode = $VirtualKey })
+        }
+        & $send 'Enter' 'Enter' 13 "`r"
+        Wait-ExlJs $script:Edge 'document.getElementById("qk-demo01").open' 10 | Should -BeTrue
+        & $send ' ' 'Space' 32 ' '
+        Wait-ExlJs $script:Edge '!document.getElementById("qk-demo01").open' 10 | Should -BeTrue
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+
+    It 'opens the messages of the hour of a peak, with the hour and the server as filters' {
+        Invoke-ExlJs $script:Edge '(() => { const c = document.getElementById("qs-demo01"); c.open = true; document.getElementById("qk-demo01").open = true; return true; })()' | Out-Null
+        $rows = Invoke-ExlJs $script:Edge 'document.querySelectorAll("#qk-demo01 tr.q-click").length'
+        $rows | Should -BeGreaterThan 0
+        (Invoke-ExlJs $script:Edge 'document.querySelector("#qk-demo01 tr.q-click td:first-child button.q-link").textContent') | Should -Match '^\d{4}-\d\d-\d\d \d\d:\d\d$'
+        Invoke-ExlJs $script:Edge 'document.querySelector("#qk-demo01 tr.q-click").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelector("#tabs button.active")?.firstChild.textContent === "Messages"' 30 | Should -BeTrue
+        $chips = Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#xchips .server-chip")].map(c => c.firstChild.textContent)'
+        @($chips).Count | Should -Be 2
+        $chips[0] | Should -Match '^Hour \d{4}-\d\d-\d\d \d\d:\d\d$'
+        $chips[1] | Should -BeExactly 'Server DEMO01'
         @(Get-PageFaults).Count | Should -Be 0
     }
 }
 
 Describe 'The queues tab in the portal' -Tag 'Browser' -Skip:$script:NoEdge {
     BeforeAll {
-        Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&$script:Days"
+        Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&tab=sessions&$script:Days"
         Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 120 | Should -BeTrue
         Open-QueuesTab
     }
     It 'draws the same tab from the description of the portal, with no violation' {
         (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues .q-server").length') | Should -BeGreaterOrEqual 3
         (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues .q-server")[0].querySelectorAll("svg").length') | Should -BeGreaterOrEqual 3
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+    It 'draws the block of the queue database from /api/queues/database, in the portal too' {
+        (Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo01").querySelector(".q-fs").textContent') | Should -BeExactly 'now 3.8 GB, 77 GB free of 200 GB'
+        (Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo03").querySelector(".q-fs").textContent') | Should -BeExactly 'No size collected yet'
+        Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo01").open = true, true' | Out-Null
+        (Invoke-ExlJs $script:Edge 'document.getElementById("qm-demo01").querySelectorAll("path.q-size, path.q-room").length') | Should -Be 2
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+    It 'opens the card of the server of the scope, and no other' {
+        Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&view=mail&tab=queues&server=DEMO03&$script:Days"
+        Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues .q-server").length > 0' 120 | Should -BeTrue
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-queues .q-server")].filter(c => c.open).map(c => c.id).join(",")') | Should -BeExactly 'qs-demo03'
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+    It 'opens the messages of the hour of a peak on its server in the portal' {
+        Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&tab=sessions&$script:Days"
+        Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 120 | Should -BeTrue
+        Open-QueuesTab
+        Invoke-ExlJs $script:Edge 'document.querySelector("#tab-panel-queues .q-fold[id^=qk-] > summary").click(), true' | Out-Null
+        Invoke-ExlJs $script:Edge 'document.querySelector("#tab-panel-queues .q-fold[id^=qk-] tr.q-click").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelector("#tabs button.active")?.firstChild.textContent === "Messages"' 60 | Should -BeTrue
+        (Invoke-ExlJs $script:Edge 'document.getElementById("xchips").textContent') | Should -Match '^Hour \d{4}-\d\d-\d\d \d\d:\d\d.*Server DEMO0\d'
+        @(Get-PageFaults).Count | Should -Be 0
+    }
+    It 'opens the destinations of a server from a line of mail sent in the mail statistics, though the queues were not opened before' {
+        Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&tab=mailstats&$script:Days"
+        Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-mailstats .ms-tile").length === 6' 120 | Should -BeTrue
+        Invoke-ExlJs $script:Edge 'document.querySelector("#ms-connectors > summary").click(), true' | Out-Null
+        $server = Invoke-ExlJs $script:Edge '(() => { const r = [...document.querySelectorAll("#ms-connectors table.ms-table tr.ms-click")].find(x => x.cells[2].textContent === "Send"); if (!r) return null; const name = r.cells[0].textContent; r.click(); return name; })()'
+        $server | Should -Not -BeNullOrEmpty
+        $id = "qd-$($server.ToLowerInvariant())"
+        Wait-ExlJs $script:Edge "(() => { const d = document.getElementById('$id'); return !!d && d.open && d.closest('.q-server').open; })()" 60 | Should -BeTrue
+        (Invoke-ExlJs $script:Edge 'document.querySelector("#tabs button.active")?.firstChild.textContent') | Should -Be 'Queues over time'
         @(Get-PageFaults).Count | Should -Be 0
     }
 }
@@ -162,7 +315,7 @@ Describe 'The axes of the queue charts' -Tag 'Browser' -Skip:$script:NoEdge {
     }
     Context 'in the portal, over one day' {
         BeforeAll {
-            Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&$($script:Days -replace 'days=3', 'days=1')"
+            Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&tab=sessions&$($script:Days -replace 'days=3', 'days=1')"
             Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 120 | Should -BeTrue
             Open-QueuesTab
             $script:OneDay = & $script:ReadAxes 'time'
@@ -185,7 +338,7 @@ Describe 'The axes of the queue charts' -Tag 'Browser' -Skip:$script:NoEdge {
     }
     Context 'in the portal, over three days' {
         BeforeAll {
-            Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&$script:Days"
+            Open-Fresh "$($script:Portal.Url)/#token=$($script:Portal.Token)&tab=sessions&$script:Days"
             Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 120 | Should -BeTrue
             Open-QueuesTab
             $script:ThreeDays = & $script:ReadAxes 'time'

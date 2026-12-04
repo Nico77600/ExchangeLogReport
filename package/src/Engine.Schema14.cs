@@ -31,7 +31,7 @@ namespace ExchangeLogReport
     /// <summary>The plan of a pending upgrade, read without changing anything (the announcement of the host is built from it).</summary>
     public sealed class UpgradePlan
     {
-        public int From, To;                 // 13 -> 14 (or an older source)
+        public int From, To;                 // 14 -> 15 (or an older source)
         public long DatabaseBytes, Messages; // size of the file; message_rollup rows to reconcile
         public long EstimatedSeconds;        // from Messages and the measured rate of the reconciliation
         public string[] Changes;             // one plain sentence per change
@@ -176,8 +176,8 @@ namespace ExchangeLogReport
 
         /// <summary>
         /// What the next writable open of this database would do, read without changing anything (a read-only open, like RequiresUpgrade); null when
-        /// the database does not exist or is current. A database of schema 14 whose recomputation was interrupted gives a plan from 14 to 14. A newer
-        /// schema is refused with the message of the open.
+        /// the database does not exist or is current. A database whose recomputation of the schema-14 upgrade was interrupted gives a plan that
+        /// finishes it (from 15 to 15 when the schema is current). A newer schema is refused with the message of the open.
         /// </summary>
         public static UpgradePlan PendingUpgrade(string path)
         {
@@ -186,20 +186,24 @@ namespace ExchangeLogReport
             using (var s = new Store(path, true, null, false))
             {
                 int from = s.StoredSchemaVersion();
-                bool recompute = !s.UpgradePending && from == to && s.Schema14RecomputePending(null);
-                if (!s.UpgradePending && !recompute) return null;
+                bool recompute = from >= 14 && s.Schema14RecomputePending(null);
+                bool defers = from >= 15 && s.DefersBackfillPending(null);
+                if (!s.UpgradePending && !recompute && !defers) return null;
                 var plan = new UpgradePlan { From = from, To = to };
                 foreach (string suffix in new[] { "", "-wal" })
                 {
                     var f = new FileInfo(path + suffix);
                     if (f.Exists) plan.DatabaseBytes += f.Length;
                 }
-                plan.Messages = recompute ? s.CountRows("message_rollup_dirty") : s.CountRows(s.HasTable("message_rollup") ? "message_rollup" : "message_event");
+                plan.Messages = recompute ? s.CountRows("message_rollup_dirty") : from >= 14 ? 0 : s.CountRows(s.HasTable("message_rollup") ? "message_rollup" : "message_event");
                 plan.EstimatedSeconds = plan.Messages / Schema14KeysPerSecond + 1;
+                if (from < 15 || defers) plan.EstimatedSeconds += s.CountRows("message_event") / DefersEventsPerSecond;
                 var changes = new List<string>();
                 if (recompute)
                     changes.Add("Finishes the recomputation of the message results that an earlier start did not complete (" + plan.Messages.ToString(CultureInfo.InvariantCulture) + " messages left).");
-                else
+                if (defers)
+                    changes.Add("Finishes counting the deferrals of the stored messages, and putting their events in order, that an earlier start did not complete.");
+                if (from < 14)
                 {
                     if (from < 13) changes.Add("Brings the database from schema " + from.ToString(CultureInfo.InvariantCulture) + " to schema 13 first (message rollups, SMTP clients, mail flow per hour).");
                     changes.Add("Adds the hourly counters of the SMTP connections, counted from the upgrade on.");
@@ -210,7 +214,12 @@ namespace ExchangeLogReport
                     changes.Add("Adds the transport queue and connectivity history tables.");
                     changes.Add("Adds the tables of the dated Discover snapshots.");
                     changes.Add("Adds the two tables of the integrity ledger, which starts at the first collection.");
-                    changes.Add("A database of schema 14 cannot be opened by version 3.1 or older.");
+                }
+                if (from < 15)
+                {
+                    changes.Add("Adds the tables of the sizes, of the performance counters, of the client requests per hour and of the profile of each server, empty until they are collected.");
+                    changes.Add("Adds the count of the deferrals to the stored messages and counts it for the stored events, one hour of events at a time; only the messages that were deferred are written; computes again the messages that have two events at the same millisecond that were stored in another order than the one the reports give; the portal says the statistics are being counted until it is done.");
+                    changes.Add("A database of schema 15 cannot be opened by version 3.2 or older.");
                 }
                 plan.Changes = changes.ToArray();
                 return plan;

@@ -10,6 +10,14 @@
       change a file at the instant between the check and the use.
     The record is the file named by $env:EXL_TEST_COUNTER: one line per signature check ("signature|<file>").
 #>
+function Add-EngineFilePlaceholder {
+    <# The engine assembly and its record as the verifier needs them to exist: the same bytes every time, so that the hashes of a manifest written earlier still match. #>
+    param([Parameter(Mandatory)][string]$Package)
+    $engine = Join-Path $Package 'engine'
+    [void][IO.Directory]::CreateDirectory($engine)
+    [IO.File]::WriteAllBytes((Join-Path $engine 'ExchangeLogReport.Engine.dll'), [byte[]](77, 90, 1, 2, 3, 4, 5, 6))
+    [IO.File]::WriteAllText((Join-Path $engine 'ExchangeLogReport.Engine.json'), "{}`n")
+}
 function New-StubbedPackage {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$Destination, [string]$PackageFolder = 'package', [string]$ProductRoot = $RepoRoot)
@@ -58,7 +66,7 @@ function Get-ExlTestSignature {
 }
 
 "@
-    foreach ($relative in 'ExchangeLogReport.psm1', 'Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1') {
+    foreach ($relative in 'ExchangeLogReport.psm1', 'Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'Start-Setup.ps1') {
         $path = Join-Path $Destination $relative
         $text = [IO.File]::ReadAllText($path)
         $replaced = $text.Replace('Microsoft.PowerShell.Security\Get-AuthenticodeSignature', 'Get-ExlTestSignature')
@@ -66,6 +74,10 @@ function Get-ExlTestSignature {
         if ($replaced -ceq $text -or $at -lt 0) { throw "The signature check was not found in $relative." }
         [IO.File]::WriteAllText($path, $replaced.Insert($at, $function.Replace("`r`n", "`n").Replace("`n", "`r`n")), [Text.UTF8Encoding]::new($false))
     }
+    # The manifest lists the engine assembly and its record, which the repository never holds: they exist while the manifest is written and are gone after it,
+    # as in a source tree that carries the committed manifest.
+    Add-EngineFilePlaceholder -Package $Destination
     [void](Write-Manifest $Destination)
+    Remove-Item -LiteralPath (Join-Path $Destination 'engine') -Recurse -Force
     $Destination
 }

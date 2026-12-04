@@ -596,7 +596,7 @@ Describe 'Announcement of the upgrade of the database' {
         $seed = Open-ExlStore -Settings $settings
         try { $seed.Exec("UPDATE metadata SET value = '13' WHERE key = 'schema_version';") } finally { $seed.Dispose() }
         $out = & $script:Module { param($p) Write-ExlUpgradeAnnouncement -Path $p 6>&1 } $path | Out-String
-        $out | Should -Match 'The database is upgraded from schema 13 to 14 before this run goes on'
+        $out | Should -Match 'The database is upgraded from schema 13 to 15 before this run goes on'
     }
 }
 
@@ -630,6 +630,40 @@ Describe 'Directory snapshot of -Mode Discover' {
         Test-Path -LiteralPath (Join-Path $script:Snapshots 'ExchangeLogReport.directory.old.json') | Should -BeTrue
     }
 
+    It 'writes the file when a scanner holds its work file for a moment' {
+        if (-not ('ElrTest.TimedHold' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FileHold.cs'))) }
+        $folder = Join-Path $TestDrive 'snapshots-held'
+        [void][IO.Directory]::CreateDirectory($folder)
+        $path = Join-Path $folder 'ExchangeLogReport.directory.20261121T100005Z.json'
+        [IO.File]::WriteAllText($path + '.tmp', '')
+        $hold = [ElrTest.TimedHold]::new($path + '.tmp', 300)
+        try {
+            $written = & $script:Module { param($f, $j) Save-ExlDirectorySnapshot -Folder $f -Json $j -Now ([datetime]::new(2026, 11, 21, 10, 0, 5, [DateTimeKind]::Utc)) } $folder $script:Directory
+            $hold.Released | Should -BeTrue
+        } finally { $hold.Dispose() }
+        $written | Should -BeExactly $path
+        [IO.File]::ReadAllText($path) | Should -BeExactly $script:Directory
+        Test-Path -LiteralPath ($path + '.tmp') | Should -BeFalse
+    }
+
+    It 'raises the error of the system and writes no file when a scanner holds the work file longer than the wait' {
+        if (-not ('ElrTest.TimedHold' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FileHold.cs'))) }
+        $folder = Join-Path $TestDrive 'snapshots-held-long'
+        [void][IO.Directory]::CreateDirectory($folder)
+        $path = Join-Path $folder 'ExchangeLogReport.directory.20261121T100005Z.json'
+        [IO.File]::WriteAllText($path + '.tmp', '')
+        $hold = [ElrTest.TimedHold]::new($path + '.tmp', 6000)
+        $failure = $null
+        try {
+            try { [void](& $script:Module { param($f, $j) Save-ExlDirectorySnapshot -Folder $f -Json $j -Now ([datetime]::new(2026, 11, 21, 10, 0, 5, [DateTimeKind]::Utc)) } $folder $script:Directory) } catch { $failure = $_.Exception }
+            $hold.Released | Should -BeFalse
+        } finally { $hold.Dispose() }
+        $failure | Should -Not -BeNullOrEmpty
+        $cause = $failure; while ($cause.InnerException) { $cause = $cause.InnerException }
+        $cause | Should -BeOfType ([IO.IOException])
+        ($cause.HResult -band 0xFFFF) | Should -BeIn @(5, 32)
+        Test-Path -LiteralPath $path | Should -BeFalse
+    }
     It 'refuses what is not a JSON object, and writes no file for it' {
         $folder = Join-Path $TestDrive 'snapshots-refused'
         foreach ($bad in '[]', 'null', '"text"', '') {
@@ -643,5 +677,212 @@ Describe 'Directory snapshot of -Mode Discover' {
         (& $script:Module { param($j) Get-ExlJsonPropertyText -Json $j -Name 'Directory' } $json) | Should -BeExactly '{ "takenUtc": "2026-11-19T10:00:00Z", "n": 1.50, "s": "\u00e9" }'
         (& $script:Module { param($j) Get-ExlJsonPropertyText -Json $j -Name 'Directory' } '{ "Servers": [] }') | Should -BeNullOrEmpty
         (& $script:Module { param($j) Get-ExlJsonPropertyText -Json $j -Name 'Directory' } '[1]') | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Settings of a configuration of 3.2' {
+    BeforeEach { Set-FrenchCulture }
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'support\ConfigurationParity.ps1')
+        $script:ParityDirectory = Join-Path $TestDrive 'parity'
+        $script:ParityCases = @(New-ParityCase -Directory $script:ParityDirectory -PackageRoot $script:Root -FixtureRoot (Join-Path $PSScriptRoot 'fixtures'))
+        $script:ParityGolden = Get-ParityGolden -Path (Join-Path $PSScriptRoot 'fixtures\F3\Settings.3.2.0.golden.txt')
+        # What a console does: the data in memory, the file written by -Mode Discover named beside it, no more.
+        $script:ThroughData = {
+            param($Case)
+            $data = Import-PowerShellDataFile -LiteralPath $Case.Path
+            ConvertTo-ExlSettings -Data $data -Root $script:Root -Path $Case.Path -PathsFile (Join-Path (Split-Path $Case.Path -Parent) 'ExchangeLogReport.paths.psd1')
+        }
+    }
+
+    It 'has a golden text for every case, and a case for every golden text' {
+        @($script:ParityCases.Name | Sort-Object) | Should -Be @($script:ParityGolden.Keys | Sort-Object)
+    }
+
+    It 'gives the settings, the sources of each server or the exact error that 3.2 gave (<_>)' -ForEach @(
+        'delivered', 'released-3.1.0', 'minimal', 'inverted-sources', 'edge-and-paths', 'sources-case', 'every-block', 'identity-map', 'discovered',
+        'missing-file', 'error-not-data', 'error-sections', 'error-no-servers', 'error-many', 'error-blocks', 'error-identity-map', 'error-identity-entries', 'error-paths-file'
+    ) {
+        $case = @($script:ParityCases | Where-Object Name -eq $_)[0]
+        $lines = @(Get-ParityLine -Case $case -PackageRoot $script:Root -Directory $script:ParityDirectory)
+        $lines | Should -Be @($script:ParityGolden[$_])
+    }
+
+    It 'gives the same through ConvertTo-ExlSettings on the data of the file (<_>)' -ForEach @(
+        'delivered', 'released-3.1.0', 'minimal', 'inverted-sources', 'edge-and-paths', 'sources-case', 'every-block', 'identity-map', 'discovered',
+        'error-sections', 'error-no-servers', 'error-many', 'error-blocks', 'error-identity-map', 'error-identity-entries', 'error-paths-file'
+    ) {
+        $case = @($script:ParityCases | Where-Object Name -eq $_)[0]
+        $lines = @(Get-ParityLine -Case $case -PackageRoot $script:Root -Directory $script:ParityDirectory -Load $script:ThroughData)
+        $lines | Should -Be @($script:ParityGolden[$_])
+    }
+}
+
+Describe 'Configuration checked in memory' {
+    BeforeEach { Set-FrenchCulture }
+    BeforeAll {
+        $script:Shape = { param($Servers = @(@{ Name = 'EXCH01' })) @{ Servers = @($Servers); Sources = @{}; Noise = @{}; Collection = @{}; Storage = @{}; Report = @{}; Logging = @{} } }
+    }
+
+    It 'checks a configuration that has no file, with the defaults of the validator' {
+        $s = ConvertTo-ExlSettings -Data (& $script:Shape) -Root $script:Root
+        $s.ConfigPath | Should -BeExactly ''
+        $s.PathsFile | Should -BeNullOrEmpty
+        $s.Discovery | Should -BeNullOrEmpty
+        $s.Servers.Count | Should -Be 1
+        $s.Servers[0].Name | Should -BeExactly 'EXCH01'
+        $s.Storage.RetentionDays | Should -Be 60
+        $s.Storage.DatabasePath | Should -BeExactly (Join-Path $script:Root 'data\ExchangeLogReport.sqlite')
+        $s.Sources.EwsBackEnd | Should -BeExactly 'Auto'
+        $s.Warnings.Count | Should -Be 0
+    }
+
+    It 'gives the same settings for the same data whether it came from a file or not, but for the names of the files' {
+        $path = New-TestConfig 'inmemory' -Sources 'PopImap = $true; TransportRoles = @(''Hub'')' -Storage 'RetentionDays = 90'
+        $fromFile = Import-ExlConfiguration -Path $path -Root $script:Root
+        $inMemory = ConvertTo-ExlSettings -Data (Import-PowerShellDataFile -LiteralPath $path) -Root $script:Root
+        foreach ($key in 'Servers', 'Sources', 'Noise', 'Collection', 'Storage', 'Report', 'Logging', 'Mail', 'Security', 'Health', 'Warnings') {
+            (ConvertTo-Json $inMemory[$key] -Depth 12 -Compress) | Should -BeExactly (ConvertTo-Json $fromFile[$key] -Depth 12 -Compress) -Because $key
+        }
+    }
+
+    It 'reports every problem at once, without a file name, in the same words as the file' {
+        $data = & $script:Shape
+        $data.Storage = @{ RetentionDays = 0 }
+        $data.Sources = @{ HttpProxy = 'yes'; EwsBackEnd = 'Sometimes' }
+        $message = try { [void](ConvertTo-ExlSettings -Data $data -Root $script:Root); '' } catch { $_.Exception.Message }
+        $message | Should -Match '^Invalid configuration:\r?\n - '
+        $message | Should -Match 'Sources\.HttpProxy must be \$true or \$false \(current value: ''yes''\)\.'
+        $message | Should -Match 'Sources\.EwsBackEnd must be one of: Auto, Never'
+        $message | Should -Match 'Storage\.RetentionDays must be a whole number between 1 and 3650'
+        $named = try { [void](ConvertTo-ExlSettings -Data $data -Root $script:Root -Path 'C:\x\y.psd1'); '' } catch { $_.Exception.Message }
+        $named | Should -Match '^Invalid configuration \(C:\\x\\y\.psd1\):'
+    }
+
+    It 'refuses data without the sections, and an empty configuration, as the file does' {
+        $message = try { [void](ConvertTo-ExlSettings -Data @{} -Root $script:Root); '' } catch { $_.Exception.Message }
+        $message | Should -Match "Section 'Sources' is missing\."
+        $message | Should -Match "Section 'Servers' must list at least one Exchange server\."
+    }
+
+    It 'does not change the data it checks' {
+        $data = & $script:Shape @{ Name = 'exch01'; Role = 'edge' }
+        $data.Sources = @{ TransportRoles = @('hub'); EwsBackEnd = 'never'; PopImap = $true }
+        $data.Collection = @{ DeferRollups = 'auto'; InternalDomains = @('@contoso.test') }
+        $before = [Management.Automation.PSSerializer]::Serialize($data, 8)
+        [void](ConvertTo-ExlSettings -Data $data -Root $script:Root)
+        [Management.Automation.PSSerializer]::Serialize($data, 8) | Should -BeExactly $before
+    }
+
+    It 'gives each call its own default list of transport services' {
+        $first = ConvertTo-ExlSettings -Data (& $script:Shape) -Root $script:Root
+        $first.Sources.TransportRoles[0] = 'Changed'
+        (ConvertTo-ExlSettings -Data (& $script:Shape) -Root $script:Root).Sources.TransportRoles | Should -Be @('FrontEnd', 'Hub', 'Mailbox')
+        (Get-ExlSourceCatalogue | Where-Object Key -eq 'TransportRoles').Default | Should -Be @('FrontEnd', 'Hub', 'Mailbox')
+    }
+}
+
+Describe 'Catalogue of sources' {
+    BeforeEach { Set-FrenchCulture }
+    BeforeAll {
+        $script:Catalogue = @(Get-ExlSourceCatalogue)
+        $script:KindsOf = { param($Sources) @($Sources | ForEach-Object { $_.Kind } | Select-Object -Unique | Sort-Object) }
+    }
+
+    It 'lists the keys of the Sources block in the order of the file and of the settings' {
+        $delivered = Import-ExlConfiguration -Path $script:Delivered -Root $script:Root
+        @($script:Catalogue.Key) | Should -Be @($delivered.Sources.Keys)
+        @($script:Catalogue.Key | Select-Object -Unique).Count | Should -Be $script:Catalogue.Count
+    }
+
+    It 'describes each source: label, what it feeds, a function of the server, a type and a default' {
+        foreach ($row in $script:Catalogue) {
+            $row.Label | Should -Not -BeNullOrEmpty -Because $row.Key
+            $row.Feeds | Should -Not -BeNullOrEmpty -Because $row.Key
+            $row.Function | Should -BeIn 'Transport', 'ClientAccess', 'Both' -Because $row.Key
+            $row.Type | Should -BeIn 'Switch', 'Choice', 'List', 'Text' -Because $row.Key
+            $row.Entry | Should -BeIn 'Source', 'Option' -Because $row.Key
+            if ($row.Entry -eq 'Option') { @($script:Catalogue.Key) | Should -Contain $row.Of -Because $row.Key }
+            if ($row.Type -eq 'Switch') { $row.Default | Should -BeOfType [bool] -Because $row.Key }
+            if ($row.Type -in 'Choice', 'List') { $row.Allowed.Count | Should -BeGreaterThan 0 -Because $row.Key }
+        }
+    }
+
+    It 'gives each key the default that the validator gives it' {
+        $s = Import-ExlConfiguration -Path (New-TestConfig 'catalogue-defaults') -Root $script:Root
+        foreach ($row in $script:Catalogue) { $s.Sources[$row.Key] | Should -Be $row.Default -Because $row.Key }
+    }
+
+    It 'holds the three lists of kinds that 3.2 wrote by hand' {
+        & $script:Module { @($script:AlwaysActiveKinds | Sort-Object) } | Should -Be @('EasBackEnd', 'HttpProxy', 'Iis')
+        & $script:Module { @($script:OptionalKinds | Sort-Object) } | Should -Be @('Connectivity', 'EwsBackEnd', 'Imap4', 'MapiBackEnd', 'PerfLog', 'Pop3', 'QueueLog', 'SmtpReceive', 'SmtpSend')
+        & $script:Module { @($script:AdditionalKinds | Sort-Object) } | Should -Be @('Connectivity', 'EwsBackEnd', 'PerfLog', 'QueueLog')
+    }
+
+    It 'names the kinds of a mailbox server with every source on, and no other' {
+        $on = Import-ExlConfiguration -Path (New-TestConfig 'catalogue-on' -Sources 'PopImap = $true; PerformanceLog = $true') -Root $script:Root
+        $listed = & $script:KindsOf (Get-ExlSources $on.Servers[0] $on)
+        $listed | Should -Be @($script:Catalogue.Kinds | Where-Object { $_ } | Sort-Object)
+    }
+
+    It 'takes out of the sources of a server exactly the kinds of the key that is switched off (<_>)' -ForEach @(
+        'HttpProxy', 'IisFrontEnd', 'SmtpReceive', 'SmtpSend', 'MessageTracking', 'MapiBackEnd', 'EasBackEnd', 'QueueLog', 'ConnectivityLog', 'EwsBackEnd'
+    ) {
+        $key = $_
+        $row = $script:Catalogue | Where-Object Key -eq $key
+        $off = if ($row.Type -eq 'Choice') { "$key = 'Never'" } else { "$key = `$false" }
+        $all = Import-ExlConfiguration -Path (New-TestConfig "catalogue-all-$key" -Sources 'PopImap = $true; PerformanceLog = $true') -Root $script:Root
+        $some = Import-ExlConfiguration -Path (New-TestConfig "catalogue-off-$key" -Sources "PopImap = `$true; PerformanceLog = `$true; $off") -Root $script:Root
+        $withAll = & $script:KindsOf (Get-ExlSources $all.Servers[0] $all)
+        $without = & $script:KindsOf (Get-ExlSources $some.Servers[0] $some)
+        @($withAll | Where-Object { $_ -notin $without }) | Should -Be @($row.Kinds | Sort-Object)
+        @($without | Where-Object { $_ -notin $withAll }).Count | Should -Be 0
+    }
+
+    It 'switches Imap4 and Pop3 together, and the performance log alone' {
+        (Get-ExlSourceCatalogue | Where-Object Key -eq 'PopImap').Kinds | Should -Be @('Imap4', 'Pop3')
+        (Get-ExlSourceCatalogue | Where-Object Key -eq 'PerformanceLog').Kinds | Should -Be @('PerfLog')
+    }
+
+    It 'keeps the performance logs in the catalogue, not shown by the console, and no other source out of it' {
+        $hidden = @($script:Catalogue | Where-Object { -not $_.Console } | ForEach-Object Key)
+        $hidden | Should -Be @('TransportRoles', 'IisSite', 'IisBackEndSite', 'PerformanceLog', 'PerformanceCounterDatabases')
+        $blg = $script:Catalogue | Where-Object Key -eq 'PerformanceLog'
+        $blg.Entry | Should -Be 'Source'
+        $blg.Default | Should -BeFalse
+    }
+
+    It 'registers the performance counters: a source of both functions, off by default and with no kind of its own, and the switch of the databases, on, under it' {
+        $counters = $script:Catalogue | Where-Object Key -eq 'PerformanceCounters'
+        $counters.Entry | Should -Be 'Source'
+        $counters.Function | Should -Be 'Both'
+        $counters.Default | Should -BeFalse
+        @($counters.Kinds).Count | Should -Be 0
+        $counters.Console | Should -BeTrue
+        $databases = $script:Catalogue | Where-Object Key -eq 'PerformanceCounterDatabases'
+        $databases.Entry | Should -Be 'Option'
+        $databases.Of | Should -Be 'PerformanceCounters'
+        $databases.Function | Should -Be 'Both'
+        $databases.Default | Should -BeTrue
+        $settings = Import-ExlConfiguration -Path (New-TestConfig 'counters-on' -Sources 'PerformanceCounters = $true; PerformanceCounterDatabases = $false') -Root $script:Root
+        $settings.Sources.PerformanceCounters | Should -BeTrue
+        $settings.Sources.PerformanceCounterDatabases | Should -BeFalse
+        # no folder of the logs: the files of the counters are read by their own stage, never planned with the logs
+        @(Get-ExlSources $settings.Servers[0] $settings | Where-Object { $_.Kind -like '*Counter*' }).Count | Should -Be 0
+        $err = { Import-ExlConfiguration -Path (New-TestConfig 'counters-bad' -Sources "PerformanceCounters = 'yes'") -Root $script:Root } | Should -Throw -PassThru
+        $err | Out-String | Should -Match 'Sources.PerformanceCounters must be \$true or \$false'
+    }
+
+    It 'places the logs on the function of the server that reads them' {
+        $function = @{}
+        foreach ($row in $script:Catalogue) { $function[$row.Key] = $row.Function }
+        foreach ($key in 'SmtpReceive', 'SmtpSend', 'MessageTracking', 'QueueLog', 'ConnectivityLog') { $function[$key] | Should -Be 'Transport' -Because $key }
+        foreach ($key in 'HttpProxy', 'IisFrontEnd', 'MapiBackEnd', 'EasBackEnd', 'EwsBackEnd', 'PopImap') { $function[$key] | Should -Be 'ClientAccess' -Because $key }
+    }
+
+    It 'is exported with ConvertTo-ExlSettings' {
+        $exported = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Root 'ExchangeLogReport.psd1')).FunctionsToExport
+        $exported | Should -Contain 'ConvertTo-ExlSettings'
+        $exported | Should -Contain 'Get-ExlSourceCatalogue'
     }
 }

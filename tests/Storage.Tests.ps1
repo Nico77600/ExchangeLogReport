@@ -86,7 +86,11 @@ INSERT INTO source_file(id,server,kind,path,offset,size,file_key,fields_id) VALU
             Remove-Item Env:\EXCHANGELOGREPORT_STORAGE_VERIFICATION_POINT -ErrorAction SilentlyContinue
             Remove-Item Env:\EXL_STORAGE_ARGS -ErrorAction SilentlyContinue
         }
-        if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw 'Storage CLI timed out.' }
+        if (-not $p.WaitForExit(60000)) {
+            $cpu = try { $p.TotalProcessorTime.TotalSeconds } catch { -1 }
+            Stop-Process -Id $p.Id -Force
+            throw ('Storage CLI timed out after 60 s with {0:N1} s of processor time.' -f $cpu)
+        }
         $text = Get-Content -LiteralPath $stdout -Raw
         $errorText = Get-Content -LiteralPath $stderr -Raw
         [pscustomobject]@{ Code = $p.ExitCode; Text = $text; Error = $errorText; Json = $(if ($text) { $text | ConvertFrom-Json }) }
@@ -141,7 +145,7 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
         $r = Invoke-Storage @('--storage-audit', '--database', $source, '--output', $output)
         $r.Code | Should -Be 0 -Because $r.Error
         $r.Json.sqliteVersion | Should -Be '3.54.1'
-        $r.Json.nativeSqliteVersion | Should -Be '3.54.0'
+        $r.Json.nativeSqliteVersion | Should -Be '3.54.1'
         $r.Json.dbstatAvailable | Should -BeTrue
         $r.Json.objects.name | Should -Contain 'message_event'
         $r.Json.objects.name | Should -Contain 'ix_msg_flow'
@@ -219,7 +223,7 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
         $r = Invoke-Storage @('--storage-copy', '--database', $source, '--destination', $dest, '--confirm-copy', '--migrate', '--vacuum', '--output', (Join-Path $work 'long-copy.json'))
         $r.Code | Should -Be 0 -Because $r.Error
         $r.Json.success | Should -BeTrue
-        $r.Json.after.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
         $r.Json.phases.stage | Should -Contain 'vacuumIntoSibling'
         @(Get-ChildItem -LiteralPath $deep -Force | ForEach-Object Name) -join ',' | Should -BeExactly 'long-copy.sqlite'
         (Get-FileHash -LiteralPath $source).Hash | Should -Be $sourceHash
@@ -248,7 +252,7 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
         $output = Join-Path $work 'optimized.json'
         $r = Invoke-Storage @('--storage-copy', '--database', $source, '--destination', $dest, '--confirm-copy', '--migrate', '--repack', '--vacuum', '--output', $output)
         $r.Code | Should -Be 0 -Because $r.Error
-        $r.Json.after.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
         $r.Json.verification.smtpClients.applicable | Should -BeTrue
         (Read-Scalar $dest "SELECT count(*) FROM pragma_table_info('smtp_transaction') WHERE name='client_id';") | Should -Be 1
         (Read-Scalar $dest "SELECT count(*) FROM sqlite_schema WHERE name='ix_smtp_latest';") | Should -Be 0
@@ -307,7 +311,7 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
         $dest = Join-Path $work 'hash-only.sqlite'
         $r = Invoke-Storage @('--storage-copy', '--database', $source, '--destination', $dest, '--confirm-copy', '--migrate', '--output', (Join-Path $work 'hash-only.json'))
         $r.Code | Should -Be 0 -Because $r.Error
-        $r.Json.after.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
         $r.Json.actions.repack | Should -BeFalse
         $r.Json.actions.vacuum | Should -BeFalse
         $r.Json.measurements.stage | Should -Contain 'afterMigration'
@@ -321,7 +325,7 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
         $r = Invoke-Storage @('--storage-copy', '--database', $source7, '--destination', $dest, '--confirm-copy', '--migrate')
         $r.Code | Should -Be 0 -Because $r.Error
         $r.Json.before.schemaVersion | Should -Be '7'
-        $r.Json.after.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
         $r.Json.verification.derivedRollups.validated | Should -BeTrue
         $r.Json.verification.exclusions | Should -Contain 'metadata.schema_version'
         $r.Json.verification.exclusions | Should -Not -Contain 'metadata.message_hash_algorithm'
@@ -370,8 +374,8 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
             $r = Invoke-Storage $arguments
             $r.Code | Should -Be 0 -Because $r.Error
             $r.Json.before.schemaVersion | Should -Be '8'
-            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '8' } else { '14' })
-            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '8' } else { '14' })
+            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '8' } else { '15' })
+            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '8' } else { '15' })
             $r.Json.verification.derivedRollups.validated | Should -BeTrue
             $r.Json.verification.derivedRollups.baselineTablesPreserved | Should -BeTrue
             @($r.Json.verification.derivedRollups.newlyAddedTables).Count | Should -Be 0
@@ -419,8 +423,8 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
             $r = Invoke-Storage $arguments
             $r.Code | Should -Be 0 -Because $r.Error
             $r.Json.before.schemaVersion | Should -Be '9'
-            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '9' } else { '14' })
-            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '9' } else { '14' })
+            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '9' } else { '15' })
+            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '9' } else { '15' })
             $r.Json.verification.derivedRollups.validated | Should -BeTrue
             $r.Json.verification.derivedRollups.baselineTablesPreserved | Should -BeTrue
             @($r.Json.verification.derivedRollups.newlyAddedTables).Count | Should -Be 0
@@ -471,8 +475,8 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
             $r = Invoke-Storage $arguments
             $r.Code | Should -Be 0 -Because $r.Error
             $r.Json.before.schemaVersion | Should -Be '10'
-            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '10' } else { '14' })
-            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '10' } else { '14' })
+            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '10' } else { '15' })
+            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '10' } else { '15' })
             $r.Json.verification.derivedRollups.validated | Should -BeTrue
             $r.Json.verification.smtpClients.applicable | Should -Be ($mode -ne 'plain')
             @($r.Json.verification.derivedRollups.newlyAddedTables).Count | Should -Be 0
@@ -518,8 +522,8 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
             $r = Invoke-Storage $arguments
             $r.Code | Should -Be 0 -Because $r.Error
             $r.Json.before.schemaVersion | Should -Be '11'
-            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '11' } else { '14' })
-            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '11' } else { '14' })
+            $r.Json.after.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '11' } else { '15' })
+            $r.Json.verification.derivedRollups.schemaVersion | Should -Be $(if ($mode -eq 'plain') { '11' } else { '15' })
             $r.Json.verification.derivedRollups.validated | Should -BeTrue
             $r.Json.verification.derivedRollups.rulesVersion | Should -Match $(if ($mode -eq 'plain') { 'frozen' } else { 'engine' })
             $r.Json.verification.smtpClients.applicable | Should -BeFalse
@@ -577,8 +581,8 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
         $dest = Join-Path $work 'source12genuine-migrated.sqlite'
         $r = Invoke-Storage @('--storage-copy', '--database', $path, '--destination', $dest, '--confirm-copy', '--migrate')
         $r.Code | Should -Be 0 -Because $r.Error
-        $r.Json.after.schemaVersion | Should -Be '14'
-        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
+        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '15'
         $r.Json.verification.exclusions | Should -Contain $rulesExclusion
         foreach ($key in 'metadata.schema_version', 'metadata.mailflow_accepted_domains', 'metadata.mailflow_rules') { $r.Json.verification.exclusions | Should -Contain $key }
         @($r.Json.verification.exclusions | Where-Object { $_ -like 'added mail_flow_hour*' -or $_ -like 'metadata.*max_span_ms' }).Count | Should -Be 0

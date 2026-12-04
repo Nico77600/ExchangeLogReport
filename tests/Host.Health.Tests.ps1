@@ -154,6 +154,23 @@ Describe 'Scheduled task: state and sentence' {
         }
     }
 
+    It 'judges a collection that runs every 2, 12 or 24 hours from its own interval (last run <Last>, every <Every> s)' -ForEach @(
+        @{ Last = '2026-11-20 06:00'; Every = 7200; Case = 'Missed'; Missed = 3; Since = 6 }
+        @{ Last = '2026-11-20 08:00'; Every = 7200; Case = 'Ok'; Missed = 0; Since = 0 }
+        @{ Last = '2026-11-20 00:00'; Every = 43200; Case = 'Ok'; Missed = 0; Since = 0 }
+        @{ Last = '2026-11-19 12:00'; Every = 43200; Case = 'Missed'; Missed = 2; Since = 24 }
+        @{ Last = '2026-11-19 10:00'; Every = 86400; Case = 'Ok'; Missed = 0; Since = 0 }
+        @{ Last = '2026-11-19 09:00'; Every = 86400; Case = 'Ok'; Missed = 0; Since = 0 }
+        @{ Last = '2026-11-19 08:59'; Every = 86400; Case = 'Missed'; Missed = 1; Since = 27 }
+        @{ Last = '2026-11-17 06:00'; Every = 86400; Case = 'Missed'; Missed = 3; Since = 78 }
+    ) {
+        $last = [datetime]::SpecifyKind([datetime]::ParseExact($Last, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture), [DateTimeKind]::Utc)
+        $e = Get-Entry (New-Rec $last (Get-Utc '13:00') ([uint32]0) -Interval $Every)
+        $e.case | Should -BeExactly $Case
+        $e.missedRuns | Should -Be $Missed
+        if ($Case -eq 'Missed') { $e.text | Should -BeExactly "Task `"Exchange Log Report - collect`" has not run for $Since hours." }
+    }
+
     It 'counts the daily task that did not run yesterday, and ignores a task without a schedule' {
         $yesterday = (Get-Utc '07:00').AddDays(-2)
         $e = Get-Entry (New-Rec $yesterday (Get-Utc '13:00') ([uint32]0) -Interval 86400) -Name 'Exchange Log Report - daily report' -CollectionTask $false
@@ -224,7 +241,7 @@ Describe 'Scheduled task: state and sentence' {
         $e = Get-Entry (New-Rec (Get-Utc '11:10') (Get-Utc '12:10') ([uint32]0)) -Name "Exchange`e[31m collect`r`nforged"
         $e.name | Should -BeExactly 'Exchange?[31m collect??forged'
         $e.text | Should -Not -Match "[\x00-\x1F]"
-        foreach ($case in & $script:Module { $script:TaskCases.Keys }) { & $script:Module { param($c) $script:TaskCases[$c].Text } $case | Should -Not -Match '\{(?!task\}|time\}|next\}|h\}|account\}|hex\})' }
+        foreach ($case in & $script:Module { $script:TaskCases.Keys }) { & $script:Module { param($c) $script:TaskCases[$c].Text } $case | Should -Not -Match '\{(?!task\}|collection\}|time\}|next\}|h\}|account\}|hex\})' }
     }
 }
 
@@ -246,6 +263,23 @@ Describe 'Scheduled tasks of the configuration' {
         @($collector | ForEach-Object case) | Should -Be @('NotFoundCollector', 'NotFoundOptional', 'NotFoundOptional')
         $other = @(& $script:Module { param($s, $now) Get-ExlTaskHealth -Settings $s -Collector $false -NowUtc $now } $script:Settings $script:Now)
         @($other | ForEach-Object case) | Should -Be @('NotFoundElsewhere', 'NotFoundElsewhere', 'NotFoundElsewhere')
+    }
+
+    It 'judges that something collects the logs from the first task that says collect, and says of another such name only that it is not created' {
+        $s = Import-ExlConfiguration -Path (New-HealthConfig 'two-collect' -Health "    Health = @{`r`n        Tasks = @{ Names = @('ELR collect', 'ELR collect again', 'ELR monthly') }`r`n    }") -Root $script:Root
+        $now = $script:Now
+        $global:ExlFirstFound = $true
+        Mock -ModuleName ExchangeLogReport Read-ExlScheduledTask { foreach ($n in $Name) { [pscustomobject]@{ Name = $n; Found = ($global:ExlFirstFound -and $n -eq 'ELR collect'); Readable = $true; Enabled = $true; LastRunUtc = [datetime]::UtcNow.AddMinutes(-20); NextRunUtc = $null; LastResult = [uint32]0; Account = 'SYSTEM'; IntervalSeconds = 3600 } } }
+        $entries = @(& $script:Module { param($s, $now) Get-ExlTaskHealth -Settings $s -Collector $true -NowUtc $now } $s ([datetime]::UtcNow))
+        @($entries | ForEach-Object case) | Should -Be @('OkNoNext', 'NotFoundAnother', 'NotFoundOptional')
+        $entries[1].text | Should -BeExactly 'Task "ELR collect again" is not created: "ELR collect" is the collection task, and there is one.'
+        $entries[1].text | Should -Not -Match 'Nothing collects'
+        $entries[1].state | Should -Be 'Unknown'
+        $global:ExlFirstFound = $false
+        $missing = @(& $script:Module { param($s, $now) Get-ExlTaskHealth -Settings $s -Collector $true -NowUtc $now } $s ([datetime]::UtcNow))
+        @($missing | ForEach-Object case) | Should -Be @('NotFoundCollector', 'NotFoundAnother', 'NotFoundOptional')
+        $missing[0].text | Should -Match 'Nothing collects the logs by itself\.'
+        Remove-Variable ExlFirstFound -Scope Global
     }
 
     It 'asks for each name once whatever its letter case, and finds the task of the first name when none says collect' {
@@ -869,7 +903,7 @@ Describe 'Announcement of the upgrade' {
         $seed = Open-ExlStore -Settings $settings
         try { $seed.Exec("UPDATE metadata SET value = '13' WHERE key = 'schema_version';") } finally { $seed.Dispose() }
         $out = & $script:Module { param($p) Write-ExlUpgradeAnnouncement -Path $p 6>&1 } $path | Out-String
-        $out | Should -Match 'The database is upgraded from schema 13 to 14 before this run goes on'
+        $out | Should -Match 'The database is upgraded from schema 13 to 15 before this run goes on'
         $out | Should -Match 'Nothing is asked: the run goes on by itself, and a run interrupted during the upgrade resumes where it stopped\.'
         $out.IndexOf('Adds the hourly counters') | Should -BeLessThan $out.IndexOf('Nothing is asked')
     }
@@ -912,9 +946,101 @@ Describe 'Guided creation of the tasks' {
     It 'gives the schtasks command of the guide for each task' {
         $command = { param($n, $s) & $script:Module { param($x, $y) Get-ExlTaskCommand -Name $x -Schedule $y -Root 'C:\Program Files\ExchangeLogReport' } $n $s }
         $schedule = { param($n) & $script:Module { param($x) Get-ExlTaskSchedule -Name $x } $n }
-        & $command 'Exchange Log Report - collect' (& $schedule 'collect') | Should -BeExactly 'schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /TR "\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\" -Mode Collect"'
-        & $command 'Exchange Log Report - daily report' (& $schedule 'daily') | Should -BeExactly 'schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - daily report" /SC DAILY /ST 07:00 /TR "\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\" -Range Last24Hours -ReportType Detailed"'
-        & $command 'Exchange Log Report - monthly report' (& $schedule 'month') | Should -BeExactly 'schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - monthly report" /SC MONTHLY /D 1 /ST 07:00 /TR "\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\" -Range PreviousMonth"'
+        & $command 'Exchange Log Report - collect' (& $schedule 'collect') | Should -BeExactly 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /TR "\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\" -Mode Collect"'
+        & $command 'Exchange Log Report - daily report' (& $schedule 'daily') | Should -BeExactly 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - daily report" /SC DAILY /ST 07:00 /TR "\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\" -Range Last24Hours -ReportType Detailed"'
+        & $command 'Exchange Log Report - monthly report' (& $schedule 'month') | Should -BeExactly 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - monthly report" /SC MONTHLY /D 1 /ST 07:00 /TR "\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\" -Range PreviousMonth"'
+    }
+
+    It 'knows the collection at every rhythm that divides a day, and refuses any other (<Hours> h)' -ForEach @(
+        @{ Hours = 1; Kind = 'Hourly'; Text = 'every hour' }
+        @{ Hours = 2; Kind = 'Hourly'; Text = 'every 2 hours' }
+        @{ Hours = 3; Kind = 'Hourly'; Text = 'every 3 hours' }
+        @{ Hours = 4; Kind = 'Hourly'; Text = 'every 4 hours' }
+        @{ Hours = 6; Kind = 'Hourly'; Text = 'every 6 hours' }
+        @{ Hours = 8; Kind = 'Hourly'; Text = 'every 8 hours' }
+        @{ Hours = 12; Kind = 'Hourly'; Text = 'every 12 hours' }
+        @{ Hours = 24; Kind = 'Daily'; Text = 'every day at 06:00' }
+    ) {
+        $s = & $script:Module { param($n, $h) Get-ExlTaskSchedule -Name $n -IntervalHours $h } 'Exchange Log Report - COLLECT' $Hours
+        $s.Kind | Should -BeExactly $Kind
+        $s.Text | Should -BeExactly $Text
+        $s.Arguments | Should -BeExactly '-Mode Collect'
+        $s.IntervalHours | Should -Be $Hours
+        $s.Collection | Should -BeTrue
+    }
+
+    It 'refuses a rhythm that does not divide a day, and leaves the other tasks at their fixed schedule' {
+        foreach ($bad in 0, -1, 5, 7, 9, 10, 25, 48) {
+            { & $script:Module { param($h) Get-ExlTaskSchedule -Name 'Exchange Log Report - collect' -IntervalHours $h } $bad } | Should -Throw '*must be one of 1, 2, 3, 4, 6, 8, 12, 24 hours*'
+        }
+        $daily = & $script:Module { Get-ExlTaskSchedule -Name 'Exchange Log Report - daily report' -IntervalHours 2 }
+        $daily.Text | Should -BeExactly 'every day at 07:00'
+        $daily.Collection | Should -BeFalse
+        (& $script:Module { Get-ExlTaskSchedule -Name 'Exchange Log Report - monthly report' -IntervalHours 2 }).Collection | Should -BeFalse
+    }
+
+    It 'gives the schtasks command of the collection at each rhythm, at the same hours every day' {
+        $command = { param($h) $s = & $script:Module { param($x) Get-ExlTaskSchedule -Name 'Exchange Log Report - collect' -IntervalHours $x } $h; & $script:Module { param($y) Get-ExlTaskCommand -Name 'Exchange Log Report - collect' -Schedule $y -Root 'C:\Tool' } $s }
+        & $command 1 | Should -BeExactly 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+        & $command 2 | Should -BeExactly 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /MO 2 /ST 00:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+        & $command 12 | Should -BeExactly 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /MO 12 /ST 00:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+        & $command 24 | Should -BeExactly 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC DAILY /ST 06:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+    }
+
+    It 'prints the command from the trigger that the task is registered with, at 1, 2, 12 and 24 hours, in any culture' -ForEach @(
+        @{ Hours = 1; Fixture = 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'; Repeat = 'PT1H' }
+        @{ Hours = 2; Fixture = 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /MO 2 /ST 00:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'; Repeat = 'PT2H' }
+        @{ Hours = 12; Fixture = 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /MO 12 /ST 00:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'; Repeat = 'PT12H' }
+        @{ Hours = 24; Fixture = 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC DAILY /ST 06:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'; Repeat = '' }
+    ) {
+        foreach ($culture in 'fr-FR', 'en-US', 'ar-SA') {
+            [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo($culture)
+            $made = & $script:Module { param($h) $s = Get-ExlTaskSchedule -Name 'Exchange Log Report - collect' -IntervalHours $h; [pscustomobject]@{ Command = (Get-ExlTaskCommand -Name 'Exchange Log Report - collect' -Schedule $s -Root 'C:\Tool'); Plan = (Get-ExlTaskTrigger -Schedule $s -Now ([datetime]::new(2026, 11, 20, 14, 35, 0))) } } $Hours
+            $made.Command | Should -BeExactly $Fixture
+            [string]$made.Plan.Repetition | Should -BeExactly $Repeat
+            $made.Plan.StartBoundary | Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:00:00$'
+        }
+        Set-FrenchCulture
+    }
+
+    It 'writes the trigger of the collection (<Hours> h, at <Now>) as <Start>, and the health check reads the same interval back' -ForEach @(
+        @{ Hours = 1; Now = '2026-11-20 14:35'; Start = '2026-11-20T15:00:00'; Type = 1; Repeat = 'PT1H'; Seconds = 3600 }
+        @{ Hours = 1; Now = '2026-11-20 23:59'; Start = '2026-11-21T00:00:00'; Type = 1; Repeat = 'PT1H'; Seconds = 3600 }
+        @{ Hours = 2; Now = '2026-11-20 14:35'; Start = '2026-11-20T16:00:00'; Type = 1; Repeat = 'PT2H'; Seconds = 7200 }
+        @{ Hours = 2; Now = '2026-11-20 15:00'; Start = '2026-11-20T16:00:00'; Type = 1; Repeat = 'PT2H'; Seconds = 7200 }
+        @{ Hours = 2; Now = '2026-11-20 23:10'; Start = '2026-11-21T00:00:00'; Type = 1; Repeat = 'PT2H'; Seconds = 7200 }
+        @{ Hours = 3; Now = '2026-11-20 01:00'; Start = '2026-11-20T03:00:00'; Type = 1; Repeat = 'PT3H'; Seconds = 10800 }
+        @{ Hours = 12; Now = '2026-11-20 00:00'; Start = '2026-11-20T12:00:00'; Type = 1; Repeat = 'PT12H'; Seconds = 43200 }
+        @{ Hours = 12; Now = '2026-11-20 13:00'; Start = '2026-11-21T00:00:00'; Type = 1; Repeat = 'PT12H'; Seconds = 43200 }
+        @{ Hours = 24; Now = '2026-11-20 05:00'; Start = '2026-11-20T06:00:00'; Type = 2; Repeat = ''; Seconds = 86400 }
+        @{ Hours = 24; Now = '2026-11-20 14:35'; Start = '2026-11-20T06:00:00'; Type = 2; Repeat = ''; Seconds = 86400 }
+    ) {
+        $now = [datetime]::ParseExact($Now, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        $plan = & $script:Module { param($n, $h, $t) Get-ExlTaskTrigger -Schedule (Get-ExlTaskSchedule -Name $n -IntervalHours $h) -Now $t } 'Exchange Log Report - collect' $Hours $now
+        $plan.StartBoundary | Should -BeExactly $Start
+        $plan.Type | Should -Be $Type
+        [string]$plan.Repetition | Should -BeExactly $Repeat
+        $trigger = [pscustomobject]@{ Enabled = $true; Type = $plan.Type; Repetition = [pscustomobject]@{ Interval = [string]$plan.Repetition }; DaysInterval = $plan.DaysInterval; WeeksInterval = 0 }
+        & $script:Module { param($t) Get-ExlTriggerInterval ([pscustomobject]@{ Triggers = @($t) }) } $trigger | Should -Be $Seconds
+        $hour = [datetime]::ParseExact($Start, "yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture).Hour
+        if ($Type -eq 1) { $hour % $Hours | Should -Be 0 }
+    }
+
+    It 'writes the same triggers as before for the other tasks, whatever the culture of the computer' {
+        $now = [datetime]::new(2026, 11, 20, 14, 35, 0)
+        $plan = { param($n) & $script:Module { param($x, $t) Get-ExlTaskTrigger -Schedule (Get-ExlTaskSchedule -Name $x) -Now $t } $n $now }
+        $d = & $plan 'x daily'
+        $d.Type | Should -Be 2; $d.StartBoundary | Should -BeExactly '2026-11-20T07:00:00'; $d.DaysInterval | Should -Be 1; $d.Repetition | Should -BeNullOrEmpty
+        $m = & $plan 'x monthly'
+        $m.Type | Should -Be 4; $m.StartBoundary | Should -BeExactly '2026-11-20T07:00:00'; $m.DaysOfMonth | Should -Be 1; $m.MonthsOfYear | Should -Be 4095
+        { & $script:Module { Get-ExlTaskTrigger -Schedule ([pscustomobject]@{ Kind = 'Weekly' }) } } | Should -Throw 'No schedule for Weekly.'
+    }
+
+    It 'says a planned interval in words' -ForEach @(
+        @{ Seconds = 3600; Text = 'every hour' }, @{ Seconds = 7200; Text = 'every 2 hours' }, @{ Seconds = 86400; Text = 'every day' }
+        @{ Seconds = 172800; Text = 'every 2 days' }, @{ Seconds = 5400; Text = 'every 90 minutes' }, @{ Seconds = 60; Text = 'every minute' }, @{ Seconds = 45; Text = 'every 45 seconds' }
+    ) {
+        & $script:Module { param($s) Get-ExlIntervalText $s } $Seconds | Should -BeExactly $Text
     }
 
     It 'reads the error of a refusal from the innermost exception, as the number it is' {
@@ -963,9 +1089,10 @@ Describe 'Guided creation of the tasks' {
     Context 'the setup of the tasks' {
         BeforeAll {
             $script:SetupSettings = Import-ExlConfiguration -Path (New-HealthConfig 'setup') -Root $script:Root
-            function Invoke-Setup([bool]$Elevated, [hashtable]$Found, $Register = $null) {
+            function Invoke-Setup([bool]$Elevated, [hashtable]$Found, $Register = $null, [int]$Hours = 0, [hashtable]$Interval = @{}, $Settings = $script:SetupSettings) {
                 $global:ExlItems = [Collections.Generic.List[string]]::new()
                 $global:ExlFound = $Found
+                $global:ExlInterval = $Interval
                 $global:ExlRegister = $Register
                 $global:ExlRegistered = [Collections.Generic.List[string]]::new()
                 Mock -ModuleName ExchangeLogReport Write-Host { }
@@ -975,16 +1102,16 @@ Describe 'Guided creation of the tasks' {
                 Mock -ModuleName ExchangeLogReport Read-ExlScheduledTask {
                     foreach ($n in $Name) {
                         $state = [string]$global:ExlFound[$n]
-                        [pscustomobject]@{ Name = $n; Found = ($state -eq 'found'); Readable = ($state -ne 'unreadable'); Enabled = $true; LastRunUtc = $null; NextRunUtc = $null; LastResult = $null; Account = $null; IntervalSeconds = $null }
+                        [pscustomobject]@{ Name = $n; Found = ($state -eq 'found'); Readable = ($state -ne 'unreadable'); Enabled = $true; LastRunUtc = $null; NextRunUtc = $null; LastResult = $null; Account = $null; IntervalSeconds = $global:ExlInterval[$n] }
                     }
                 }
                 Mock -ModuleName ExchangeLogReport Register-ExlScheduledTask { $global:ExlRegistered.Add("$Name|$($Schedule.Kind)|$Root"); $global:ExlRegister[$Name] }
-                $created = & $script:Module { param($s) Invoke-ExlTaskSetup -Settings $s -Root 'C:\Tool' } $script:SetupSettings
+                $created = & $script:Module { param($s, $h) Invoke-ExlTaskSetup -Settings $s -Root 'C:\Tool' -CollectionIntervalHours $h } $Settings $Hours
                 [pscustomobject]@{ Created = $created; Items = @($global:ExlItems); Registered = @($global:ExlRegistered) }
             }
             $script:Names = @('Exchange Log Report - collect', 'Exchange Log Report - daily report', 'Exchange Log Report - monthly report')
         }
-        AfterAll { Remove-Variable ExlItems, ExlFound, ExlRegister, ExlRegistered -Scope Global -ErrorAction SilentlyContinue }
+        AfterAll { Remove-Variable ExlItems, ExlFound, ExlInterval, ExlRegister, ExlRegistered -Scope Global -ErrorAction SilentlyContinue }
 
         It 'creates nothing without an administrator window, and shows the command of each task' {
             $r = Invoke-Setup $false @{}
@@ -992,7 +1119,7 @@ Describe 'Guided creation of the tasks' {
             $r.Registered.Count | Should -Be 0
             $r.Items[0] | Should -Be 'Info|Scheduled tasks to create (-CreateTasks): the tasks that do not exist yet. An existing task is never changed.'
             $r.Items[1] | Should -Be 'Warn|Task "Exchange Log Report - collect" was not created: creating a task needs a PowerShell window run as administrator. Nothing was changed.'
-            $r.Items[2] | Should -Be 'detail|schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+            $r.Items[2] | Should -Be 'detail|schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
             @($r.Items | Where-Object { $_ -like 'detail|schtasks*' }).Count | Should -Be 3
         }
 
@@ -1008,7 +1135,7 @@ Describe 'Guided creation of the tasks' {
             $r.Items | Should -Contain 'Ok|Task "Exchange Log Report - daily report" created: every day at 07:00, as SYSTEM.'
             $r.Items | Should -Contain 'Warn|Windows refused to create the task: a policy of this computer does not allow it. Nothing was changed.'
             $r.Items | Should -Contain 'detail|Ask who manages the policies of this server to allow the task, or to create it for you with the command shown.'
-            $r.Items | Should -Contain 'detail|schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - monthly report" /SC MONTHLY /D 1 /ST 07:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Range PreviousMonth"'
+            $r.Items | Should -Contain 'detail|schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - monthly report" /SC MONTHLY /D 1 /ST 07:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Range PreviousMonth"'
         }
 
         It 'says what it could not do for an error it does not know, and for a task it cannot read' {
@@ -1019,6 +1146,127 @@ Describe 'Guided creation of the tasks' {
             $r.Items | Should -Contain 'Warn|Task "Exchange Log Report - monthly report" could not be created (error 0x80004005). Nothing was changed.'
             $r.Items | Should -Contain 'Warn|Task "Exchange Log Report - daily report" could not be created. Nothing was changed.'
             $r.Registered.Count | Should -Be 2
+        }
+
+        It 'creates the collection at the rhythm asked, once, and says in plain words what it means' {
+            $created = [pscustomobject]@{ Created = $true; Code = $null }
+            $register = @{ 'Exchange Log Report - collect' = $created; 'Exchange Log Report - daily report' = $created; 'Exchange Log Report - monthly report' = $created }
+            $r = Invoke-Setup $true @{} $register 2
+            $r.Created | Should -Be 3
+            $r.Registered | Should -Be @('Exchange Log Report - collect|Hourly|C:\Tool', 'Exchange Log Report - daily report|Daily|C:\Tool', 'Exchange Log Report - monthly report|Monthly|C:\Tool')
+            $r.Items | Should -Contain 'Ok|Task "Exchange Log Report - collect" created: every 2 hours, as SYSTEM.'
+            $r.Items | Should -Contain 'Ok|Task "Exchange Log Report - daily report" created: every day at 07:00, as SYSTEM.'
+            $r.Items | Should -Contain 'detail|The reports and the Portal show the data of the last collection: up to 2 hours old. A failure in the last hours is seen at the next run.'
+            $r.Items | Should -Contain 'detail|Each run reads 2 times more lines than an hourly run: it lasts longer and may use more memory (the total work is the same).'
+            $r.Items | Should -Contain 'detail|A report made between two collections reads the new lines itself when the data is older than Report.MaxDataAgeMinutes (90): it is slower but complete. To avoid it, set that value to 150 (this command does not change the configuration).'
+            $r.Items | Should -Contain 'detail|A collection that stops is reported as missed 3 hours after its planned time (Health.Tasks.MissedRunHours).'
+            $r.Items | Should -Contain 'detail|To change the rhythm of a task that exists: delete it, then run this command again.'
+            @($r.Items | Where-Object { $_ -like 'detail|The reports and the Portal*' }).Count | Should -Be 1
+            @($r.Items | Where-Object { $_ -like 'Warn|*' }).Count | Should -Be 0
+        }
+
+        It 'creates the collection every day at 06:00 for 24 hours, and keeps the notes short of a MaxDataAgeMinutes that is already enough' {
+            $settings = Import-ExlConfiguration -Path (New-HealthConfig 'setup-max2' -Replace @{ 'MaxDataAgeMinutes     = 90' = 'MaxDataAgeMinutes     = 1470' }) -Root $script:Root
+            $created = [pscustomobject]@{ Created = $true; Code = $null }
+            $r = Invoke-Setup $true @{ 'Exchange Log Report - daily report' = 'found'; 'Exchange Log Report - monthly report' = 'found' } @{ 'Exchange Log Report - collect' = $created } 24 @{} $settings
+            $r.Created | Should -Be 1
+            $r.Items | Should -Contain 'Ok|Task "Exchange Log Report - collect" created: every day at 06:00, as SYSTEM.'
+            $r.Items | Should -Contain 'detail|The reports and the Portal show the data of the last collection: up to 24 hours old. A failure in the last hours is seen at the next run.'
+            $r.Items | Should -Contain 'detail|Report.MaxDataAgeMinutes (1470) already lets a report use the data of the last collection.'
+            @($r.Items | Where-Object { $_ -like '*set that value*' }).Count | Should -Be 0
+            $r.Items | Should -Contain 'detail|Each run reads 24 times more lines than an hourly run: it lasts longer and may use more memory (the total work is the same).'
+        }
+
+        It 'prints the command with the rhythm when it cannot create the task, and says nothing more for an hourly rhythm' {
+            $r = Invoke-Setup $false @{} $null 4
+            $r.Created | Should -Be 0
+            $r.Items | Should -Contain 'detail|schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /MO 4 /ST 00:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+            $r.Items | Should -Contain 'detail|To change the rhythm of a task that exists: delete it, then run this command again.'
+            $hourly = Invoke-Setup $false @{} $null 1
+            @($hourly.Items | Where-Object { $_ -like 'detail|The reports and the Portal*' }).Count | Should -Be 0
+            $hourly.Items | Should -Contain 'detail|schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+        }
+
+        It 'leaves a collection task that exists with another rhythm, and shows the two commands that change it' {
+            $r = Invoke-Setup $true @{ 'Exchange Log Report - collect' = 'found'; 'Exchange Log Report - daily report' = 'found'; 'Exchange Log Report - monthly report' = 'found' } $null 4 @{ 'Exchange Log Report - collect' = 3600 }
+            $r.Created | Should -Be 0
+            $r.Registered.Count | Should -Be 0
+            $r.Items | Should -Contain 'Warn|Task "Exchange Log Report - collect" already exists and runs every hour, not every 4 hours: left as it is. To change its rhythm, delete it, then create it again:'
+            $r.Items | Should -Contain 'detail|schtasks /Delete /F /TN "Exchange Log Report - collect"'
+            $r.Items | Should -Contain 'detail|schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" /SC HOURLY /MO 4 /ST 00:00 /TR "\"C:\Tool\Run-Collector.cmd\" -Mode Collect"'
+            $r.Items | Should -Contain 'Info|Task "Exchange Log Report - daily report" already exists: left as it is.'
+        }
+
+        It 'prints a create command that has no /F, so that pasted on a task that exists it fails instead of replacing it, and a delete command that has it' {
+            foreach ($hours in 1, 2, 4, 12, 24) {
+                foreach ($kind in 'collect', 'daily', 'month') {
+                    $command = & $script:Module { param($k, $h) $s = Get-ExlTaskSchedule -Name $k -IntervalHours $h; Get-ExlTaskCommand -Name "Task $k" -Schedule $s -Root 'C:\Tool' } $kind $hours
+                    $command | Should -Match '^schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Task '
+                    $command | Should -Not -Match '/F\b' -Because "$kind $hours"
+                }
+            }
+            $r = Invoke-Setup $true @{ 'Exchange Log Report - collect' = 'found'; 'Exchange Log Report - daily report' = 'found'; 'Exchange Log Report - monthly report' = 'found' } $null 4 @{ 'Exchange Log Report - collect' = 3600 }
+            @($r.Items | Where-Object { $_ -like 'detail|schtasks /Create*' }).Count | Should -Be 1
+            @($r.Items | Where-Object { $_ -like 'detail|schtasks /Create*' -and $_ -match '/F\b' }).Count | Should -Be 0
+            $r.Items | Should -Contain 'detail|schtasks /Delete /F /TN "Exchange Log Report - collect"'
+            $r.Registered.Count | Should -Be 0 -Because 'a task that exists is not registered again'
+        }
+
+        It 'creates one collection task, the first name of Health.Tasks.Names that contains collect, and applies the rhythm to it only' {
+            $health = "    Health = @{`r`n        Tasks = @{ Names = @('Nightly COLLECTOR', 'Exchange Log Report - collect', 'Exchange Log Report - daily report', 'Collect archive') }`r`n    }"
+            $settings = Import-ExlConfiguration -Path (New-HealthConfig 'setup-one' -Health $health) -Root $script:Root
+            $created = [pscustomobject]@{ Created = $true; Code = $null }
+            $register = @{ 'Nightly COLLECTOR' = $created; 'Exchange Log Report - collect' = $created; 'Exchange Log Report - daily report' = $created; 'Collect archive' = $created }
+            $r = Invoke-Setup $true @{} $register 4 @{} $settings
+            $r.Created | Should -Be 2
+            $r.Registered | Should -Be @('Nightly COLLECTOR|Hourly|C:\Tool', 'Exchange Log Report - daily report|Daily|C:\Tool')
+            $r.Items | Should -Contain 'Ok|Task "Nightly COLLECTOR" created: every 4 hours, as SYSTEM.'
+            $r.Items | Should -Contain 'Info|Task "Exchange Log Report - collect" is not created: "Nightly COLLECTOR" is the collection task, and there is one. An existing task is never changed.'
+            $r.Items | Should -Contain 'Info|Task "Collect archive" is not created: "Nightly COLLECTOR" is the collection task, and there is one. An existing task is never changed.'
+            @($r.Items | Where-Object { $_ -like '*every 4 hours*' }).Count | Should -Be 1
+        }
+
+        It 'creates no second collection task when the first exists, shows no command for the other, and changes nothing that exists' {
+            $health = "    Health = @{`r`n        Tasks = @{ Names = @('Exchange Log Report - collect', 'Collect archive') }`r`n    }"
+            $settings = Import-ExlConfiguration -Path (New-HealthConfig 'setup-two' -Health $health) -Root $script:Root
+            foreach ($elevated in $true, $false) {
+                $r = Invoke-Setup $elevated @{ 'Exchange Log Report - collect' = 'found' } @{} 2 @{ 'Exchange Log Report - collect' = 7200 } $settings
+                $r.Created | Should -Be 0
+                $r.Registered.Count | Should -Be 0
+                $r.Items | Should -Contain 'Info|Task "Exchange Log Report - collect" already exists: left as it is.'
+                $r.Items | Should -Contain 'Info|Task "Collect archive" is not created: "Exchange Log Report - collect" is the collection task, and there is one. An existing task is never changed.'
+                @($r.Items | Where-Object { $_ -like 'detail|*' -or $_ -like 'Warn|*' }).Count | Should -Be 0
+            }
+            $existing = Invoke-Setup $true @{ 'Exchange Log Report - collect' = 'found'; 'Collect archive' = 'found' } @{} 4 @{ 'Exchange Log Report - collect' = 3600; 'Collect archive' = 3600 } $settings
+            $existing.Registered.Count | Should -Be 0
+            $existing.Items | Should -Contain 'Info|Task "Collect archive" already exists: left as it is.'
+        }
+
+        It 'leaves a collection task that already has the rhythm asked, or when no rhythm was asked, as it is' {
+            $found = @{ 'Exchange Log Report - collect' = 'found'; 'Exchange Log Report - daily report' = 'found'; 'Exchange Log Report - monthly report' = 'found' }
+            foreach ($case in @{ Hours = 12; Interval = 43200 }, @{ Hours = 24; Interval = 86400 }, @{ Hours = 0; Interval = 7200 }, @{ Hours = 2; Interval = 0 }) {
+                $r = Invoke-Setup $true $found $null $case.Hours @{ 'Exchange Log Report - collect' = $case.Interval }
+                $r.Items | Should -Contain 'Info|Task "Exchange Log Report - collect" already exists: left as it is.'
+                @($r.Items | Where-Object { $_ -like 'Warn|*' -or $_ -like 'detail|*' }).Count | Should -Be 0
+            }
+        }
+
+        It 'refuses a rhythm that does not divide a day before it creates anything' {
+            foreach ($bad in 5, 7, 48, -3) {
+                { Invoke-Setup $true @{} $null $bad } | Should -Throw '*must be one of 1, 2, 3, 4, 6, 8, 12, 24 hours*'
+            }
+            $global:ExlRegistered.Count | Should -Be 0
+        }
+
+        It 'warns when Collection.BackfillDays is not longer than the rhythm, which could skip a file that is closed between two runs' {
+            $short = Import-ExlConfiguration -Path (New-HealthConfig 'setup-backfill' -Replace @{ 'BackfillDays           = 14' = 'BackfillDays           = 1' }) -Root $script:Root
+            $created = [pscustomobject]@{ Created = $true; Code = $null }
+            $day = Invoke-Setup $true @{} @{ 'Exchange Log Report - collect' = $created; 'Exchange Log Report - daily report' = $created; 'Exchange Log Report - monthly report' = $created } 24 @{} $short
+            $day.Items | Should -Contain 'Warn|Collection.BackfillDays (1) is not longer than the interval: a log file that appears and is closed between two collections could be skipped. Set it to 2 or more.'
+            $half = Invoke-Setup $true @{} @{ 'Exchange Log Report - collect' = $created; 'Exchange Log Report - daily report' = $created; 'Exchange Log Report - monthly report' = $created } 12 @{} $short
+            @($half.Items | Where-Object { $_ -like 'Warn|*' }).Count | Should -Be 0
+            $default = Invoke-Setup $true @{} @{ 'Exchange Log Report - collect' = $created; 'Exchange Log Report - daily report' = $created; 'Exchange Log Report - monthly report' = $created } 24
+            @($default.Items | Where-Object { $_ -like 'Warn|*' }).Count | Should -Be 0
         }
 
         It 'does not create a task it has no schedule for' {
@@ -1043,6 +1291,29 @@ Describe 'Guided creation of the tasks' {
         $entry | Should -Match 'if \(\$CreateTasks\) \{ \[void\]\(Invoke-ExlTaskSetup'
     }
 
+    It 'takes the rhythm as a parameter of the entry script that only 1, 2, 3, 4, 6, 8, 12 and 24 hours can fill, one hour unless it is given' {
+        $parameter = (Get-Command $script:Entry).Parameters['CollectionIntervalHours']
+        $parameter.ParameterType | Should -Be ([int])
+        $set = $parameter.Attributes | Where-Object { $_ -is [Management.Automation.ValidateSetAttribute] }
+        @($set.ValidValues) | Should -Be @(1, 2, 3, 4, 6, 8, 12, 24)
+        $entry = [IO.File]::ReadAllText($script:Entry)
+        $entry | Should -Match '\[int\]\$CollectionIntervalHours = 1'
+        (Get-Help $script:Entry -Parameter CollectionIntervalHours).description.Text -join ' ' | Should -Match 'Status mode, with -CreateTasks: how often the collection task runs, in hours: 1, 2, 3, 4, 6, 8, 12 or 24'
+        (Get-Help $script:Entry -Full | Out-String) | Should -Match '-Mode Status -CreateTasks -CollectionIntervalHours 2'
+        $entry | Should -Match "-CollectionIntervalHours \`$\(if \(\`$PSBoundParameters\.ContainsKey\('CollectionIntervalHours'\)\) \{ \`$CollectionIntervalHours \} else \{ 0 \}\)"
+    }
+
+    It 'lists the rhythm as ignored in every mode but -Mode Status -CreateTasks, with the reason' {
+        foreach ($mode in 'Report', 'Collect', 'Discover', 'MailCheck') {
+            @(Get-ExlIgnoredParameter -Mode $mode -Name 'CollectionIntervalHours') | Should -Be @("-CollectionIntervalHours ignored with -Mode ${mode}: used with -Mode Status -CreateTasks only.")
+            @(Get-ExlIgnoredParameter -Mode $mode -Name 'CollectionIntervalHours' -CreateTasks) | Should -Be @("-CollectionIntervalHours ignored with -Mode ${mode}: used with -Mode Status -CreateTasks only.")
+        }
+        @(Get-ExlIgnoredParameter -Mode Status -Name 'CollectionIntervalHours') | Should -Be @('-CollectionIntervalHours ignored with -Mode Status: it sets the rhythm of the collection task that -CreateTasks creates: add -CreateTasks.')
+        @(Get-ExlIgnoredParameter -Mode Status -Name 'CollectionIntervalHours', 'CreateTasks' -CreateTasks).Count | Should -Be 0
+        @(Get-ExlIgnoredParameter -Mode Status -Name 'Mode', 'ConfigPath').Count | Should -Be 0
+        @(Get-ExlIgnoredParameter -Mode Collect -Name 'CreateTasks', 'CollectionIntervalHours').Count | Should -Be 2
+    }
+
     It 'with -Mode Status -CreateTasks in a window that is not an administrator: nothing created, the commands shown, exit code 0' -Skip:$script:Elevated {
         $cfg = New-HealthConfig 'entry-create' -Health "    Health = @{`r`n        Tasks = @{ Names = @('Exchange Log Report - collect ZZ-$([guid]::NewGuid().ToString('N').Substring(0, 6))') }`r`n    }"
         (Invoke-Entry @('-Mode', 'Collect') $cfg).Exit | Should -Be 0
@@ -1050,11 +1321,45 @@ Describe 'Guided creation of the tasks' {
         $r.Exit | Should -Be 0 -Because $r.Output
         $r.Output | Should -Match 'Scheduled tasks to create \(-CreateTasks\)'
         $r.Output | Should -Match 'was not created: creating a task needs a PowerShell window run as administrator\. Nothing was changed\.'
-        $r.Output | Should -Match 'schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect ZZ-'
+        $r.Output | Should -Match 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect ZZ-'
         $r.Output | Should -Match ([regex]::Escape((Join-Path $script:Root 'Run-Collector.cmd')))
         $q = Invoke-Entry @('-Mode', 'Collect', '-CreateTasks') $cfg
         $q.Exit | Should -Be 0
         $q.Output | Should -Match '-CreateTasks ignored with -Mode Collect: used by -Mode Status only\.'
+    }
+
+    It 'with -Mode Status -CreateTasks before the first collection: no database yet, and the task step runs and reports all the same, exit code 0' -Skip:$script:Elevated {
+        $cfg = New-HealthConfig 'entry-create-nodb' -Health "    Health = @{`r`n        Tasks = @{ Names = @('Exchange Log Report - collect ZZ-$([guid]::NewGuid().ToString('N').Substring(0, 6))') }`r`n    }"
+        $r = Invoke-Entry @('-Mode', 'Status', '-CreateTasks') $cfg
+        $r.Exit | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match 'No database yet'
+        $r.Output | Should -Match 'Scheduled tasks to create \(-CreateTasks\)'
+        $r.Output | Should -Match 'was not created: creating a task needs a PowerShell window run as administrator\. Nothing was changed\.'
+        $r.Output | Should -Match 'Scheduled tasks'
+        $quiet = Invoke-Entry @('-Mode', 'Status') $cfg
+        $quiet.Exit | Should -Be 0 -Because $quiet.Output
+        $quiet.Output | Should -Match 'No database yet'
+        $quiet.Output | Should -Not -Match 'Scheduled tasks to create'
+    }
+
+    It 'with -CollectionIntervalHours: the command of the rhythm is shown in a window that is not an administrator, the parameter is listed as ignored where it does nothing, and another value is refused' -Skip:$script:Elevated {
+        $cfg = New-HealthConfig 'entry-rhythm' -Health "    Health = @{`r`n        Tasks = @{ Names = @('Exchange Log Report - collect ZZ-$([guid]::NewGuid().ToString('N').Substring(0, 6))') }`r`n    }"
+        (Invoke-Entry @('-Mode', 'Collect') $cfg).Exit | Should -Be 0
+        $r = Invoke-Entry @('-mode', 'status', '-createtasks', '-collectionintervalhours', '4') $cfg
+        $r.Exit | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect ZZ-[0-9a-f]{6}" /SC HOURLY /MO 4 /ST 00:00 /TR '
+        $r.Output | Should -Match 'up to 4 hours old'
+        $r.Output | Should -Not -Match 'ignored with'
+        $s = Invoke-Entry @('-Mode', 'Status', '-CollectionIntervalHours', '4') $cfg
+        $s.Exit | Should -Be 0 -Because $s.Output
+        $s.Output | Should -Match '-CollectionIntervalHours ignored with -Mode Status: it sets the rhythm of the collection task that -CreateTasks creates: add -CreateTasks\.'
+        $q = Invoke-Entry @('-Mode', 'Collect', '-CollectionIntervalHours', '4') $cfg
+        $q.Exit | Should -Be 0 -Because $q.Output
+        $q.Output | Should -Match '-CollectionIntervalHours ignored with -Mode Collect: used with -Mode Status -CreateTasks only\.'
+        $bad = Invoke-Entry @('-Mode', 'Status', '-CreateTasks', '-CollectionIntervalHours', '5') $cfg
+        $bad.Exit | Should -Not -Be 0
+        $bad.Output | Should -Match '1.2.3.4.6.8.12.24'
+        $bad.Output | Should -Not -Match 'Scheduled tasks to create'
     }
 }
 

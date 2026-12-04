@@ -387,7 +387,7 @@ UPDATE metadata SET value='invalid' WHERE key='mailflow_accepted_domains';
         $path = $s.FilePath; $s.Dispose()
         $s = [ExchangeLogReport.Store]::new($path,$false,'synthetic')
         try {
-            $s.Scalar("SELECT CAST(value AS INTEGER) FROM metadata WHERE key='schema_version';",$null) | Should -Be 14
+            $s.Scalar("SELECT CAST(value AS INTEGER) FROM metadata WHERE key='schema_version';",$null) | Should -Be 15
             $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='ix_smtp_latest';",$null) | Should -Be 0
             $s.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN('ix_msg_hash','ix_smtp_hash','ix_session_latest');",$null) | Should -Be 0
             [ServeFixtures]::RawBaseline($s) | Should -BeExactly $rawBaseline
@@ -486,9 +486,9 @@ Describe 'Serve actual HttpListener endpoints' {
         $r = Request $script:Http '/api/meta'
         $r.StatusCode | Should -Be 200
         $m = $r.Content | ConvertFrom-Json
-        $m.schemaVersion | Should -Be 14
-        $m.supportedSchemaVersion | Should -Be 14
-        $m.version | Should -BeExactly '3.2.0'
+        $m.schemaVersion | Should -Be 15
+        $m.supportedSchemaVersion | Should -Be 15
+        $m.version | Should -BeExactly '3.3.0'
         $m.readOnly | Should -BeTrue
         $m.mode | Should -BeExactly 'Serve'
         $r.Headers['Cache-Control'] | Should -Contain 'no-store'
@@ -926,7 +926,7 @@ SELECT @t,printf('EX%05d',i),'Synthetic','alpha@invalid','OK',printf('limit-%d',
         $d.cells[19].Count | Should -Be 1
         # The result of the message and its chronology follow the evidence, as the cells of the report's row do (the chronology in the wall clock of the portal's
         # zone, in seconds); the list and the cells of the 3.1 row keep their place and their words.
-        (@($d.columns | Select-Object -Skip 20 | ForEach-Object name)) -join '|' | Should -BeExactly 'Result|Family|Result code|Sendings|Marks|Status (3.1)|Recipient results|Report of|Reported by|Chronology'
+        (@($d.columns | Select-Object -Skip 20 | ForEach-Object name)) -join '|' | Should -BeExactly 'Result|Family|Result code|Sendings|Marks|Status (3.1)|Recipient results|Report of|Reported by|Chronology|Deferrals'
         $d.columns[29].kind | Should -BeExactly 'steps' -Because 'the data of the chronology is a detail column, composed by the page'
         $d.cells[21] | Should -Not -BeNullOrEmpty
         [int]$d.cells[22] | Should -BeGreaterThan 0
@@ -1066,6 +1066,25 @@ INSERT INTO smtp_transaction(time_ms,end_ms,server,direction,session_id,message_
             $r.StatusCode | Should -Be 503
             $r.Content | Should -Match 'RollupPending'
             Reconcile $s
+            (Request $h "/api/messages?$script:Period").StatusCode | Should -Be 200
+        } finally { $s.Dispose() }
+    }
+
+    It 'answers 503 RollupPending while the deferrals of the stored messages are being counted, and serves them once they are' {
+        $s = New-ServeStore 'defers-pending'; Add-Mail $s
+        try {
+            $h = Start-ServeTest $s.FilePath
+            (Request $h "/api/messages?$script:Period").StatusCode | Should -Be 200
+            $s.Exec("UPDATE metadata SET value='scan:0' WHERE key='schema15_defers'")
+            $r = Request $h "/api/messages?$script:Period"
+            $r.StatusCode | Should -Be 503
+            $r.Content | Should -Match 'RollupPending'
+            $r.Content | Should -Match 'deferrals of the stored messages'
+            $s.Exec("UPDATE metadata SET value='order' WHERE key='schema15_defers'")
+            $r = Request $h "/api/messages?$script:Period"
+            $r.StatusCode | Should -Be 503
+            $r.Content | Should -Match 'RollupPending'
+            $s.Exec("UPDATE metadata SET value='done' WHERE key='schema15_defers'")
             (Request $h "/api/messages?$script:Period").StatusCode | Should -Be 200
         } finally { $s.Dispose() }
     }
@@ -1472,7 +1491,7 @@ Describe 'Serve covering indexes and span bounds' {
         $r.StatusCode | Should -Be 422
         $body = $r.Content | ConvertFrom-Json
         $body.error.code | Should -BeExactly 'MigrationRequired'
-        $body.error.message | Should -Match 'Schema 14 is required'
+        $body.error.message | Should -Match "Schema $([ExchangeLogReport.Store]::SchemaVersion) is required"
         (Request $h '/api/meta').StatusCode | Should -Be 200
         $s = [ExchangeLogReport.Store]::new($path, $false, 'synthetic'); $s.Dispose()
         (Request $h "/api/messages?$script:Period").StatusCode | Should -Be 200
@@ -1493,7 +1512,7 @@ Describe 'Serve covering indexes and span bounds' {
             $r.StatusCode | Should -Be 422 -Because $api
             $body = $r.Content | ConvertFrom-Json
             $body.error.code | Should -BeExactly 'MigrationRequired' -Because $api
-            $body.error.message | Should -Match 'Schema 14 is required'
+            $body.error.message | Should -Match "Schema $([ExchangeLogReport.Store]::SchemaVersion) is required"
         }
         $s = [ExchangeLogReport.Store]::new($path, $false, 'synthetic')
         try {
@@ -2922,6 +2941,10 @@ SELECT @a+i*69000+7,CASE i%2 WHEN 0 THEN 'EX1' ELSE 'EX2' END,'HttpProxy',CASE i
         (KStatus "/api/sessions?$p&f.Start=2026-13-01").Message | Should -BeLike 'Start: A time is expected*'
         (KStatus "/api/sessions?$p&f.User=!").Message | Should -BeExactly 'User: Some text is expected after !.'
         (KStatus "/api/sessions?$p&x.Protocol=2").Code | Should -BeExactly 'InvalidFilter'
+        # The search takes 1,024 characters (the filters that a link sets come with it), the other filters 256.
+        (KStatus "/api/sessions?$p&q=$('a' * 300)").Status | Should -Be 200
+        (KStatus "/api/sessions?$p&q=$('a' * 1025)").Code | Should -BeExactly 'InvalidFilter'
+        (KStatus "/api/sessions?$p&f.User=$('a' * 257)").Code | Should -BeExactly 'InvalidFilter'
         (KStatus "/api/sessions/count?$p$($script:KsDays[0])&bucketMs=999").Status | Should -Be 400
         (KStatus "/api/sessions/facets?$p$($script:KsDays[0])&columns=Requests").Code | Should -BeExactly 'InvalidParameter'
         (KStatus "/api/sessions/facets?$p$($script:KsDays[0])&columns=Nope").Message | Should -BeExactly 'columns must name text or list columns of the view.'
@@ -3194,6 +3217,7 @@ SELECT @a+i*69000+7,CASE i%2 WHEN 0 THEN 'EX1' ELSE 'EX2' END,'HttpProxy',CASE i
         $next = KTicket 'issues' $none
         $next.StatusCode | Should -Be 429
         ($next.Content | ConvertFrom-Json).error.message | Should -BeExactly '16 exports are waiting to be downloaded: export the view again in a minute.'
+        ($next.Content | ConvertFrom-Json).error.code | Should -BeExactly 'ExportsWaiting'
         # A download frees its place at once.
         foreach ($url in $waiting) { (KDownload $url).StatusCode | Should -Be 200 }
         $last = KTicket 'issues' $none

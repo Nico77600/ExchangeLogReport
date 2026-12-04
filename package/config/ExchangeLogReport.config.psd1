@@ -2,7 +2,7 @@
 #  Exchange Log Report - configuration file
 #  --------------------------------------------------------------------------
 #  Author  : Nicolas Fabert
-#  Version : 3.2.0
+#  Version : 3.3.0
 #
 #  This file is read by Invoke-ExchangeLogReport.ps1. It is a PowerShell data
 #  file: text between quotes, $true / $false, numbers, and @( ) for lists.
@@ -34,6 +34,18 @@
     # Replace the two example lines by your servers, one line each; delete the lines of servers you do not have.
     # Write host names. An IP address, a UNC name, a path or a name that the last -Mode Discover did not find gives a
     # warning at every start (nothing is refused): the logs are read from \\<Name>\c$ and the tool connects to that name.
+    #
+    # What a server is read for (optional, most servers need nothing). Every mailbox server is read for both of its jobs: client access
+    # (the web logs of Outlook, phones, browsers) and transport (mail flow: SMTP, message tracking, queues). If one of your servers does only
+    # one of them, say so with Functions: the tool then reads only the logs of that job and stops warning about the folders of the other.
+    #   @{ Name = 'EXCH03'; Functions = @('Transport') }      mail flow only; its web logs are not read
+    #   @{ Name = 'EXCH04'; Functions = @('ClientAccess') }   client access only; its mail logs are not read
+    # Leave Functions out for a server that does both. An Edge Transport server does transport only. What you write wins over what the logs
+    # show: if EXCH03 above shows web logs written today, -Mode Status says so once a day and nothing else changes (no exit code). A server
+    # listed in Report.DecommissionServers is always read for both jobs, whatever you write here.
+    # A server can also have its own Sources block, with the names and values of the Sources section below, for that server only:
+    #   @{ Name = 'EXCH02'; Sources = @{ PopImap = $true } }  # read the IMAP and POP logs of this server only
+    # Write these two keys only when you need them: a 3.2 package refuses them, so a configuration that has them cannot go back to 3.2.
     # ---------------------------------------------------------------------
     Servers = @(
         @{ Name = 'EXCH01' }
@@ -41,7 +53,8 @@
     )
 
     # ---------------------------------------------------------------------
-    # Logs to read on each server.
+    # Logs to read on each server. A switch here applies to every server that does the job of the log (client access or transport, see
+    # Servers above); a server can override any key for itself with a Sources block of its own in its Servers line.
     # ---------------------------------------------------------------------
     Sources = @{
         HttpProxy       = $true    # Logging\HttpProxy\<protocol>: main source of client access (one line per request)
@@ -60,6 +73,12 @@
         ConnectivityLog = $true    # TransportRoles\Logs\Hub\Connectivity (Edge: ...\Edge\Connectivity), CONNECTLOG*.LOG
         PerformanceLog  = $false   # Opt-in, off by default: Logging\Diagnostics\DailyPerformanceLogs\*.blg, converted by a relog.exe child process, sixteen fixed counters (measured queue lengths and back pressure); read guide 9.8 first
         EwsBackEnd      = 'Auto'   # Auto | Never. Auto reads Logging\Ews only while an account that EWS requests name by security identifier cannot be resolved, within Collection.EwsEvidenceMBPerRun
+        # Sizes. Read once for each server and collection through its administrative share (C$, D$...): the size of a file is the one of its directory entry, the file is never opened.
+        QueueDatabaseSize = $true  # the size of mail.que and the free space of its volume at each collection (Queues over time). Its folder is the one -Mode Discover records from EdgeTransport.exe.config; run -Mode Discover again after changing it
+        DatabaseSize    = $true    # the size of each mailbox database file, once a day, with the free space of its volume and of the volume of its logs (Health, Databases). The databases are the ones -Mode Discover records; run it again after adding a database
+        # Server health. Opt-in: the counter files that a collector set writes on each Exchange server are read as text through the administrative share (ADMIN$), after the logs; nothing is started on the server.
+        PerformanceCounters         = $false  # Opt-in, off by default: ADMIN$\Logs\ExchangeLogReport\<run>\counters.csv of each server. Nothing is listed or read while it is off. Create the collector set on each server first: .\Run-Collector.cmd -Mode Status -CounterSetCommands prints the blocks to paste there
+        PerformanceCounterDatabases = $true   # With PerformanceCounters on: the counters of each mailbox database (a summary per hour, and the databases over a threshold or among the worst). $false leaves them out
     }
 
     # ---------------------------------------------------------------------
@@ -189,8 +208,9 @@
         MemoryBudgetMB        = 512              # SQLite caches + estimated row/worker buffers; not a process RAM ceiling
         Parallelism           = 0                # report CPU workers: 0 = up to 4, leaving one processor; 1 = sequential
         # A report reads the database. It reads the new log lines first only when the last collection is older
-        # than this and the period ends after it (-Collect / -NoCollect decide for one run). With the hourly
-        # scheduled collection, a report never waits for a collection. 0 = never on its own.
+        # than this and the period ends after it (-Collect / -NoCollect decide for one run). With a scheduled
+        # collection that runs more often than this, a report never waits for a collection: with a collection
+        # every N hours, set it to N x 60 + 30. 0 = never on its own.
         MaxDataAgeMinutes     = 90
         RetentionDays         = 0                # 0 = reports are never deleted; N: a report run removes the report folders this tool created more than N days ago (folders without its mark file are never removed)
         Title                 = 'Exchange Server usage and troubleshooting'
@@ -198,6 +218,8 @@
         Queues                = $true            # queue and connectivity history views
         Summary               = $true            # the summary of the period at the top of the HTML report (collapsible)
         HowToRead             = 'FirstVisit'     # FirstVisit: "How to read this report" open on the first visit | Closed | Off
+        DatabaseLowFreeSpacePercent = 15         # Health, Databases: a database is marked "Low free space" when the volume of its file has less free space than this share of the volume (1 to 90)
+        DecommissionServers   = @()              # servers you plan to remove or migrate, named as in Servers, e.g. @('EXCH03', 'EXCH04'): the Servers to decommission view then says who and what still uses each of them. Empty: nothing about decommission anywhere
         MailStatistics = @{
             Enabled           = $true            # the mail statistics tab and its three CSV files
             TopDomains        = 20               # domains listed in the top tables (1 to 1000)

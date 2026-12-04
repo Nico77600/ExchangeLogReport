@@ -183,10 +183,10 @@ namespace ExchangeLogReport
                 return _sessionCells = s;
             }
         }
-        /// <summary>The fields of MessageSelect (0..21), as ConvertRow reads them.</summary>
+        /// <summary>The fields of MessageSelect (0..22), as ConvertRow reads them.</summary>
         CellSource MessageCells()
         {
-            var s = new CellSource(SelectList(MessageSelect, " FROM message_rollup r"), 23);
+            var s = new CellSource(SelectList(MessageSelect, " FROM message_rollup r"), 24);
             s.Def(0, r => Iso(Long(r(1))), 1); s.Def(1, r => Iso(Long(r(2))), 2); s.Def(2, r => TimeUtil.Duration((Long(r(2)) - Long(r(1))) / 1000.0), 1, 2);
             s.Def(3, r => RollupText(r(3)), 3); s.Def(4, r => r(4), 4); s.Def(5, r => JsonSerializer.Deserialize<string[]>(Text(r(5))), 5);
             s.Def(6, r => r(6), 6); s.Def(7, r => r(7), 7); s.Def(8, r => r(8), 8); s.Def(9, r => r(9), 9); s.Def(10, r => r(10), 10);
@@ -194,6 +194,7 @@ namespace ExchangeLogReport
             s.Def(15, r => KindName(r(16)) == "message" ? r(15) : null, 15, 16); s.Def(16, r => KindName(r(16)), 16); s.Def(17, r => r(17), 17);
             s.Def(18, r => FamilyCell(r(18)), 18); s.Def(19, r => r(19), 19); s.Def(20, r => r(20), 20); s.Def(21, r => MarksCell(r(21)), 21);
             s.Def(22, r => ResultCell(r(18), r(19)), 18, 19);
+            s.Def(23, r => r(22), 22);
             return s;
         }
         /// <summary>The id and IssueFields (1..23), as IssueCells reads them (the values unpacked).</summary>
@@ -585,7 +586,7 @@ namespace ExchangeLogReport
         /// <summary>The columns a test reads: those of its terms, and every text and list column for free words.</summary>
         static IEnumerable<ServeViewColumn> Tested(ServeCellFilter filter, HashSet<ServeTerm> applied)
         {
-            var columns = filter.Terms.Where(t => !applied.Contains(t)).Select(t => t.Column);
+            var columns = filter.Terms.Where(t => !applied.Contains(t)).SelectMany(t => t.Alt == null ? new[] { t.Column } : new[] { t.Column, t.Alt });
             if (filter.Words.Count > 0) columns = columns.Concat(filter.View.Columns.Where(c => c.Kind == "text" || c.Kind == "list"));
             return columns.Distinct();
         }

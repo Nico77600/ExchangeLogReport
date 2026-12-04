@@ -20,10 +20,10 @@
 </p>
 
 **Author:** Nicolas Fabert  
-**Version:** 3.2.0
+**Version:** 3.3.0
 
 > [!TIP]
-> **Download the latest release.** Open the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest) and download **`ExchangeLogReport-3.2.0-win-x64.zip`** under *Assets* (its SHA-256 is in the release notes). That ZIP is the whole signed tool: its own PowerShell, the portal, SQLite and the guides. Nothing else is installed. Do not use the **Source code** archives or the green **Code** button: they hold the scripts only, without the PowerShell runtime or the SQLite tools. Check the download before you extract it: the publisher thumbprint (`0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6`), `gh attestation verify <zip> --repo Nico77600/ExchangeLogReport` and the SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json`, next to the ZIP) are described in the [developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download). To hear about new releases and security advisories, watch the repository on GitHub (Watch, then Custom, then Releases and Security alerts); see [SECURITY](SECURITY.md).
+> **Download the latest release.** Open the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest) and download **`ExchangeLogReport-3.3.0-win-x64.zip`** under *Assets* (its SHA-256 is in the release notes). That ZIP is the whole signed tool: its own PowerShell, the portal, SQLite and the guides. Nothing else is installed. Do not use the **Source code** archives or the green **Code** button: they hold the scripts only, without the PowerShell runtime or the SQLite tools. Check the download before you extract it: the publisher thumbprint (`0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6`), `gh attestation verify <zip> --repo Nico77600/ExchangeLogReport` and the SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json`, next to the ZIP) are described in the [developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download). To hear about new releases and security advisories, watch the repository on GitHub (Watch, then Custom, then Releases and Security alerts); see [SECURITY](SECURITY.md).
 
 > [!IMPORTANT]
 > Windows marks files downloaded from the Internet. After you extract the ZIP, check the publisher first (right-click a `.ps1`, for example `Invoke-ExchangeLogReport.ps1`, Properties, Digital Signatures: `Nicolas Fabert`), then unblock the extracted folder once:
@@ -51,7 +51,7 @@ Exchange writes gigabytes of logs per day and per server, and almost none of it 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="package/docs/images/readme-path-dark.png">
-  <img alt="The guided path. Set up once: 1 list the servers, 2 find the log folders with -Mode Discover, 3 run the first collection by hand with -Mode Collect (it reads 14 days) and then schedule it every hour, 4 check with -Mode Status. Then branch A, recurring reporting: 5 schedule the reports, 6 open the HTML report, 7 option: receive them by e-mail. Branch B, troubleshooting on demand: 5 run a Detailed report on the user and the period, 6 open the client session, 7 follow the timeline to the raw log lines. Branch C, investigate in the browser: 5 start the portal with Start-Portal.cmd, 6 read one day, the newest first, then move with Previous day, Next day, 1, 3 or 7 days or Jump to day, 7 open a session, a message or an SMTP client" src="package/docs/images/readme-path-light.png">
+  <img alt="The guided path. Set up once with the setup console: 1 list the servers, 2 find the log folders with Discover, 3 choose what is collected, save, then run the first collection (it reads 14 days) and create the hourly task, 4 check with -Mode Status. Then branch A, recurring reporting: 5 schedule the reports, 6 open the HTML report, 7 option: receive them by e-mail. Branch B, troubleshooting on demand: 5 run a Detailed report on the user and the period, 6 open the client session, 7 follow the timeline to the raw log lines. Branch C, investigate in the browser: 5 start the portal with Start-Portal.cmd, 6 read one day, the newest first, then move with Previous day, Next day, 1, 3 or 7 days or Jump to day, 7 open a session, a message or an SMTP client" src="package/docs/images/readme-path-light.png">
 </picture>
 
 One path for everyone. Set the tool up once (**1 to 4**), then take one branch, or several:
@@ -64,7 +64,7 @@ The commands use one example — servers `EXCH01` to `EXCH04`, the package extra
 
 | You want to | Run, from the package folder | You get |
 |---|---|---|
-| Set up once | `Run-Collector.cmd -Mode Discover`, then `Run-Collector.cmd -Mode Collect` by hand (the first collection reads 14 days), then the hourly task of step 3, then `Run-Collector.cmd -Mode Status` | the log folders of every server, the first 14 days of history, a status line per server |
+| Set up once | `Start-Setup.cmd` (the setup console), then its last page, Next steps: the scheduled tasks, the first collection (it reads 14 days), then `Run-Collector.cmd -Mode Status` | the configuration file written for you, the first 14 days of history, a status line per server |
 | **A · Usage report** (which servers are really used) | `Run-Collector.cmd -Range Last30Days` (a report is the default mode, Usage the default type) | `reports\ExchangeLogs_Usage_<period>_<time>\ExchangeLogs.html` + CSV files |
 | **B · Detailed report** (a user, a message, an incident) | `Run-Collector.cmd -ReportType Detailed -User alice@contoso.com -Start "2026-10-07 08:00" -End "2026-10-07 12:00"` | `ExchangeLogs.html`; above 200 MB of data, a small page **and** an `ExchangeLogs_data` folder next to it (keep them together, zip both to send them) |
 | **C · The portal** (investigate in the browser) | `Start-Portal.cmd` | the portal opens in your browser on `http://127.0.0.1:<port>`, on the newest collected day; stop it with **Stop portal** or Ctrl+C |
@@ -77,6 +77,23 @@ The commands use one example — servers `EXCH01` to `EXCH04`, the package extra
 # of the package; the .cmd files start the PowerShell inside the package
 cd "C:\Program Files\ExchangeLogReport"
 
+# 1 to 3 · The setup console: your servers and what each one does, Discover to find their
+# log folders, what is collected, how long, the schedule; then Save. Its last page, Next
+# steps, has one button for each command (the tasks, the first collection) and shows it in full
+.\Start-Setup.cmd
+
+# 4 · Check, right after the first collection: every server and every source has data
+.\Run-Collector.cmd -Mode Status
+# After the next full hour, Task Scheduler (taskschd.msc): the task "Exchange Log Report - collect"
+# shows Last run result 0x0
+```
+
+The console writes the configuration file, after keeping a copy of the previous one, and nothing else: every next step is an existing command, shown in full, that the window starts for you or that you can run yourself. Without a desktop (Windows Server Core, a remote session) it prints a text instead, and `Start-Setup.cmd -Check` reads the configuration as text. [User guide, chapter 3](package/docs/ExchangeLogReport-UserGuide.md#3-set-up-once).
+
+<details>
+<summary><b>Without the console</b> · the same four steps, by hand</summary>
+
+```powershell
 # 1 · List the servers: one @{ Name = 'EXCH01' } line per server, in Servers
 notepad .\config\ExchangeLogReport.config.psd1
 
@@ -91,11 +108,10 @@ notepad .\config\ExchangeLogReport.config.psd1
 schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "Exchange Log Report - collect" `
     /SC HOURLY /TR "\"C:\Program Files\ExchangeLogReport\Run-Collector.cmd\" -Mode Collect"
 
-# 4 · Check, right after the first collection: every server and every source has data
+# 4 · Check, right after the first collection
 .\Run-Collector.cmd -Mode Status
-# After the next full hour, Task Scheduler (taskschd.msc): the task "Exchange Log Report - collect"
-# shows Last run result 0x0
 ```
+</details>
 
 Always start the tool through `Run-Collector.cmd`, by hand and in the scheduled tasks: it checks the package, then starts the PowerShell inside it with the right settings. Typed without argument, it shows the status.
 
@@ -128,7 +144,7 @@ notepad .\config\ExchangeLogReport.config.psd1
 <details>
 <summary><b>What you get every month</b> · the usage of every server: EXCH04 used by nobody, EXCH03 by 7 users and a scanner only — the people to contact before it goes</summary>
 <br>
-<a href="package/docs/images/readme-report-overview.png?raw=true"><img alt="Usage report over a month: 3 of 4 servers really used; the tile Users on OAuth; EXCH03 used by 7 users only; EXCH04 without real usage (generated demonstration logs)" src="package/docs/images/readme-report-overview.png"></a>
+<a href="package/docs/images/readme-report-overview.png?raw=true"><img alt="Usage view of a report: the five doors, 3 of 4 servers really used, the tile Users on legacy authentication, EXCH03 used by 7 users only and EXCH04 without real usage, both marked to decommission (generated demonstration logs)" src="package/docs/images/readme-report-overview.png"></a>
 </details>
 
 <details>
@@ -167,7 +183,7 @@ A message that did not arrive (`-User bob@contoso.com`, tab **Messages**) or an 
 
 - It runs on this computer only (`127.0.0.1`), with a private link for each start.
 - It never collects, never sends mail and never changes the database.
-- **6** · Pick the days in the **day bar** under the tiles: **1 day**, **3 days**, **7 days**, **Previous day**, **Next day**, **Jump to day** (or **From** / **To**, then **Apply**). Then a tab: **Client sessions**, **Messages**, **SMTP clients**, **Authentication**, **Mail statistics**... A pill tells where the rows are: **Loaded** (in the page) or **Remote** (more than 50,000 rows, read on the server). Filters and search cover the whole period either way.
+- **6** · Pick the days in the **day bar** under the header: **1 day**, **3 days**, **7 days**, **Previous day**, **Next day**, **Jump to day** (or **From** / **To**, then **Apply**). Then a view, with the doors of the header (**Mail flow**, **Client access**, **Usage**, **Health**), and one of its tabs: **Client sessions**, **Messages**, **SMTP clients**, **Authentication**, **Mail statistics**... A pill tells where the rows are: **Loaded** (in the page) or **Remote** (more than 50,000 rows, read on the server). Filters and search cover the whole period either way.
 - **7** · Click a row: its timeline, its route or its transcript. **Export view to CSV** writes the filtered list.
 
 ```powershell
@@ -177,11 +193,11 @@ A message that did not arrive (`-User bob@contoso.com`, tab **Messages**) or an 
 # Stop it with Stop portal, top right (or Ctrl+C in its window)
 ```
 
-**What you see** · the page of the Detailed report on 7 days, zones ① to ⑥: ① the tiles (with **Users on OAuth**), ② the day bar with the rows of each day, ③ the servers, ④ the activity by day, ⑤ the tabs with their **Loaded** / **Remote** pills, ⑥ **Stop portal**
+**What you see** · the page of the Detailed report on 7 days: the five doors in the header, the day bar with the rows of each day, the summary in words (folded), and the overview of the open view with its tabs and their **Loaded** / **Remote** pills
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="package/docs/images/portal-overview-dark.png">
-  <img alt="The portal on 7 days, with six numbered zones: 1 the tiles (servers really used, real users, client requests, messages, Users on OAuth), 2 the day bar (1 day, 3 days, 7 days selected, Previous day, Next day, Jump to day, From, To, Server, User, Apply) with one button per day and its rows, 3 the four servers, 4 the activity by day, 5 the tabs, Client sessions and Messages marked Remote, 6 Stop portal (generated demonstration logs)" src="package/docs/images/portal-overview.png">
+  <img alt="The portal on 7 days: the five doors in the header (Mail flow, Client access, Usage, Health, Servers to decommission), the day bar with one button per day, the summary folded, and the overview of Mail flow (generated demonstration logs)" src="package/docs/images/portal-overview.png">
 </picture>
 
 <details>
@@ -206,14 +222,14 @@ A message that did not arrive (`-User bob@contoso.com`, tab **Messages**) or an 
 
 Which phones and applications still send a password (Basic) or use Windows authentication instead of OAuth? Three clicks, in the Usage report or in the portal:
 
-1. Read the tile **Users on OAuth**: the share of users on OAuth, and how many still use Basic, with the two protocols that have the most (for example *Ews 257, Eas 176*).
-2. Click the **Authentication** tab: one row per protocol and authentication type (**OAuth** in green, **Basic** in orange), with its users, clients and devices.
-3. Click a row, for example **Eas** / **Basic**: the users and the devices behind it, with their last activity — the people to contact.
+1. Read the tile **Users on legacy authentication** of the **Usage** view: how many of the real users still use Kerberos, NTLM or Negotiate, or Basic, with the three counts in its note.
+2. Click it: **Modern against legacy authentication** shows the users on each, the legacy users cut into three, and one bar for each protocol (**Basic** in orange).
+3. Click the line **Basic**, then a row of the list **Authentication**, for example **Eas** / **Basic**: the users and the devices behind it, with their last activity — the people to contact.
 
 <details>
-<summary><b>What you see</b> · the Authentication tab, then the row Eas / Basic opened</summary>
+<summary><b>What you see</b> · the Authentication list, then the row Eas / Basic opened</summary>
 <br>
-<a href="package/docs/images/portal-authentication.png?raw=true"><img alt="The Authentication tab: one row per protocol and authentication type with its users, clients, devices and requests; OAuth possible Yes, No or empty; the row Eas - Basic circled (generated demonstration logs)" src="package/docs/images/portal-authentication.png"></a>
+<a href="package/docs/images/portal-authentication.png?raw=true"><img alt="The Authentication list: one row per protocol and authentication type with its users, clients, devices, requests and the column Modern or legacy; OAuth possible Yes, No or empty (generated demonstration logs)" src="package/docs/images/portal-authentication.png"></a>
 <br><br>
 <a href="package/docs/images/portal-authentication-row.png?raw=true"><img alt="The row Eas - Basic opened: 176 users and their iPhones that still send a password, with device ID, servers, requests and last activity; Close, circled, returns to the list (generated demonstration logs)" src="package/docs/images/portal-authentication-row.png"></a>
 </details>
@@ -235,8 +251,12 @@ Reports read the database: they take seconds to minutes, never wait for the coll
 - **One entry point, one configuration file.** `Invoke-ExchangeLogReport.ps1` (started by `Run-Collector.cmd`) finds the log folders (`-Mode Discover`), collects (`-Mode Collect`), builds a report from the database (`-Range`, `-Date`, `-Month`, `-Start` / `-End`, `-ReportType`, `-User`, `-Server`), sends it by e-mail (`-SendMail`, `-Mode MailCheck`), shows what the database holds (`-Mode Status`) or serves it in the browser (`-Mode Portal`, started by `Start-Portal.cmd`). No parameter is ignored silently: a period that contradicts another is an error, and a parameter that the mode does not use is shown with the reason.
 - **A local portal beside the reports.** The portal reads the same database, read-only, on `127.0.0.1` only, with a private link for each start. It loads only the page or the detail you ask for — client sessions, message routes, SMTP client groups and conversations — so a long period opens at once. Message hashes only accelerate lookups: the exact Message-ID text is always compared.
 - **The portal reads only the days you choose.** It opens on the newest day; a list of more than 50,000 rows stays on the server and is read as you scroll, so a large database answers in seconds.
-- **Edge Transport servers too.** Run on the Edge itself, the tool reads only its SMTP protocol logs and message tracking, and builds an **Edge report**: messages, SMTP clients (who sends to the Edge) and SMTP destinations (Exchange Online, internet MX, the mailbox servers).
+- **Edge Transport servers too.** Run on the Edge itself, the tool reads its transport logs, queue database size and optional performance counters, and builds an **Edge Transport report** with two perimeter views (**Mail flow** with perimeter statistics, messages, SMTP clients and SMTP destinations; **Health** with transport and machine counters), plus **Servers to decommission** when listed.
 - **Mail and queues over time.** Besides the client access, the tool keeps the mail statistics (volumes, delays, TLS, domains) and the history of the transport queues, read from the queue and connectivity logs, so that a backlog of last month is still visible. The performance logs of Exchange are an opt-in source, off by default.
+- **Five views, one page.** The report and the portal open on one of five views: **Mail flow**, **Client access**, **Usage**, **Health** and, when you list servers to remove, **Servers to decommission**. A tile of the header opens each of them; a click on a tile or a link opens a list with its filter shown, and Back returns. A summary in words says what needs attention, and the end of each dialog (**Around this...**) links to the other views for the same session, user, message or SMTP client.
+- **Capacity and health.** The tool reads the size of `mail.que` and of each mailbox database and the free space of their volumes (the file is never opened), and shows the growth and an estimate of the time left before a volume is full. Optionally, the performance counters of each server give the **Health** view hour by hour and the back pressure that the server measured: a Windows data collector set that an administrator pastes once on each server, from a text that the tool prints ([user guide, chapter 13](package/docs/ExchangeLogReport-UserGuide.md#13-server-health-performance-counters-optional)).
+- **A setup console.** `Start-Setup.cmd` is a window that writes the configuration file for you (the servers, what each one does, what is collected, how long, the schedule, the e-mail) and then lists the commands that make the collection run. It does nothing else.
+- **A signed engine library.** The engine ships as one assembly signed by the author, built the same way anywhere and checked before it is loaded: nothing is compiled when the tool starts, and a changed or quarantined file stops the tool with a clear message.
 - **Read-only** for Exchange: the tool only reads log files and settings (`Get-*` cmdlets, IIS configuration) and never changes a setting. The reports stay on the local disk, unless the `Mail` section sends them by e-mail: anonymous, Basic or Kerberos (GSSAPI) authentication, STARTTLS or TLS.
 
 ## Noise removed before storage
@@ -263,17 +283,17 @@ The 1–3 GB of logs per day and server of a production environment never reach 
 
 ## Reports
 
-Nine tabs — **Client sessions**, **Failed and slow requests**, **Users**, **Operations**, **Authentication**, **Mail statistics**, **Messages**, **SMTP clients** and **Queues over time** — with search, filters, sortable columns and export, up to every row of every table. **Mail statistics** and **Queues over time** are panels: the volumes, delays, TLS and domains of the mail, and the queues of each server over days and months. On an Edge Transport server, the report shows the mail flow only: **Messages**, **SMTP clients** and **SMTP destinations**, with the two panels. Every report also writes complete CSV files. The page explains itself to a reader who does not know Exchange: a summary of what it says, a four-step reading order, a glossary and the days the data covers. Click a screenshot to open it at full size.
+Five views — **Mail flow**, **Client access**, **Usage**, **Health** and **Servers to decommission** (only when you list servers to remove) — each with its tabs: **Client sessions**, **Failed and slow requests**, **Users and devices**, **Operations**, **Authentication**, **Mail statistics**, **Messages**, **SMTP clients**, **Queues over time**, **Trends**, **Hour by hour**, **Databases**... with search, filters, sortable columns and export, up to every row of every table. A **scope bar** (the period, the server, the user) applies to every view. **Mail statistics**, **Queues over time** and the panels of Usage and Health show the volumes, delays, TLS and domains of the mail, the queues of each server over days and months, the trends week by week, and the size and growth of the databases. On an Edge Transport server, the report has two views, **Mail flow** and **Health**, built for the perimeter. Every report also writes complete CSV files. The page explains itself to a reader who does not know Exchange: a summary of what it says, in words, a four-step reading order, a glossary and the days the data covers. Click a screenshot to open it at full size.
 
 **Overview** · which servers are really used, by whom, with which protocols
 
-<a href="package/docs/images/readme-report-overview.png?raw=true"><img alt="Overview of the HTML report: servers really used, real users, client requests, messages, users on OAuth, and one card per server with its verdict and protocols" src="package/docs/images/readme-report-overview.png"></a>
+<a href="package/docs/images/readme-report-overview.png?raw=true"><img alt="Overview of the Usage view of the HTML report: the five doors, the servers really used, the users on legacy authentication, and one card per server with its verdict and protocols" src="package/docs/images/readme-report-overview.png"></a>
 
 **Client session** · the timeline across the front-end and back-end logs; a step shows the fields kept and where its raw lines are
 
 <a href="package/docs/images/readme-report-session.png?raw=true"><img alt="Client session of a blocked ActiveSync device: each FolderSync answered HTTP 200 but UserDisabledForSync in the back end, with the request fields and the commands that find the raw lines on the front-end and back-end servers" src="package/docs/images/readme-report-session.png"></a>
 
-**Authentication** · which protocols and users are on OAuth, and who still uses Basic or Negotiate: one row per protocol and authentication type, its users and devices one click away, and the tile **Users on OAuth** on the overview
+**Authentication** · which protocols and users are on modern authentication (OAuth), and who still uses legacy authentication (Kerberos, NTLM or Negotiate, Basic): one row per protocol and authentication type, its users and devices one click away, and the tile **Users on legacy authentication** on the Usage overview
 
 <details>
 <summary><b>Message</b> · recipients, route across the servers and SMTP transcripts</summary>
@@ -293,7 +313,7 @@ Nine tabs — **Client sessions**, **Failed and slow requests**, **Users**, **Op
 <a href="package/docs/images/readme-console-report.png?raw=true"><img alt="Console of a detailed report" src="package/docs/images/readme-console-report.png"></a>
 </details>
 
-**The portal** is the same page as the Detailed report, on the days you choose in its day bar: the same tiles and nine tabs, a row opens its timeline, its route or its transcript, and **Export view to CSV** writes the filtered list. A tab of more than 50,000 rows is **Remote**: read on the server as you scroll, with filters and search over the whole period.
+**The portal** is the same page as the Detailed report, on the days you choose in its day bar: the same five views, a row opens its timeline, its route or its transcript, and **Export view to CSV** writes the filtered list. A tab of more than 50,000 rows is **Remote**: read on the server as you scroll, with filters and search over the whole period.
 
 <a href="package/docs/images/portal-server-selection.png?raw=true"><img alt="The Client sessions tab of the portal filtered on the Basic authentication type over 7 days: the chip Server selection: Authentication in Basic, the pill Loaded and 4,633 of 4,633 rows (generated demonstration logs)" src="package/docs/images/portal-server-selection.png"></a>
 
@@ -331,20 +351,21 @@ A distribution list replaced by its members is shown as *(Expanded)* and not cou
 
 ## Quick start
 
-1. Download `ExchangeLogReport-3.2.0-win-x64.zip` from the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest), check it ([developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download)) and extract it to a local folder that only the administrators can change, preferably under `%ProgramFiles%` (`C:\Program Files\ExchangeLogReport`, the folder of every example of the guides), check the publisher and unblock the folder (see *Important* above), then lock the folder down ([developer guide, 5.2](package/docs/ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)).
-2. Open Windows PowerShell as administrator in that folder and follow *Set up once · 1 to 4* in [Get started](#get-started): list the servers, run `-Mode Discover`, run the first collection by hand with `-Mode Collect`, create the hourly task, then check with `-Mode Status`.
+1. Download `ExchangeLogReport-3.3.0-win-x64.zip` from the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest), check it ([developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download)) and extract it to a local folder that only the administrators can change, preferably under `%ProgramFiles%` (`C:\Program Files\ExchangeLogReport`, the folder of every example of the guides), check the publisher and unblock the folder (see *Important* above), then lock the folder down ([developer guide, 5.2](package/docs/ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)).
+2. Open Windows PowerShell as administrator in that folder and follow *Set up once · 1 to 4* in [Get started](#get-started): start the setup console (`Start-Setup.cmd`), list the servers and what they do, save, then use its Next steps page to create the tasks and run the first collection, and check with `-Mode Status`.
 3. Take branch A, B or C of [Get started](#get-started).
 
 ## Package layout
 
-The ZIP has one top folder, `ExchangeLogReport-3.2.0-win-x64`:
+The ZIP has one top folder, `ExchangeLogReport-3.3.0-win-x64`:
 
 ```text
-Run-Collector.cmd  Start-Portal.cmd  Database-Storage.cmd   launchers: verify the package, then start the bundled PowerShell
-Invoke-ExchangeLogReport.ps1  Database-Storage.ps1  ExchangeLogReport.psm1  ExchangeLogReport.psd1   signed scripts
+Run-Collector.cmd  Start-Portal.cmd  Start-Setup.cmd  Database-Storage.cmd   launchers: verify the package, then start the bundled PowerShell
+Invoke-ExchangeLogReport.ps1  Database-Storage.ps1  Start-Setup.ps1  ExchangeLogReport.psm1  ExchangeLogReport.psd1   signed scripts (ten in all, with those of src\)
+engine\ExchangeLogReport.Engine.dll        the engine, built from the C# sources, signed by the author
 PackageIntegrity.psd1                      owner-signed list of every protected file and its SHA-256
 config\ExchangeLogReport.config.psd1       the only file you edit (plus the generated paths and mail credential)
-src\   lib\sqlite\   templates\   docs\    C# sources compiled in memory, SQLite, report template, HTML guides
+src\   lib\sqlite\   templates\   docs\    C# sources of the engine, SQLite, report template, HTML guides
 powershell\   sqlite-tools\                PowerShell 7 runtime, SQLite command-line tool
 data\  reports\  logs\                     created at run time
 ```
@@ -357,8 +378,8 @@ The `package` folder of this repository holds the scripts and sources of the too
 
 | Document | Content |
 |---|---|
-| **[User guide](package/docs/ExchangeLogReport-UserGuide.md)** | **The guided path**, step by step: set up once (**1 to 4**), then **A · Recurring reporting** (scheduled HTML reports, e-mail as an option), **B · Troubleshooting** (a user, a message, an incident) or **C · Investigate in the browser** (the portal). Each step gives the command to copy, what you should see and what to do if not; then how to keep it running, how to change the examples and the rare database maintenance. |
-| **[Developer guide](package/docs/ExchangeLogReport-Guide.md)** | Everything else: the principles, where to run the tool and with which account, installation, configuration (servers and log folders found by `-Mode Discover`, sources, noise rules, slow-request threshold, retention), the scheduled collection and reports, the e-mail settings, how to read each tab of the report, the correlation rules, the data model, the portal, volumes and performance, troubleshooting, how to modify and validate the tool. |
+| **[User guide](package/docs/ExchangeLogReport-UserGuide.md)** | **The guided path**, step by step: set up once with the setup console (**1 to 4**), then **A · Recurring reporting** (scheduled HTML reports, e-mail as an option), **B · Troubleshooting** (a user, a message, an incident) or **C · Investigate in the browser** (the portal). Each step gives the command to copy, what you should see and what to do if not; then the five views of the report and the Portal, the optional performance counters, how to keep it running, how to change the examples and the rare database maintenance. |
+| **[Developer guide](package/docs/ExchangeLogReport-Guide.md)** | Everything else: the principles, where to run the tool and with which account, installation, configuration (servers and log folders found by `-Mode Discover`, sources, noise rules, slow-request threshold, retention), the scheduled collection and reports, the e-mail settings, how to read each view of the report, the setup console, the correlation rules, the data model, the portal, volumes and performance, troubleshooting, how to modify and validate the tool. |
 | [CHANGELOG](CHANGELOG.md) | What changed, the upgrade steps from 2.1.1 and the validation of each version. |
 | [SECURITY](SECURITY.md) · [PROVENANCE](PROVENANCE.md) | How to report a vulnerability · how the revision was reviewed and how the package is signed and attested. |
 
@@ -376,9 +397,9 @@ The tool was also validated on a lab of four Exchange Server SE servers (two sit
 
 ## Data handling
 
-**The package is checked before it runs.** Every launcher checks the files of the package against a list signed by the author; a changed or unknown file stops the tool before anything runs. Your configuration is not checked: it is yours to edit. How the check works: [developer guide, 5.1](package/docs/ExchangeLogReport-Guide.md#51-package-integrity).
+**The package is checked before it runs.** Every launcher checks the files of the package against a list signed by the author, and the engine library against its own signature; a changed, missing or unknown file stops the tool before anything runs, and the tool compiles nothing in its place. The engine library is rebuilt from the tagged sources when a release is published, and the build is checked against the signed list. Your configuration is not checked: it is yours to edit. How the check works: [developer guide, 5.1](package/docs/ExchangeLogReport-Guide.md#51-package-integrity).
 
-**The tool only reads Exchange.** It writes its database, reports and logs on the local disk of the collector. The portal runs on this computer only (`127.0.0.1`, port 8765 by default): anyone who has its private link reads everything the portal shows, and the link is on the command line of the browser at launch, so never share it and start the portal in your own session ([developer guide, 15.7](package/docs/ExchangeLogReport-Guide.md#157-who-can-read-the-portal)). The portal is started from an elevated console, and the browser it opens is not elevated.
+**The tool only reads Exchange.** It writes its database, reports and logs on the local disk of the collector. The one thing you can create on a server, the optional performance collector set, is created by you from a text that the tool prints; the tool never creates it. The portal runs on this computer only (`127.0.0.1`, port 8765 by default): anyone who has its private link reads everything the portal shows, and the link is on the command line of the browser at launch, so never share it and start the portal in your own session ([developer guide, 15.7](package/docs/ExchangeLogReport-Guide.md#157-who-can-read-the-portal)). The portal is started from an elevated console, and the browser it opens is not elevated.
 
 **The database is for administrators.** The `data` and `logs` folders belong to the administrators and SYSTEM (and the collector account when it is neither): the tool announces any other access, then sets the permissions back after a notice of seven days. Each run that writes adds one signed seal to the database, so that an older file put back or a changed row is noticed; this is detection, not prevention. What it protects and what no tool can promise: [developer guide, 5.2 and 5.6](package/docs/ExchangeLogReport-Guide.md#56-protecting-the-database).
 
@@ -396,7 +417,7 @@ Report e-mail is disabled in the delivered configuration. `-SendMail` or `Mail.E
 
 **Deployment checklist.** The security requirements of a deployment, gathered on one page (accounts, folder permissions, SMB signing, e-mail, clocks, volume encryption, retention, and the outbound connections of the platform; the tool itself needs no Internet access): [Annex D of the developer guide](package/docs/ExchangeLogReport-Guide.md#annex-d--deployment-security-checklist).
 
-**A verdict is not a decommissioning decision.** *No real usage* and the absence of warnings do not by themselves authorise the decommissioning of a server: SMTP, message tracking, MAPI and POP/IMAP sources have no stale check ([developer guide, chapter 9](package/docs/ExchangeLogReport-Guide.md#9-reading-the-report)).
+**A verdict is not a decommissioning decision.** *No real usage*, *Ready* and the absence of warnings do not by themselves authorise the decommissioning of a server: SMTP, message tracking, MAPI and POP/IMAP sources have no stale check ([developer guide, chapter 9](package/docs/ExchangeLogReport-Guide.md#9-reading-the-report)).
 
 Passwords and other sign-in data of SMTP conversations are removed before the database stores them. Transcripts stored by an earlier version are masked in reports and CSV exports; the existing database content is not rewritten.
 

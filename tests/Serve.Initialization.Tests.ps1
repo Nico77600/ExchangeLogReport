@@ -12,15 +12,36 @@ BeforeAll {
         if ($LASTEXITCODE -ne 0) { throw ($output -join "`n") }
         return $output -join "`n"
     }
-    # A fake verifier cannot pass: the module checks the owner signature of src\Test-PackageIntegrity.ps1 before running it.
-    function Write-TestVerifier([string]$Code) {
-        [void][IO.Directory]::CreateDirectory((Join-Path $script:Package 'src'))
-        [IO.File]::WriteAllText((Join-Path $script:Package 'PackageIntegrity.psd1'), '@{}')
-        [IO.File]::WriteAllText((Join-Path $script:Package 'src\Test-PackageIntegrity.ps1'), $Code)
+    $script:VerifiedFiles = & $script:Module { $script:VerifiedPowerShellFiles }
+    # A fake verifier cannot pass: the module holds all verified files and checks the owner signature of src\Test-PackageIntegrity.ps1 before running it.
+    function Initialize-TestPackage([string]$Path, [string]$VerifierCode) {
+        [void][IO.Directory]::CreateDirectory($Path)
+        [IO.File]::WriteAllText((Join-Path $Path 'PackageIntegrity.psd1'), '@{}')
+        foreach ($relative in $script:VerifiedFiles) {
+            if ($relative -eq 'src\Test-PackageIntegrity.ps1') { continue }
+            $target = Join-Path $Path $relative
+            [void][IO.Directory]::CreateDirectory((Split-Path $target -Parent))
+            [IO.File]::WriteAllText($target, '# synthetic test placeholder')
+        }
+        if ($PSBoundParameters.ContainsKey('VerifierCode')) {
+            $verifier = Join-Path $Path 'src\Test-PackageIntegrity.ps1'
+            [void][IO.Directory]::CreateDirectory((Split-Path $verifier -Parent))
+            [IO.File]::WriteAllText($verifier, $VerifierCode)
+        }
     }
 }
 AfterAll {
     & $script:Module { param($Root) $script:ToolRoot = $Root } $script:Root
+    $held = [AppDomain]::CurrentDomain.GetData('ExchangeLogReport.HeldFiles')
+    if ($null -ne $held -and $script:Work) {
+        $prefix = [IO.Path]::GetFullPath($script:Work) + [IO.Path]::DirectorySeparatorChar
+        foreach ($key in @($held.Keys)) {
+            if ($key.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $stream = $null
+                if ($held.TryRemove($key, [ref]$stream) -and $null -ne $stream) { $stream.Dispose() }
+            }
+        }
+    }
     if ($script:Work) { Remove-Item -LiteralPath $script:Work -Recurse -Force }
 }
 
@@ -44,8 +65,8 @@ Describe 'Serve package preflight' {
         Should -Invoke Initialize-ExlEngine -ModuleName ExchangeLogReport -Times 1 -Exactly
     }
     It 'does not let development mode bypass a present manifest with a missing verifier' {
-        [IO.File]::WriteAllText((Join-Path $script:Package 'PackageIntegrity.psd1'), '@{}')
-        { Start-ExlServe -DatabasePath 'synthetic.sqlite' -DevelopmentMode -NoBrowser } | Should -Throw '*verifier is missing*'
+        Initialize-TestPackage $script:Package
+        { Start-ExlServe -DatabasePath 'synthetic.sqlite' -DevelopmentMode -NoBrowser } | Should -Throw '*PackageFileMissing*Test-PackageIntegrity.ps1*'
         Should -Invoke Initialize-ExlEngine -ModuleName ExchangeLogReport -Times 0 -Exactly
     }
     It 'does not interpret a manifest directory as an unmanifested development checkout' {
@@ -54,7 +75,7 @@ Describe 'Serve package preflight' {
         Should -Invoke Initialize-ExlEngine -ModuleName ExchangeLogReport -Times 0 -Exactly
     }
     It 'refuses a verifier without the owner signature before running it, even in development mode' {
-        Write-TestVerifier 'param($Root) [IO.File]::WriteAllText((Join-Path $Root "executed"), "yes"); [pscustomobject]@{ Status = "Valid" }'
+        Initialize-TestPackage $script:Package 'param($Root) [IO.File]::WriteAllText((Join-Path $Root "executed"), "yes"); [pscustomobject]@{ Status = "Valid" }'
         { Start-ExlServe -DatabasePath 'synthetic.sqlite' -DevelopmentMode -NoBrowser } | Should -Throw '*owner signature*'
         Test-Path -LiteralPath (Join-Path $script:Package 'executed') | Should -BeFalse
         Should -Invoke Initialize-ExlEngine -ModuleName ExchangeLogReport -Times 0 -Exactly
@@ -74,9 +95,7 @@ Describe 'Serve package preflight' {
 Describe 'In-memory engine initialization' {
     It 'verifies a present package manifest before loading SQLite or reusing any engine' {
         $package = Join-Path $script:Work 'direct'
-        [void][IO.Directory]::CreateDirectory((Join-Path $package 'src'))
-        [IO.File]::WriteAllText((Join-Path $package 'PackageIntegrity.psd1'), '@{}')
-        [IO.File]::WriteAllText((Join-Path $package 'src\Test-PackageIntegrity.ps1'), 'param($Root) throw "direct-integrity-executed"')
+        Initialize-TestPackage $package 'param($Root) throw "direct-integrity-executed"'
         foreach ($root in @($package, ($package + '\'))) {
             { Initialize-ExlEngine -Root $root } | Should -Throw '*owner signature*'
         }

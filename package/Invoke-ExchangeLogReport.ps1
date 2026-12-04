@@ -11,7 +11,7 @@
       1. COLLECT  Log files of every configured server -> local SQLite database.
                   Only the new part of each file is read. System mailboxes, health probes,
                   load balancer checks and other noise are removed BEFORE storage and
-                  counted by reason. Schedule it every hour: -Mode Collect. The first
+                  counted by reason. Schedule it every hour: -Mode Collect (another rhythm: -CreateTasks with -CollectionIntervalHours). The first
                   collection reads the last Collection.BackfillDays days.
       2. REPORT   SQLite database -> CSV + HTML files in a local folder, in seconds or minutes.
                   The report reads the new log lines first only when the last collection is
@@ -174,9 +174,21 @@
 
 .PARAMETER CreateTasks
     Status mode: after the status, creates the scheduled tasks of Health.Tasks.Names that do not exist yet (the collection every hour,
-    the daily report at 07:00, the monthly report on the 1st at 07:00), as SYSTEM, from this folder. A task that exists is never
-    changed. It needs a PowerShell window run as administrator; where it cannot create a task it changes nothing and shows the
-    schtasks command that does. Off unless asked.
+    or at the rhythm of -CollectionIntervalHours, the daily report at 07:00, the monthly report on the 1st at 07:00), as SYSTEM, from this
+    folder. A task that exists is never changed. It needs a PowerShell window run as administrator; where it cannot create a task it changes
+    nothing and shows the schtasks command that does. Off unless asked.
+
+.PARAMETER CollectionIntervalHours
+    Status mode, with -CreateTasks: how often the collection task runs, in hours: 1, 2, 3, 4, 6, 8, 12 or 24 (they divide a day, so the
+    collection runs at the same hours every day; 24 is once a day at 06:00). Default: 1. There is still one collection task, with another
+    repetition. A collection task that exists is never changed: with another rhythm, the commands that delete it and create it again are
+    shown. Reports and the Portal then show data up to that many hours old; Report.MaxDataAgeMinutes is best set to the interval in
+    minutes plus 30 (developer guide, chapter 7).
+
+.PARAMETER CounterSetCommands
+    Status mode: prints, and does nothing else, the text that creates the collector set of the performance counters on each Exchange server: the servers of the
+    configuration with their role, then the blocks to paste in Windows PowerShell, run as administrator, on each server (Create, Check, and the two steps of Remove).
+    The tool creates nothing, changes nothing and contacts no server. Needed once per server before Sources.PerformanceCounters is turned on.
 
 .PARAMETER VerifyIntegrity
     Status mode: reads every seal and every sealed row of the integrity ledger again and says whether the sealed mail-flow rows are
@@ -204,6 +216,10 @@
     Scheduled collection, every hour. The first one reads the last Collection.BackfillDays days.
 
 .EXAMPLE
+    .\Invoke-ExchangeLogReport.ps1 -Mode Status -CreateTasks -CollectionIntervalHours 2
+    Creates the tasks that do not exist yet, with the collection every 2 hours instead of every hour.
+
+.EXAMPLE
     .\Invoke-ExchangeLogReport.ps1 -Range Last30Days
     Usage of every server over 30 days (which servers are really used).
 
@@ -216,6 +232,10 @@
     An incident window (custom period, -Range Custom is implied) from the data already collected.
 
 .EXAMPLE
+    .\Invoke-ExchangeLogReport.ps1 -Mode Status -CounterSetCommands
+    Prints the blocks that create the collector set of the performance counters, to paste on each Exchange server (nothing is created, no server is contacted).
+
+.EXAMPLE
     .\Invoke-ExchangeLogReport.ps1 -Mode MailCheck
     Checks the Mail section: TLS, authentication and a test message to Mail.To.
 
@@ -225,15 +245,19 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.2.0
+    Version : 3.3.0
     Exit codes : 0 = success, 1 = failure, 2 = finished with warnings (a server, a folder or a file could not
                  be read, a source is stale, the IIS log folders changed since -Mode Discover, or the report
                  could not be sent by e-mail).
     Documentation : docs\ExchangeLogReport-UserGuide.html (user guide: prerequisites, everyday commands) and
                     docs\ExchangeLogReport-Guide.html (developer guide)
+    Runtime : every start by the bundled PowerShell (powershell\pwsh.exe) has the settings that the package writes into
+              powershell\pwsh.runtimeconfig.json: tiered profile-guided optimization off, a generation 0 budget of 32 MB
+              for the garbage collector, and startup hooks off (DOTNET_STARTUP_HOOKS is ignored). A start by another
+              PowerShell has none of them.
     Launcher : Run-Collector.cmd starts this script with the server garbage collector (DOTNET_gcServer=1,
-               DOTNET_GCHeapCount=4, DOTNET_GCNoAffinitize=1). A direct pwsh.exe -File call keeps the
-               workstation garbage collector unless it sets the same variables.
+               DOTNET_GCHeapCount=4, DOTNET_GCNoAffinitize=1) and leaves the generation 0 budget to that collector
+               (DOTNET_GCgen0MaxBudget=0). Start-Portal.cmd sets nothing more.
 
     This Script is a Personal project.
     It's provided "AS-IS". It's not an official Microsoft product so no support can be expected from Microsoft.
@@ -295,6 +319,10 @@ param(
     [switch]$SendMail,
     [switch]$Anonymised,
     [switch]$CreateTasks,
+    # -Mode Status -CreateTasks: how often the collection task runs, in hours.
+    [ValidateSet(1, 2, 3, 4, 6, 8, 12, 24)][int]$CollectionIntervalHours = 1,
+    # -Mode Status: print the blocks that create, check and remove the collector set of the performance counters on a server (nothing is created, no server is contacted).
+    [switch]$CounterSetCommands,
     # -Mode Status: read every seal and every sealed row of the integrity ledger again (minutes on a large database).
     [switch]$VerifyIntegrity,
     # -Mode Status: put back the permissions saved by a correction of the data folder (the file named in the message of the correction).
@@ -391,6 +419,88 @@ function Get-RefusedReparseTag {
     if (Test-ReparseTagAllowed $tag) { return $null }
     return $tag.ToString('X8')
 }
+$script:VerifiedPowerShellFiles = @('Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1', 'src\Get-ExlExchangeSettings.ps1',
+    'Start-Setup.ps1', 'src\Setup.Config.ps1', 'src\Setup.Model.ps1', 'src\Setup.Gui.ps1')
+function Lock-PackageFiles {
+    <#
+        Holds the verifier, the PowerShell files that the signed manifest lists and the manifest itself, from before the signature of the verifier is judged until the process
+        ends. Each is opened for reading with a sharing that denies writing and deleting, its final path on the volume is compared with the path under the package root
+        (GetFinalPathNameByHandleW against GetLongPathNameW, so a junction or symlink cannot redirect the open to another folder), and the streams are committed to the process
+        (application-domain data 'ExchangeLogReport.HeldFiles') only once every file is open and verified: on any failure every stream opened by this call is disposed.
+        A file that another process holds for a moment is tried again after 25, 50, 100, 200, 400, 400 and 400 ms, only for access denied (0x80070005) and a sharing
+        violation (0x80070020): the bounds of Invoke-ExlWorkStep in the module, which is not loaded yet. Every refusal carries an identifier (PackageFileMissing,
+        PackageFileLocked, PackageFileRedirected). The same text is in the three entry scripts and in the module.
+    #>
+    param([Parameter(Mandatory)][string]$Root)
+    $api = Get-Variable -Name FinalPathApi -Scope Script -ValueOnly -ErrorAction Ignore
+    if ($null -eq $api) {
+        $module = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly([Reflection.AssemblyName]::new('FinalPath'), [Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('FinalPath')
+        $native = $module.DefineType('Native', 'Public, Abstract, Sealed')
+        foreach ($call in @(@('GetFinalPathNameByHandleW', [uint32], @([IntPtr], [IntPtr], [uint32], [uint32])), @('GetLongPathNameW', [uint32], @([string], [IntPtr], [uint32])))) {
+            $method = $native.DefinePInvokeMethod($call[0], 'kernel32.dll', $call[0], 'Public, Static, PinvokeImpl', 'Standard', $call[1], [type[]]$call[2], 'Winapi', 'Unicode')
+            $method.SetImplementationFlags('PreserveSig')
+        }
+        $api = $native.CreateType()
+        Set-Variable -Name FinalPathApi -Scope Script -Value $api
+    }
+    $domain = [AppDomain]::CurrentDomain
+    $table = $domain.GetData('ExchangeLogReport.HeldFiles')
+    if ($null -eq $table) {
+        $table = [Collections.Concurrent.ConcurrentDictionary[string, IO.FileStream]]::new([StringComparer]::OrdinalIgnoreCase)
+        $domain.SetData('ExchangeLogReport.HeldFiles', $table)
+    }
+    $delays = 25, 50, 100, 200, 400, 400, 400
+    $opened = [Collections.Generic.List[object]]::new()
+    try {
+        foreach ($name in @($script:VerifiedPowerShellFiles) + 'PackageIntegrity.psd1') {
+            $path = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $name))
+            if ($table.ContainsKey($path)) { continue }
+            $stream = $null
+            for ($attempt = 0; ; $attempt++) {
+                try { $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 4096, [IO.FileOptions]::None); break }
+                catch {
+                    $cause = $_.Exception
+                    while ($cause.InnerException -and $cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { $cause = $cause.InnerException }
+                    $code = [int]($cause.HResult -band 0xFFFF)
+                    if ($cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException]) { throw "Package integrity [PackageFileMissing]: $name is not there (Windows error $code), so the package cannot be verified." }
+                    if (($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException]) -and ($cause.HResult -in -2147024891, -2147024864) -and $attempt -lt $delays.Count) { Start-Sleep -Milliseconds $delays[$attempt]; continue }
+                    throw "Package integrity [PackageFileLocked]: $name cannot be held open for reading (Windows error $code), so the package cannot be verified."
+                }
+            }
+            $opened.Add(@($path, $stream))
+            $handle = $stream.SafeFileHandle.DangerousGetHandle()
+            $chars = $api::GetFinalPathNameByHandleW($handle, [IntPtr]::Zero, 0u, 0u)
+            if ($chars -eq 0u) { throw "Package integrity [PackageFileRedirected]: the final path of $name cannot be read (Windows error $([Runtime.InteropServices.Marshal]::GetLastSystemError())), so the package cannot be verified." }
+            $buf = [Runtime.InteropServices.Marshal]::AllocHGlobal([int]($chars * 2u))
+            try {
+                $written = $api::GetFinalPathNameByHandleW($handle, $buf, $chars, 0u)
+                if ($written -eq 0u -or $written -ge $chars) { throw "Package integrity [PackageFileRedirected]: the final path of $name cannot be read (Windows error $([Runtime.InteropServices.Marshal]::GetLastSystemError())), so the package cannot be verified." }
+                $final = [Runtime.InteropServices.Marshal]::PtrToStringUni($buf, [int]$written)
+            }
+            finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($buf) }
+            if ($final.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) { $final = '\\' + $final.Substring(8) }
+            elseif ($final.StartsWith('\\?\', [StringComparison]::Ordinal)) { $final = $final.Substring(4) }
+            $expected = $path
+            $longChars = $api::GetLongPathNameW($path, [IntPtr]::Zero, 0u)
+            if ($longChars -gt 0u) {
+                $longBuf = [Runtime.InteropServices.Marshal]::AllocHGlobal([int]($longChars * 2u))
+                try {
+                    $longWritten = $api::GetLongPathNameW($path, $longBuf, $longChars)
+                    if ($longWritten -gt 0u -and $longWritten -lt $longChars) { $expected = [Runtime.InteropServices.Marshal]::PtrToStringUni($longBuf, [int]$longWritten) }
+                }
+                finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($longBuf) }
+            }
+            if (-not [string]::Equals($final, $expected, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Package integrity [PackageFileRedirected]: $name resolves to another path, so the package cannot be verified."
+            }
+        }
+        foreach ($pair in $opened) { if (-not $table.TryAdd($pair[0], $pair[1])) { $pair[1].Dispose() } }
+    }
+    catch {
+        foreach ($pair in $opened) { $pair[1].Dispose() }
+        throw
+    }
+}
 function Write-PackageRefusalEvent {
     <# Event 2000 of the Windows event log when Logging.EventLog is on in the configuration file. Runs before the module exists: it reads that one setting itself and never fails. #>
     param([string]$ConfigFile, [string]$Message)
@@ -440,6 +550,9 @@ try {
         # checks the signed manifest. A tree without a manifest is accepted only with -DevelopmentMode.
         $integrityManifest = Join-Path $PSScriptRoot 'PackageIntegrity.psd1'
         if (Microsoft.PowerShell.Management\Test-Path -LiteralPath $integrityManifest) {
+            # The files that are checked are held first and until the process ends: what is judged below is what is executed and imported afterwards.
+            try { Lock-PackageFiles -Root $PSScriptRoot }
+            catch { Write-PackageRefusalEvent -ConfigFile $ConfigPath -Message $_.Exception.Message; throw }
             $integrityVerifier = Join-Path $PSScriptRoot 'src\Test-PackageIntegrity.ps1'
             $integrityCursor = [IO.Path]::GetFullPath($integrityVerifier)
             while ($integrityCursor) {
@@ -462,7 +575,7 @@ try {
             if ($integrityResult.Count -eq 1 -and $integrityResult[0].PSObject.Properties['Verified'] -and [string]$integrityResult[0].Status -like 'Valid*') {
                 [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.VerifiedStart', [pscustomobject]@{
                     Root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($PSScriptRoot)); Signer = [string]$integrityResult[0].Signer; ManifestSha256 = [string]$integrityResult[0].ManifestSha256
-                    Files = @($integrityResult[0].Verified); Distribution = (-not $DevelopmentMode) })
+                    Files = @($integrityResult[0].Verified); Hashed = @($integrityResult[0].Hashed); Distribution = (-not $DevelopmentMode) })
             }
         } elseif (-not $DevelopmentMode) {
             throw 'Package integrity: PackageIntegrity.psd1 is missing. Use the complete release ZIP (https://github.com/Nico77600/ExchangeLogReport/releases/latest): extract it again and unblock it. A development or CI build is started from its folder with powershell\pwsh.exe -NoLogo -NoProfile -File Invoke-ExchangeLogReport.ps1 <parameters> -DevelopmentMode.'
@@ -497,17 +610,27 @@ try {
             try {
                 $protection = New-ExlProtectionSettings -Data $data -DatabasePath $DatabasePath -Root $PSScriptRoot
                 $browserMode = $protection.Security.PortalBrowser
-                $portalNotes = @(Invoke-ExlDataFolderProtection -Settings $protection -Root $PSScriptRoot)
+                $portalNotes = @(Invoke-ExlDataFolderProtection -Settings $protection -Root $PSScriptRoot -PortalEngine)
             }
             catch { Write-Warning ("Data folder protection: the permissions could not be checked ({0})." -f $_.Exception.Message) }
             $zoneId = 'Romance Standard Time'
             if ($data.ContainsKey('Report') -and $data.Report.ContainsKey('TimeZone') -and $data.Report.TimeZone) { $zoneId = [string]$data.Report.TimeZone }
             $longRunning = $null
             if ($data.ContainsKey('Collection') -and $data.Collection -is [hashtable] -and $data.Collection.ContainsKey('LongRunningPatterns')) { $longRunning = [string[]]@($data.Collection.LongRunningPatterns | Where-Object { $_ -is [string] }) }
+            $decommissionServers = $null
+            if ($data.ContainsKey('Report') -and $data.Report -is [hashtable] -and $data.Report.ContainsKey('DecommissionServers')) { $decommissionServers = $data.Report.DecommissionServers }
+            $databaseLowFreeSpace = 15
+            if ($data.ContainsKey('Report') -and $data.Report -is [hashtable] -and $data.Report.ContainsKey('DatabaseLowFreeSpacePercent') -and $data.Report.DatabaseLowFreeSpacePercent -is [int] -and $data.Report.DatabaseLowFreeSpacePercent -ge 1 -and $data.Report.DatabaseLowFreeSpacePercent -le 90) { $databaseLowFreeSpace = $data.Report.DatabaseLowFreeSpacePercent }
+            $collectedServers = @(if ($data.ContainsKey('Servers')) { $data.Servers | Where-Object { $_ -is [hashtable] -and $_['Name'] } | ForEach-Object { ([string]$_['Name']).ToUpperInvariant() } })
             $dot = [char]0x00B7
+            # The one read of the database before the portal starts: the end of the last collection, for the banner (the portal itself opens the database when a page asks for it).
+            $portalZone = $null
+            try { $portalZone = Get-ExlTimeZone $zoneId } catch { }
+            $dataLine = if ($portalZone -and (Microsoft.PowerShell.Management\Test-Path -LiteralPath $DatabasePath -PathType Leaf)) { (Get-ExlCollectedUntil -DatabasePath $DatabasePath -Zone $portalZone).Text }
             $banner = [ordered]@{}
             $banner['Mode'] = @('Info', ('Portal {0} read-only, this computer only' -f $dot))
             $banner['Database'] = @('Database', $DatabasePath)
+            if ($dataLine) { $banner['Data'] = @($(if ($dataLine -like 'no collection*') { 'Warn' } else { 'Clock' }), $dataLine) }
             $banner['Listen'] = @('Server', $(if ($Port -eq 0) { '127.0.0.1, a free port' } else { "127.0.0.1, port $Port" }))
             $banner['Idle stop'] = @('Clock', $(if ($IdleMinutes -gt 0) { "after $($IdleMinutes.ToString('0.##', [Globalization.CultureInfo]::InvariantCulture)) minute(s) without a request" } else { 'none' }))
             Write-ExlBanner -Title 'Exchange Log Report' -Subtitle "Exchange Server SE $dot the portal: the detailed report on demand" -Details $banner
@@ -527,7 +650,7 @@ try {
             Write-ExlItem Ok ("{0} {1} {2} {1} read-only" -f $DatabasePath, $dot, (Format-ExlBytes (Microsoft.PowerShell.Management\Get-Item -LiteralPath $DatabasePath).Length)) -Icon Database
             Start-ExlServe -DatabasePath $DatabasePath -TimeZone (Get-ExlTimeZone $zoneId) -Port $Port -NoBrowser:$NoBrowser -BrowserMode $browserMode `
                 -ReadyFile $ReadyFile -ReadyFileWithToken:$ReadyFileWithToken -RequestTimeoutSeconds $RequestTimeoutSeconds -AggregateTimeoutSeconds $AggregateTimeoutSeconds -MmapMB $MmapMB `
-                -ClientRowsMax $ClientRowsMax -ScanBudgetMs $ScanBudgetMs -IdleMinutes $IdleMinutes -LongRunningPatterns $longRunning -EventLog:$eventLog -DevelopmentMode:$DevelopmentMode -StepNumber 2 -StepTotal 2
+                -ClientRowsMax $ClientRowsMax -ScanBudgetMs $ScanBudgetMs -IdleMinutes $IdleMinutes -LongRunningPatterns $longRunning -DecommissionServers $decommissionServers -CollectedServers $collectedServers -DatabaseLowFreeSpacePercent $databaseLowFreeSpace -EventLog:$eventLog -DevelopmentMode:$DevelopmentMode -StepNumber 2 -StepTotal 2
             $exitCode = 0
             $runStatus = 'Completed'
             break
@@ -539,7 +662,7 @@ try {
         # -Start / -End, -Month and -Date select their range on their own; with another -Range they are an error.
         if ($Mode -eq 'Report') { $Range = Resolve-ExlRange -Range $Range -Month $Month -Date $Date -Start $Start -End $End -Default $settings.Report.DefaultRange }
         # Parameters that this mode does not use: shown after the banner with the reason, never ignored silently.
-        $ignored = @(Get-ExlIgnoredParameter -Mode $Mode -Name @($PSBoundParameters.Keys))
+        $ignored = @(Get-ExlIgnoredParameter -Mode $Mode -Name @($PSBoundParameters.Keys) -CreateTasks:$CreateTasks)
         if (-not $ReportType) { $ReportType = $settings.Report.DefaultType }
         $canonicalType = @('Usage', 'Detailed') | Where-Object { $_ -ieq $ReportType } | Select-Object -First 1
         if ($canonicalType) { $ReportType = $canonicalType }
@@ -567,10 +690,13 @@ try {
         # Checks made before anything is read: the configuration, and the permissions of the package folder when this run is elevated.
         $folderNotes = @(Test-ExlPackageFolderSecurity -Root $PSScriptRoot)
         if ($folderNotes.Count -and $settings.Security.RequireProtectedFolder) { throw ('Security.RequireProtectedFolder is $true and the package folder is not protected. ' + ($folderNotes -join ' ')) }
+        # A status, and a report that certainly reads the database as it is, need none of the collection stages of the engine.
+        $reportNowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $withoutCollection = $Mode -eq 'Status' -or ($Mode -eq 'Report' -and (Test-ExlReportUsesDataAsCollected -Settings $settings -Collect:$Collect -NoCollect:$NoCollect -NowMs $reportNowMs))
         # The permissions and the shares of the data, logs and reports folders (every mode, elevated or not): what differs from the rule is announced, and set back after the notice.
         $protectionNotes = @()
         if ($Mode -ne 'Status' -or -not $RestorePermissions) {
-            try { $protectionNotes = @(Invoke-ExlDataFolderProtection -Settings $settings -Root $PSScriptRoot -Collecting:($Mode -eq 'Collect' -or $Collect) -CollectionEngine:($Mode -eq 'Collect')) }
+            try { $protectionNotes = @(Invoke-ExlDataFolderProtection -Settings $settings -Root $PSScriptRoot -Collecting:($Mode -eq 'Collect' -or $Collect) -CollectionEngine:($Mode -eq 'Collect') -ReportEngine:$withoutCollection) }
             catch { $protectionNotes = @("Data folder protection: the permissions could not be checked ($(ConvertTo-ExlSafeText $_.Exception.Message))."); Write-ExlLog 'WARN' $protectionNotes[0] }
         }
         # Work files of an interrupted report are swept, and reports that outlive the database are counted (nothing is deleted).
@@ -690,15 +816,36 @@ try {
             $exitCode = 0; $runStatus = 'Completed'
             break
         }
-        Initialize-ExlEngine -Root $PSScriptRoot -Collection:($Mode -eq 'Collect')
+        # ---- the blocks of the collector set of the performance counters (no database, no log file read, no server contacted) ------
+        if ($Mode -eq 'Status' -and $CounterSetCommands) {
+            $banner = [ordered]@{}
+            $banner['Mode'] = @('Info', 'Status')
+            $banner['Servers'] = @('Server', ($settings.Servers.Name -join ', '))
+            $banner['Log'] = @('Log', $logPath)
+            Write-ExlBanner -Title 'Exchange Log Report' -Subtitle "Exchange Server SE $dot commands for the performance counters" -Details $banner
+            foreach ($n in @($ignored) + $startNotes) { Write-ExlItem Warn $n }
+            Initialize-ExlEngine -Root $PSScriptRoot -Report
+            $printed = Invoke-ExlCounterSetCommand -Settings $settings
+            $values = [ordered]@{}
+            $values['Servers'] = @('Server', ("{0} {1} {2} Mailbox, {3} Edge Transport" -f (Format-ExlCount $printed.Servers 'server'), $dot, $printed.Mailbox, $printed.Edge))
+            $values['Changed'] = @('Ok', 'nothing: this command creates nothing, changes nothing and contacts no server')
+            $values['Next steps'] = @('Info', '1. On each server, in Windows PowerShell run as administrator: paste Create, then Check.')
+            $values[' '] = '2. In the configuration, set Sources.PerformanceCounters = $true.'
+            $values['  '] = '3. After the next full hour of the servers, run .\Run-Collector.cmd -Mode Status: each server shows the age of its newest sample.'
+            & $addNotes $values
+            Write-ExlSummary -Title 'Commands for the collector set printed' -Values $values -Status Ok
+            $exitCode = 0; $runStatus = 'Completed'
+            break
+        }
+        Initialize-ExlEngine -Root $PSScriptRoot -Collection:($Mode -eq 'Collect') -Report:$withoutCollection
 
         $period = if ($Mode -eq 'Report') { Resolve-ExlPeriod -Range $Range -Month $Month -Date $Date -Start $Start -End $End -Zone $zone }
         # A report reads the database; it reads the new log lines first only when the data is too old for the period
-        # (Report.MaxDataAgeMinutes), or with -Collect. The hourly scheduled collection keeps the data fresh.
+        # (Report.MaxDataAgeMinutes), or with -Collect. The scheduled collection keeps the data fresh.
         $collecting = $Mode -eq 'Collect'
         $data = $null
         if ($Mode -eq 'Report') {
-            $data = Resolve-ExlReportCollection -Settings $settings -Period $period -Collect:$Collect -NoCollect:$NoCollect
+            $data = if ($withoutCollection) { Resolve-ExlReportCollection -Settings $settings -Period $period -Collect:$Collect -NoCollect:$NoCollect -NowMs $reportNowMs } else { Resolve-ExlReportCollection -Settings $settings -Period $period -Collect:$Collect -NoCollect:$NoCollect }
             $collecting = $data.Collect
             if ($collecting -and -not $Collect) {
                 # Decided by the age of the data: never wait for, nor fail on, a collection that is running.
@@ -742,6 +889,11 @@ try {
         Write-ExlStep $step $totalSteps 'Opening the database' -Icon Database
         if (-not $collecting -and -not (Test-Path -LiteralPath $settings.Storage.DatabasePath)) {
             Write-ExlItem Info 'No database yet: the first collection (-Mode Collect) creates it.'
+            # Creating the tasks does not need the database.
+            if ($Mode -eq 'Status' -and $CreateTasks) {
+                Write-ExlStep 2 $totalSteps 'Scheduled tasks' -Icon Calendar
+                [void](Invoke-ExlTaskSetup -Settings $settings -Root $PSScriptRoot -CollectionIntervalHours $(if ($PSBoundParameters.ContainsKey('CollectionIntervalHours')) { $CollectionIntervalHours } else { 0 }))
+            }
             $readyValues = [ordered]@{
                 Config  = @('Ok', "valid $dot $($settings.Servers.Count) server(s)")
                 Engine  = @('Ok', 'ready')
@@ -774,7 +926,7 @@ try {
             Show-ExlStatus -Store $store -Settings $settings
             Show-ExlProtectionStatus -Store $store -Settings $settings -VerifyIntegrity:$VerifyIntegrity
             Show-ExlHostHealth -Store $store -Settings $settings
-            if ($CreateTasks) { [void](Invoke-ExlTaskSetup -Settings $settings -Root $PSScriptRoot) }
+            if ($CreateTasks) { [void](Invoke-ExlTaskSetup -Settings $settings -Root $PSScriptRoot -CollectionIntervalHours $(if ($PSBoundParameters.ContainsKey('CollectionIntervalHours')) { $CollectionIntervalHours } else { 0 })) }
             $exitCode = 0; $runStatus = 'Completed'
             break
         }
@@ -797,9 +949,13 @@ try {
                     $how = @{ Configuration = 'set in the configuration'; Discover = 'recorded by -Mode Discover'; Detected = 'detected' }[$s.RoleOrigin]
                     Write-ExlItem Info "$($s.Name): Edge Transport server ($how): SMTP protocol logs and message tracking only." -Icon Server
                 }
+                elseif ('ClientAccess' -notin @(Get-ExlServerFunction $s)) {
+                    # Declared as a transport server: no web log is read, so the IIS settings are not looked at.
+                    Write-ExlItem Info "$($s.Name): read for transport only (Servers[].Functions): its client access logs are not read." -Icon Server
+                }
                 else {
                     # The IIS settings are read at every collection: a log folder moved since -Mode Discover is followed.
-                    $notes = @(Test-ExlIisSites -Server $s -Local:$local -Sources $settings.Sources)
+                    $notes = @(Test-ExlIisSites -Server $s -Local:$local -Sources (Get-ExlServerSource -Server $s -Settings $settings))
                     foreach ($n in $notes) { Write-ExlItem $n.Status "$($s.Name): $($n.Text)" }
                     if (@($notes | Where-Object { $_.Drift -or $_.Status -eq 'Warn' }).Count) { $incomplete = $true }
                 }
@@ -807,6 +963,8 @@ try {
                 if ($problems.Count) { foreach ($p in $problems) { Write-ExlItem Warn "$($s.Name): $p" }; $incomplete = $true }
                 else { Write-ExlItem Ok "$($s.Name): log folders readable ($(Get-ExlPathOrigin $s))" }
             }
+            # What each server is read for, kept in the database for the reports and the portal (a row only when it changed).
+            [void](Save-ExlServerProfile -Store $store -Settings $settings -Servers $servers)
             $step++
             Write-ExlStep $step $totalSteps 'Reading the new log lines' -Icon Download
             $collection = Invoke-ExlCollection -Store $store -Settings $settings -RunId $runId -Servers $servers
@@ -818,6 +976,13 @@ try {
             if ($collection.Recovered) { Write-ExlItem Info ("{0} failed request(s) followed by a success of the same user: marked as recovered." -f (Format-ExlNumber $collection.Recovered)) }
             $top = @($collection.NoiseReasons.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5)
             if ($top.Count) { Write-ExlItem Info ('Main noise: ' + (($top | ForEach-Object { '{0} ({1})' -f $_.Key, (Format-ExlNumber $_.Value) }) -join ', ')) -Icon Filter }
+            # The sizes of the files of the servers: a warning of theirs never changes the exit code.
+            $answering = @(Select-ExlAnsweringServer -Settings $settings -Servers $servers -Collection $collection)
+            if ($answering.Count) { [void](Invoke-ExlSizeCollection -Store $store -Settings $settings -Servers $answering) }
+            # The performance counters of the servers: a warning of theirs never changes the exit code.
+            if ($answering.Count) { [void](Invoke-ExlCounterCollection -Store $store -Settings $settings -Servers $answering) }
+            # Once a day, a server that is read for one function only: do its other logs show activity? A note, never an exit code.
+            [void](Invoke-ExlFunctionCheck -Store $store -Settings $settings -Servers $servers)
             $step++
             Write-ExlStep $step $totalSteps 'Retention and maintenance' -Icon Broom
             $purge = Invoke-ExlRetention -Store $store -Settings $settings
@@ -865,11 +1030,6 @@ try {
             $runId = $null
         }
         try { Invoke-ExlReportRetention -Settings $settings } catch { Write-ExlItem Warn "Report retention: $($_.Exception.Message)" }
-        $c = $report.Counts
-        $edgeReport = $c.ContainsKey('smtpdestinations')
-        # The messages dataset also holds one row per mail refused during the SMTP conversation, which has no Message-ID and is no message.
-        $refusedNoMessage = if ($c.ContainsKey('messagesRefusedSmtp')) { [long]$c['messagesRefusedSmtp'] } else { 0L }
-        $messageParts = @((Format-ExlCount ($c['messages'] - $refusedNoMessage) 'message')) + @(if ($refusedNoMessage) { "$(Format-ExlNumber $refusedNoMessage) refused during SMTP" }) + @(Format-ExlCount $c['smtp'] 'SMTP transaction')
         $periodText = Format-ExlRange $period.StartMs $period.EndMs $zone
 
         # ---- e-mail -------------------------------------------------------------------------------------
@@ -894,19 +1054,8 @@ try {
         }
         $values = [ordered]@{}
         $values['Period'] = @('Calendar', $periodText)
-        $values['Servers'] = @('Server', ("{0} in the report{1}" -f (Format-ExlNumber $c['servers']), $(if ($edgeReport) { " $dot Edge Transport (mail flow only)" } else { '' })))
-        if ($edgeReport) {
-            $values['Clients'] = @('Mail', ("{0} SMTP client(s) {1} {2} SMTP destination(s)" -f (Format-ExlNumber $c['smtpclients']), $dot, (Format-ExlNumber $c['smtpdestinations'])))
-            if ($ReportType -eq 'Detailed') { $values['Messages'] = @('Mail', ($messageParts -join " $dot ")) }
-        }
-        else {
-            $values['Users'] = @('People', ("{0} real user(s)" -f (Format-ExlNumber $c['users'])))
-            if ($ReportType -eq 'Detailed') {
-                $values['Sessions'] = @('People', ("{0} client session(s) {1} {2} with failures" -f (Format-ExlNumber $c['sessions']), $dot, (Format-ExlNumber $c['sessionsWithFailures'])))
-                $values['Issues'] = @('Warn', ("{0} failed or slow request(s) kept" -f (Format-ExlNumber $c['issues'])))
-                $values['Messages'] = @('Mail', (($messageParts -join " $dot ") + " from " + (Format-ExlCount $c['smtpclients'] 'SMTP client')))
-            }
-        }
+        $byView = Get-ExlReportSummaryValue -Report $report -ReportType $ReportType -DecommissionServers $settings.Report.DecommissionServers
+        foreach ($key in $byView.Keys) { $values[$key] = $byView[$key] }
         $values['Folder'] = @('Folder', $report.Folder)
         if ($report.HtmlPath) { $values['Open'] = @('Report', $report.HtmlPath) }
         if ($mail) { $values['Mail'] = @($(if ($mail.Sent) { 'Mail' } else { 'Warn' }), $(if ($mail.Sent) { 'sent to ' + ((@($settings.Mail.To) + @($settings.Mail.Cc)) -join ', ') } else { 'not sent' })) }
@@ -914,7 +1063,7 @@ try {
         & $addNotes $values
         $mailFailed = $mailing -and -not ($mail -and $mail.Sent -and -not @($mail.Refused).Count)
         $title = if ($collectionWarnings -and $mailFailed) { 'Report ready (collection incomplete, e-mail not sent)' } elseif ($collectionWarnings) { 'Report ready (collection incomplete)' } elseif ($mailFailed) { 'Report ready (e-mail not sent)' } else { 'Report ready' }
-        Write-ExlSummary -Title $title -Values $values -Status $(if ($incomplete) { 'Warn' } else { 'Ok' })
+        Write-ExlSummary -Title $title -Values $values -Status $(if ($incomplete) { 'Warn' } else { 'Ok' }) -LabelWidth 13
         $exitCode = if ($incomplete) { 2 } else { 0 }
         $runStatus = 'Completed'
     } while ($false)
@@ -941,10 +1090,10 @@ finally {
 exit $exitCode
 
 # SIG # Begin signature block
-# MIIolgYJKoZIhvcNAQcCoIIohzCCKIMCAQExDzANBglghkgBZQMEAgEFADB5Bgor
+# MIImKwYJKoZIhvcNAQcCoIImHDCCJhgCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCCthpwSpC4g53j9
-# 7gF2vNswNPAEdwBnyiUBojRXrNlW0aCCIYYwggZyMIIEWqADAgECAghkM1HTxzif
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCAyiicCcXZgckFq
+# i9XcHFcpRQN0k82xPYaK8haMcoZvOqCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
 # CDANBgkqhkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMx
 # EDAOBgNVBAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8G
 # A1UEAwwoU1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAe
@@ -979,183 +1128,170 @@ exit $exitCode
 # NmC2gzyKVMtODWgqlBF1JhTqIDfM63kXdlV4cW3iSTgzN9vkbFnHI2LmvM4uVEv9
 # XgMqyN0eS3FE0HU+MWJliymm7STheh2ENH+kF3y0rH0/NVjLw78a3Z9UVm1F5VPz
 # iIorMaPKPlDRADTsJwjDZ8Zc6Gi/zy4WZbg8Zv87spWrmo2dzJTw7XhQf+xkR6Od
-# MIIGgjCCBGqgAwIBAgIQNsKwvXwbOuejs902y8l1aDANBgkqhkiG9w0BAQwFADCB
-# iDELMAkGA1UEBhMCVVMxEzARBgNVBAgTCk5ldyBKZXJzZXkxFDASBgNVBAcTC0pl
-# cnNleSBDaXR5MR4wHAYDVQQKExVUaGUgVVNFUlRSVVNUIE5ldHdvcmsxLjAsBgNV
-# BAMTJVVTRVJUcnVzdCBSU0EgQ2VydGlmaWNhdGlvbiBBdXRob3JpdHkwHhcNMjEw
-# MzIyMDAwMDAwWhcNMzgwMTE4MjM1OTU5WjBXMQswCQYDVQQGEwJHQjEYMBYGA1UE
-# ChMPU2VjdGlnbyBMaW1pdGVkMS4wLAYDVQQDEyVTZWN0aWdvIFB1YmxpYyBUaW1l
-# IFN0YW1waW5nIFJvb3QgUjQ2MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKC
-# AgEAiJ3YuUVnnR3d6LkmgZpUVMB8SQWbzFoVD9mUEES0QUCBdxSZqdTkdizICFNe
-# INCSJS+lV1ipnW5ihkQyC0cRLWXUJzodqpnMRs46npiJPHrfLBOifjfhpdXJ2aHH
-# sPHggGsCi7uE0awqKggE/LkYw3sqaBia67h/3awoqNvGqiFRJ+OTWYmUCO2GAXse
-# PHi+/JUNAax3kpqstbl3vcTdOGhtKShvZIvjwulRH87rbukNyHGWX5tNK/WABKf+
-# Gnoi4cmisS7oSimgHUI0Wn/4elNd40BFdSZ1EwpuddZ+Wr7+Dfo0lcHflm/FDDrO
-# J3rWqauUP8hsokDoI7D/yUVI9DAE/WK3Jl3C4LKwIpn1mNzMyptRwsXKrop06m7N
-# UNHdlTDEMovXAIDGAvYynPt5lutv8lZeI5w3MOlCybAZDpK3Dy1MKo+6aEtE9vti
-# TMzz/o2dYfdP0KWZwZIXbYsTIlg1YIetCpi5s14qiXOpRsKqFKqav9R1R5vj3Nge
-# vsAsvxsAnI8Oa5s2oy25qhsoBIGo/zi6GpxFj+mOdh35Xn91y72J4RGOJEoqzEIb
-# W3q0b2iPuWLA911cRxgY5SJYubvjay3nSMbBPPFsyl6mY4/WYucmyS9lo3l7jk27
-# MAe145GWxK4O3m3gEFEIkv7kRmefDR7Oe2T1HxAnICQvr9sCAwEAAaOCARYwggES
-# MB8GA1UdIwQYMBaAFFN5v1qqK0rPVIDh2JvAnfKyA2bLMB0GA1UdDgQWBBT2d2rd
-# P/0BE/8WoWyCAi/QCj0UJTAOBgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB
-# /zATBgNVHSUEDDAKBggrBgEFBQcDCDARBgNVHSAECjAIMAYGBFUdIAAwUAYDVR0f
-# BEkwRzBFoEOgQYY/aHR0cDovL2NybC51c2VydHJ1c3QuY29tL1VTRVJUcnVzdFJT
-# QUNlcnRpZmljYXRpb25BdXRob3JpdHkuY3JsMDUGCCsGAQUFBwEBBCkwJzAlBggr
-# BgEFBQcwAYYZaHR0cDovL29jc3AudXNlcnRydXN0LmNvbTANBgkqhkiG9w0BAQwF
-# AAOCAgEADr5lQe1oRLjlocXUEYfktzsljOt+2sgXke3Y8UPEooU5y39rAARaAdAx
-# UeiX1ktLJ3+lgxtoLQhn5cFb3GF2SSZRX8ptQ6IvuD3wz/LNHKpQ5nX8hjsDLRhs
-# yeIiJsms9yAWnvdYOdEMq1W61KE9JlBkB20XBee6JaXx4UBErc+YuoSb1SxVf7nk
-# NtUjPfcxuFtrQdRMRi/fInV/AobE8Gw/8yBMQKKaHt5eia8ybT8Y/Ffa6HAJyz9g
-# vEOcF1VWXG8OMeM7Vy7Bs6mSIkYeYtddU1ux1dQLbEGur18ut97wgGwDiGinCwKP
-# yFO7ApcmVJOtlw9FVJxw/mL1TbyBns4zOgkaXFnnfzg4qbSvnrwyj1NiurMp4pmA
-# WjR+Pb/SIduPnmFzbSN/G8reZCL4fvGlvPFk4Uab/JVCSmj59+/mB2Gn6G/UYOy8
-# k60mKcmaAZsEVkhOFuoj4we8CYyaR9vd9PGZKSinaZIkvVjbH/3nlLb0a7SBIkiR
-# zfPfS9T+JesylbHa1LtRV9U/7m0q7Ma2CQ/t392ioOssXW7oKLdOmMBl14suVFBm
-# bzrt5V5cQPnwtd3UOTpS9oCG+ZZheiIvPgkDmA8FzPsnfXW5qHELB43ET7HHFHeR
-# PRYrMBKjkb8/IN7Po0d0hQoF4TeMM+zYAJzoKQnVKOLg8pZVPT8wgganMIIEj6AD
-# AgECAhEAkKwIciD9xafEa1zHDfc9BjANBgkqhkiG9w0BAQwFADBXMQswCQYDVQQG
-# EwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMS4wLAYDVQQDEyVTZWN0aWdv
-# IFB1YmxpYyBUaW1lIFN0YW1waW5nIFJvb3QgUjQ2MB4XDTI2MDMyNTAwMDAwMFoX
-# DTQxMDMyNDIzNTk1OVowVTELMAkGA1UEBhMCR0IxGDAWBgNVBAoTD1NlY3RpZ28g
-# TGltaXRlZDEsMCoGA1UEAxMjU2VjdGlnbyBQdWJsaWMgVGltZSBTdGFtcGluZyBD
-# QSBSNDEwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQCu5EqiAa2CHGL5
-# Zi1bmgPM8NUXwYZJ+BtQqHps43GLTC+sjVLypsBh+8uv+TLkgtVGD//vSmA0qrzE
-# Lf9YRCh2MTAA/aGaQZKGg0BRCmziR3pbCnvgWjtGXBDUyn3j3K2lZAO8KxgFtlxw
-# OYEAkL+CCqK4v9zzTl8ZwzDpPMiDIFa5THk8an1ieF5I09cXNrPQw+1ER1liThaG
-# 0z6FrOpqwxZWmPRZQBw2E32878UB1bL0Zp91vuWZgsMpNNiPCoBj0/1F+LE8+NRo
-# kfqacFI0F2tftrRB2W7HQClLR9zjxFbWb5be2rceIfNyHUUfKGIvMI2NzoxSlxXn
-# FqUG887D8W1Cj8DFok688JKxWvHR/9aQykSbd+9Vutj36ij2sgq/125wTpUZ/AgC
-# 0ph50bRs7gFrUyaXE9wSsOqMvCCC+sEm7vd/BemSG0TSHNXSmyCba+FCzekeWX03
-# TRIcF3Laqd0Rw24OH7jpei4zaGhcI7nfdhBA4c8RScxNY6jeHLHHmSMMTk9Wqn7H
-# 4dLhUBP5YEwbgbN4uv1i9ltTnHli8t1xHV0StX9BFgrnmunTX19kUXY1H5ORJbRZ
-# yZDdvm1oZyteDj0SnMozr+YSmdIleDUTXdfoY7b2taz8s2+QbOxLxcahEIYGWzqu
-# 6h955tKwcANHcZ4gTmAhT3btuOiQsQIDAQABo4IBbjCCAWowHwYDVR0jBBgwFoAU
-# 9ndq3T/9ARP/FqFsggIv0Ao9FCUwHQYDVR0OBBYEFDp0pQxnxkJQwv21/Me7KTSC
-# 9Hq5MA4GA1UdDwEB/wQEAwIBhjASBgNVHRMBAf8ECDAGAQH/AgEAMBMGA1UdJQQM
-# MAoGCCsGAQUFBwMIMCMGA1UdIAQcMBowCAYGZ4EMAQQCMA4GDCsGAQQBsjEBAgED
-# CDBMBgNVHR8ERTBDMEGgP6A9hjtodHRwOi8vY3JsLnNlY3RpZ28uY29tL1NlY3Rp
-# Z29QdWJsaWNUaW1lU3RhbXBpbmdSb290UjQ2LmNybDB8BggrBgEFBQcBAQRwMG4w
-# RwYIKwYBBQUHMAKGO2h0dHA6Ly9jcnQuc2VjdGlnby5jb20vU2VjdGlnb1B1Ymxp
-# Y1RpbWVTdGFtcGluZ1Jvb3RSNDYucDdjMCMGCCsGAQUFBzABhhdodHRwOi8vb2Nz
-# cC5zZWN0aWdvLmNvbTANBgkqhkiG9w0BAQwFAAOCAgEAMt5SR2bxngNm+N8oc6Gq
-# 76Gx1c235fkX7jw8Ho9MAkJGADerHE7dhsBXttqmzgr/7ZZahZSykGRPhPY1crj0
-# 28kB8KzO0dKC2qQBAwtfgqMLKkkX/6bYq2uT33eD6ByAp2/XKD0LcmZh0kKecvSB
-# r6ln9ajX6u1dnx2fA7xEKy1M3qBhfQSUWLtjs2nFt0ELVLptzTlX9ID0cL+iOPfd
-# boZ3CelT+JXKVKR2Sge0d4YiFAtPZkfSo8z1Z1x7y/Z9mwMIlBAnyuWXs4YsNuxd
-# rYIt/QxE31PDOJ9DesS4Bc7H9OTORlEV/AvfiF/VepKZpira1MzLYuCw+uoLZn/p
-# kpvd+CvNTS+mEHjBJNa6WK1j8qXFu+jIq+sG9QILHiyB6p/xpHrkJu8zkw393+Vq
-# F9eKlTY2VjRxdycZLrVemZ4Yp3wi33b+W58CllH3HqjmowlZ7SOrgmx8YwYOkgrH
-# sXOQHyBp6O4FRb8In0+FzjT7ElGie9V7CfhL3IlVFZ4zjuKsZtH1iU3fGu4z/JnO
-# GT6sCb0BbTqe/uhvpFCQBdH5xPGIA/LrbQUXjU2tWJgHhTIqnN/HvHyOHi5tM4zP
-# 3nhgh2rJ6Kqq2xsHBeNYs/R18xQ8DeIg+c90Eoaeh0YlN1KU8AyYol3K9M+qY5ez
-# 8syd/7ZlrRnoVewgH3P1pcswggbiMIIEyqADAgECAhEA507yVbBQT/rbpt/3/Iuj
-# FTANBgkqhkiG9w0BAQwFADBVMQswCQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGln
-# byBMaW1pdGVkMSwwKgYDVQQDEyNTZWN0aWdvIFB1YmxpYyBUaW1lIFN0YW1waW5n
-# IENBIFI0MTAeFw0yNjAzMjUwMDAwMDBaFw0zNzA2MjQyMzU5NTlaMHIxCzAJBgNV
-# BAYTAkdCMRcwFQYDVQQIEw5HcmVhdGVyIExvbmRvbjEYMBYGA1UEChMPU2VjdGln
-# byBMaW1pdGVkMTAwLgYDVQQDEydTZWN0aWdvIFB1YmxpYyBUaW1lIFN0YW1waW5n
-# IFNpZ25lciBSMzcwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQCy/8Nt
-# S9xQ2UUtBRF32bj7VK3n4m50Uqjk/zTciSziYV40H1LKah0/oEklYG42E4VCP3Dv
-# sBUB6DmpCkDZ0jCnZBPIEevaH15ZJOQwFWP2ZXr5YjlJpb68Nlbs+ElNvKx32/1Y
-# Hde3qqUSLybjulxPLz6T85+HOIqK7M1Bep8LspyhEP/q6nw5kGxTSrGvufmeH+JF
-# 8CnVBcVMFA40FlIYh0cDJVFhhfTfdWgLy/vWuLMQoKkf3s/FvByf16r0rtbyHm/i
-# emwxSioJL9zyZDDKUNAbHXl0dhXo2VxUV2NcPXWXuoKsjL+6cfk6Vm2DHnxAlFdF
-# saBDIF1JOkSnC6PeLlBznZn2buF3vIIYJcq6N/zeFRCk4/HXDz7zgRsRRMdUB+rh
-# yk5FoZaBjw0nLq3GZ3fClLUx5es5pUAxzNODMBn7JkFYip2BAGBPER5eV0ROhk6t
-# GTG+fUiMiV+vgjg1YnP5FvnYWyEtWeQD/B2hp3vz0RvtdkM0p3igyadzrfpOBq5p
-# pVk/YsuhTQkP99ivneHAGfi5e7lmxJ+meoBPrRLuzMmb81rzzbESjJHMsn5RVtc6
-# Ucs7rcMqQC13PUIO7BbGBETV2ufCmV6lPTp3P7XJOvmnUCRTPbVvMTpxP/z+SOHg
-# 4/OCBhiqs4FA9+4oQvlkk9w32NGASli9GWrm5wIDAQABo4IBjjCCAYowHwYDVR0j
-# BBgwFoAUOnSlDGfGQlDC/bX8x7spNIL0erkwHQYDVR0OBBYEFGEQ6XoSr1HEhdTy
-# z6R0D1DNIK/4MA4GA1UdDwEB/wQEAwIGwDAMBgNVHRMBAf8EAjAAMBYGA1UdJQEB
-# /wQMMAoGCCsGAQUFBwMIMEoGA1UdIARDMEEwCAYGZ4EMAQQCMDUGDCsGAQQBsjEB
-# AgEDCDAlMCMGCCsGAQUFBwIBFhdodHRwczovL3NlY3RpZ28uY29tL0NQUzBKBgNV
-# HR8EQzBBMD+gPaA7hjlodHRwOi8vY3JsLnNlY3RpZ28uY29tL1NlY3RpZ29QdWJs
-# aWNUaW1lU3RhbXBpbmdDQVI0MS5jcmwwegYIKwYBBQUHAQEEbjBsMEUGCCsGAQUF
-# BzAChjlodHRwOi8vY3J0LnNlY3RpZ28uY29tL1NlY3RpZ29QdWJsaWNUaW1lU3Rh
-# bXBpbmdDQVI0MS5jcnQwIwYIKwYBBQUHMAGGF2h0dHA6Ly9vY3NwLnNlY3RpZ28u
-# Y29tMA0GCSqGSIb3DQEBDAUAA4ICAQAD6j2N0azN+hl6k6bKB5/U6VuSOs93ZBb3
-# Pczy9VtBIKu4947Z5GwL0aFngIxl+GSuLFrJgPruBCRvKJEJsm7kv+LQ1COVCEG9
-# tZ+IRtr4ocUoa53lgdFaENlS0N4wgkZkbQEPv+x+1lSjYh+T4JeL9mUznT7Erc6S
-# p5dWLka5sMP/m3GZi6oJPdPcsCKWagH7m2H2xDGIyHJC5PdH9phvi/KmhkktiSVT
-# NNqVeV5bWdX2zhRE6UTfz0IcMoCL996lFIydXxOCE4MNDHDM0as4lnTiT/KHMccO
-# 6l8c9TnUVgmpci9ar1IABZ2U1XUkYjGGSn9MC3EHDP9V39VuBVvZ33/BEV/EWSRr
-# f07T7jFplKX+gQr/UOqPGMlE7ZJ72UaUkNJy7bVl3bcLKzdpjIHzLkf/4MVa1V7w
-# 8wqCv5W4gOnRGTlud5UMARbRM8BPxR/CXYXoMmIOD8pmTk2axgRL4LG8XtuchISd
-# CHRmtacAmLGq5XSYSVTHTXADlO48iDKh3HM2r98LSF6f0sG12d8V9Jn7C3wDUieO
-# xuKj4MdWrW+hiJU2kF87v6eH00HgCFFc2V0+CvfOCMn7juzS41jLaINcBlKWQ/fK
-# b/uDLfWOW73z1I2lFY7Xj8tQ1XYtK5eREjWItM8jpl1cbQOc88btR+0XS2TmboE/
-# 141+va2PWzCCBvUwggTdoAMCAQICEAaH+JY14oSaZgqqrdpoQFswDQYJKoZIhvcN
-# AQELBQAweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgMBVRleGFzMRAwDgYDVQQHDAdI
-# b3VzdG9uMREwDwYDVQQKDAhTU0wgQ29ycDE0MDIGA1UEAwwrU1NMLmNvbSBDb2Rl
-# IFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBSMTAeFw0yNjEwMTMwMjQ4MDJa
-# Fw0yNzEwMTMwMjQ4MDJaMFwxCzAJBgNVBAYTAkZSMRswGQYDVQQHDBJDaGFudGVs
-# b3VwLUVuLUJyaWUxFzAVBgNVBAoMDk5pY29sYXMgRmFiZXJ0MRcwFQYDVQQDDA5O
-# aWNvbGFzIEZhYmVydDCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBALIO
-# gk9JhUOIwVdqZSEuLlhUqFakR3fNmO12GeAlE3v+5zwUVJV13Sk2TDB8xoIhvHRF
-# zRPCtV3vdA4JfxZ6K8wBZazVksH+rdu1AFMPcZKrUQ1VaVYKYsaVpAMI3EHixvmD
-# KgZBmxYt+Uxr0tt5TxVry6eA8QEa79eTLWfzYzUwgABlJTD9oRVQZJxJq52IxBsn
-# ifd7JdtEUll0ECzapXpwXZBgq0FuF4x7UYyQBKgAuvITep1nr6KUkPAi1FewNURX
-# xxWqw686y869PzYyHUsiHzPYUoZZ99TQ65LQelKbNlyMq7TwzQe345FuI6S5TqkB
-# n2CrFPRKxOEpxbIdMjjo4rXoModUb2fcB/vtwxeApiX05YuZf4BCJvMQgq8sSPiu
-# RKIFt8LtcrvDU9oXLx43YezqUcj8hQLi2fDH1+5DwCaZ7gnjrpLc2P9tHlQ/Gw4J
-# Y/uM4Ks7J3Ef7ek/+8Nfx8aUcq1aCrxMkcfpqYWIeYzHRGtAY8Ti9LwCaXRmUn1x
-# pj5v8j6kZ+Uk05DLc5FUFz23L4CjNJbsxXECjx5N6nRyxF2vIH/d5LWA2yxOVndl
-# B61890mcTVERz3SFwq9aoK6kL3u9ONZDKc65AyOQ5xtpb0RuNdPIKdNmxxtJrism
-# ZQ3Qjq2u4WaJ7tpzu/bBWpZa7s8zYtKPfeD6FpLFAgMBAAGjggGVMIIBkTAMBgNV
-# HRMBAf8EAjAAMB8GA1UdIwQYMBaAFFTC/hCVAJPNavXnwNfZsku4jwzjMHoGCCsG
-# AQUFBwEBBG4wbDBIBggrBgEFBQcwAoY8aHR0cDovL2NlcnQuc3NsLmNvbS9TU0xj
-# b20tU3ViQ0EtQ29kZVNpZ25pbmctUlNBLTQwOTYtUjEuY2VyMCAGCCsGAQUFBzAB
-# hhRodHRwOi8vb2NzcHMuc3NsLmNvbTBRBgNVHSAESjBIMAgGBmeBDAEEATA8Bgwr
-# BgEEAYKpMAEDAwEwLDAqBggrBgEFBQcCARYeaHR0cHM6Ly93d3cuc3NsLmNvbS9y
-# ZXBvc2l0b3J5MBMGA1UdJQQMMAoGCCsGAQUFBwMDME0GA1UdHwRGMEQwQqBAoD6G
-# PGh0dHA6Ly9jcmxzLnNzbC5jb20vU1NMY29tLVN1YkNBLUNvZGVTaWduaW5nLVJT
-# QS00MDk2LVIxLmNybDAdBgNVHQ4EFgQUaFMd+t9JfcANX1KZCpMNhlCMZf4wDgYD
-# VR0PAQH/BAQDAgeAMA0GCSqGSIb3DQEBCwUAA4ICAQBN6I+nDbsJQ06ItQcI4LAO
-# XY30TeAyIgWAxWSEWGiEXv6xHZyLc92qkEHRbsF5yQPzEBJotlgBnpPBnmRfkeNb
-# PBW3A8QVBAaErffE7gRPtMYMUFg4j4YV2l9QMPVdBheGZ5XwksNXrtiogEmip+wa
-# NDy2xAF33737UV6H/5MqrcPIiA+iOEYa3+QyN1lWUKHWpFFJlp2584lrxGTlmzTn
-# 88D/uwcBLe40ADX25hH2+Ke+a38uXUFcJ4kw0r3aOsZK23tQq/dxku3CbWtfCBuQ
-# qCFVJnSvrFt/AdbC7svDItDLLTF1d9NOMmkbsy3TWgDNH/VgBXq8XpokAtJHZgOO
-# P5Vld5VZDFiUsJBwZJEoPBIdIcXBs0x9sZrQ4SyRzTS0cJCPbtlK/h2ywredKAYE
-# lfAXArP9YqovPOIgv8rl/hyL/WIE1DWfHOJS2quFbpYiaVy7tm7hyLE5DtL9PuaA
-# jPdc401WZlC3h9/DdFa/N6bIiVbgUsUMreZ0Va6WM+xQAquYLVxC5MlYqv6xjpSS
-# mka4EOllqnqCF6ioVRQHT/4wBJtjPHs6FWLFID8imNjnLnnFfXKLpQHMVCFMnceq
-# mIjn7Bo+bg8u5eGmI7we+9cJFDM1EMMc3A2FybTDE2lkXup/RHpkeu43O97uQich
-# YNz3wOVkdcGYrJXHQmbkujGCBmYwggZiAgEBMIGMMHgxCzAJBgNVBAYTAlVTMQ4w
-# DAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENv
-# cnAxNDAyBgNVBAMMK1NTTC5jb20gQ29kZSBTaWduaW5nIEludGVybWVkaWF0ZSBD
-# QSBSU0EgUjECEAaH+JY14oSaZgqqrdpoQFswDQYJYIZIAWUDBAIBBQCggYQwGAYK
-# KwYBBAGCNwIBDDEKMAigAoAAoQKAADAZBgkqhkiG9w0BCQMxDAYKKwYBBAGCNwIB
-# BDAcBgorBgEEAYI3AgELMQ4wDAYKKwYBBAGCNwIBFTAvBgkqhkiG9w0BCQQxIgQg
-# hiGwQoxD024hcGo8lTZ3WXlCezi/ZYtJ6AhOCaOP1pEwDQYJKoZIhvcNAQEBBQAE
-# ggIAjnIK9eF0VHN4LJyNybrWyEWMNeo19Cqbqcf5HOXPPEEUxWUY45tfXbWR29kN
-# 1/C80WG80HSMZW+LQzj3VzCKPLZ4Il/YDDwHtwwTiDMBH+XB/F6REiUSRxFD0mSy
-# Bw3VhsDPfsULSxbBrmMk6NTIAW0WlQyzJ1IyJ8nlnLaXzycUO9z84xjeev7u6+/9
-# iATkMkjKicpbXgplhDSqfZTq9jAKCiN0lxYdXMGqLT1yioXJWAONOebBmfLlY8WZ
-# RpTEqUchGso6YKH/0OrILyjsJ23qwV+xEODU5jx6ogJunXkjlzT6xOZyBgamXb64
-# AYCbOA5cLTbG+dQ3SbNa2ulA0zlrE6xBKBDwSikukHlGgZTc24w0Ce+UOVz9/rv4
-# 45yd62Ndm/UfnIsUCHdPuV33dGOrqqg6/lMcrCrTAetQBGgr/2mBHE+X8XYi21a4
-# gytDEnM2J+wZRGw401pQEeYVkB1IpktfI/MRlozuE+e3xhXFYw9hfC9MNFY0/K1z
-# OAz5uC16QYUfSyFRop8rFRdONkG0T8drbTzH8kkr1x8yybqlKIczcMQ+HxLdv44n
-# 6fdfXuhAGBcwwCMdG4eHQKtf7n9vYzCSmjg+JZq2s4yMCeQVnYbHG/d03pQT/I19
-# HZqliuL9WPkni5AYVWzbRpLsSvPGmr0F4Zrrw7Z0Y4QUO8ChggMjMIIDHwYJKoZI
-# hvcNAQkGMYIDEDCCAwwCAQEwajBVMQswCQYDVQQGEwJHQjEYMBYGA1UEChMPU2Vj
-# dGlnbyBMaW1pdGVkMSwwKgYDVQQDEyNTZWN0aWdvIFB1YmxpYyBUaW1lIFN0YW1w
-# aW5nIENBIFI0MQIRAOdO8lWwUE/626bf9/yLoxUwDQYJYIZIAWUDBAICBQCgeTAY
-# BgkqhkiG9w0BCQMxCwYJKoZIhvcNAQcBMBwGCSqGSIb3DQEJBTEPFw0yNjExMzAw
-# NTA2MDhaMD8GCSqGSIb3DQEJBDEyBDAAaWJdnmUax264HllCzKQccNVxTsivGIr7
-# gZCy2Nzv2bm9gN6h1NiD5LOoOIATGigwDQYJKoZIhvcNAQEBBQAEggIApakCBKVc
-# dNaEcfCGz6j9F3+yGGCvjBClSjBGo0Q7bmQQo59RlK4fr5dLaf4Wu3hTwjMH7e7Y
-# ORshKD010QE4iyjV7tWaN6nveiMFMmbyQvr/bi3zsl5fRCMCQzBuxbxg9YPdG6kh
-# g4JEybwdSG5uieA3YYrikDDJdmTrUDPSdrlqU9ioEcjEmLJp0N4ij1rVeyuI15G8
-# 4NxvIr5pe/Z0scY8UKjCEUBZ2EsdrZJp6hOiFqxJOKrArs3NVJlg8112w9Fp+9uH
-# v8WJSheYNNRKoM48666SQSeMIjF+f62LasSmj+ioyLo8I8TpchLnH/mkRJTzgzXk
-# MSvmbINsuHjvjC7KutCFYQdk/+PXwviIHnrassl0+CqYHNF68nW25SZPy8jYygbx
-# jVUhx++vim1X7A52c+SC8/8VvKzk2wO8bhyuWeB1HqNiXfocRvZ+gHCXn6E95KtB
-# yo4YCQwmbA5u1Hc4ZL8mvGGjWtOS+z6sFQTUYe8ATNonPe2TVFYu1sfhORpYqrND
-# r4aoQ+LX75CM0j/f5xl2SQ/dN5mW31Sw4FmnQAHqEWb0TrkWGNMlmWzUQnaCBDNU
-# dr2K4Ui34yaHY4Mk40/PMXjEy01eaxqzSnqa/19uzB+ITgKQhsJsrQn45Ka9k6PF
-# vfdlaDfogQAH0+4jkQyZaC5FKTGOBS++QAY=
+# MIIG9TCCBN2gAwIBAgIQBof4ljXihJpmCqqt2mhAWzANBgkqhkiG9w0BAQsFADB4
+# MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24x
+# ETAPBgNVBAoMCFNTTCBDb3JwMTQwMgYDVQQDDCtTU0wuY29tIENvZGUgU2lnbmlu
+# ZyBJbnRlcm1lZGlhdGUgQ0EgUlNBIFIxMB4XDTI2MTAxMzAyNDgwMloXDTI3MTAx
+# MzAyNDgwMlowXDELMAkGA1UEBhMCRlIxGzAZBgNVBAcMEkNoYW50ZWxvdXAtRW4t
+# QnJpZTEXMBUGA1UECgwOTmljb2xhcyBGYWJlcnQxFzAVBgNVBAMMDk5pY29sYXMg
+# RmFiZXJ0MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAsg6CT0mFQ4jB
+# V2plIS4uWFSoVqRHd82Y7XYZ4CUTe/7nPBRUlXXdKTZMMHzGgiG8dEXNE8K1Xe90
+# Dgl/FnorzAFlrNWSwf6t27UAUw9xkqtRDVVpVgpixpWkAwjcQeLG+YMqBkGbFi35
+# TGvS23lPFWvLp4DxARrv15MtZ/NjNTCAAGUlMP2hFVBknEmrnYjEGyeJ93sl20RS
+# WXQQLNqlenBdkGCrQW4XjHtRjJAEqAC68hN6nWevopSQ8CLUV7A1RFfHFarDrzrL
+# zr0/NjIdSyIfM9hShln31NDrktB6Ups2XIyrtPDNB7fjkW4jpLlOqQGfYKsU9ErE
+# 4SnFsh0yOOjitegyh1RvZ9wH++3DF4CmJfTli5l/gEIm8xCCryxI+K5EogW3wu1y
+# u8NT2hcvHjdh7OpRyPyFAuLZ8MfX7kPAJpnuCeOuktzY/20eVD8bDglj+4zgqzsn
+# cR/t6T/7w1/HxpRyrVoKvEyRx+mphYh5jMdEa0BjxOL0vAJpdGZSfXGmPm/yPqRn
+# 5STTkMtzkVQXPbcvgKM0luzFcQKPHk3qdHLEXa8gf93ktYDbLE5Wd2UHrXz3SZxN
+# URHPdIXCr1qgrqQve7041kMpzrkDI5DnG2lvRG4108gp02bHG0muKyZlDdCOra7h
+# Zonu2nO79sFallruzzNi0o994PoWksUCAwEAAaOCAZUwggGRMAwGA1UdEwEB/wQC
+# MAAwHwYDVR0jBBgwFoAUVML+EJUAk81q9efA19myS7iPDOMwegYIKwYBBQUHAQEE
+# bjBsMEgGCCsGAQUFBzAChjxodHRwOi8vY2VydC5zc2wuY29tL1NTTGNvbS1TdWJD
+# QS1Db2RlU2lnbmluZy1SU0EtNDA5Ni1SMS5jZXIwIAYIKwYBBQUHMAGGFGh0dHA6
+# Ly9vY3Nwcy5zc2wuY29tMFEGA1UdIARKMEgwCAYGZ4EMAQQBMDwGDCsGAQQBgqkw
+# AQMDATAsMCoGCCsGAQUFBwIBFh5odHRwczovL3d3dy5zc2wuY29tL3JlcG9zaXRv
+# cnkwEwYDVR0lBAwwCgYIKwYBBQUHAwMwTQYDVR0fBEYwRDBCoECgPoY8aHR0cDov
+# L2NybHMuc3NsLmNvbS9TU0xjb20tU3ViQ0EtQ29kZVNpZ25pbmctUlNBLTQwOTYt
+# UjEuY3JsMB0GA1UdDgQWBBRoUx3630l9wA1fUpkKkw2GUIxl/jAOBgNVHQ8BAf8E
+# BAMCB4AwDQYJKoZIhvcNAQELBQADggIBAE3oj6cNuwlDToi1BwjgsA5djfRN4DIi
+# BYDFZIRYaIRe/rEdnItz3aqQQdFuwXnJA/MQEmi2WAGek8GeZF+R41s8FbcDxBUE
+# BoSt98TuBE+0xgxQWDiPhhXaX1Aw9V0GF4ZnlfCSw1eu2KiASaKn7Bo0PLbEAXff
+# vftRXof/kyqtw8iID6I4Rhrf5DI3WVZQodakUUmWnbnziWvEZOWbNOfzwP+7BwEt
+# 7jQANfbmEfb4p75rfy5dQVwniTDSvdo6xkrbe1Cr93GS7cJta18IG5CoIVUmdK+s
+# W38B1sLuy8Mi0MstMXV3004yaRuzLdNaAM0f9WAFerxemiQC0kdmA44/lWV3lVkM
+# WJSwkHBkkSg8Eh0hxcGzTH2xmtDhLJHNNLRwkI9u2Ur+HbLCt50oBgSV8BcCs/1i
+# qi884iC/yuX+HIv9YgTUNZ8c4lLaq4VuliJpXLu2buHIsTkO0v0+5oCM91zjTVZm
+# ULeH38N0Vr83psiJVuBSxQyt5nRVrpYz7FACq5gtXELkyViq/rGOlJKaRrgQ6WWq
+# eoIXqKhVFAdP/jAEm2M8ezoVYsUgPyKY2OcuecV9coulAcxUIUydx6qYiOfsGj5u
+# Dy7l4aYjvB771wkUMzUQwxzcDYXJtMMTaWRe6n9EemR67jc73u5CJyFg3PfA5WR1
+# wZislcdCZuS6MYIYEjCCGA4CAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
+# BVRleGFzMRAwDgYDVQQHDAdIb3VzdG9uMREwDwYDVQQKDAhTU0wgQ29ycDE0MDIG
+# A1UEAwwrU1NMLmNvbSBDb2RlIFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBS
+# MQIQBof4ljXihJpmCqqt2mhAWzANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3
+# AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisG
+# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCDOY1Y4inVR
+# Flg6nG2PVpiDkui2aBTqqqVLO11mSCpaUTANBgkqhkiG9w0BAQEFAASCAgBb8Dz4
+# om4lFaX4t8C6aPIlzDupLzosPJoapwI9APecq62LkpthU8+jQ2r7CLYnwPFC6xGJ
+# EVoFfoOeR7YgSXW3rOFPDuoLXHfpvbhBBEdogSKY1uiXMSdx62S+M8+yIlzR1QTl
+# SKRRYAxlRJaHuA/VgQNTVcPBcT2bFmEk0DReTLbxdf6cBa5lLOLXkv0DXvRazsQF
+# V18Y1uMeAN1f0RnlgKuAgmqOVpnV1RSuZi67+wRNT7/RqTjlvN4o3RvJP0jbkRDU
+# /EZoHiNPYdj+HkGmKCm8URDwveXPgV42KbSy2Iw8lJghDN8wVM/84AOkv1+pAM81
+# 2OEtKl99wnojgmmymJBVK03weA1+advj/dsLfrvf5TXyI8GooKmDWq7mOnuKLL4j
+# rBX+0zRy0IIF/m2gaGuAsYhUbOMnwm1tPQ1GpyZhQcvIKo0PG1YzCWs219VxKfck
+# /SJeY0ANG2PlMfPxszTaGtsbYRnaoXDnfu1otDzVQ3rAcGD6Sa/7l/JHZvun92fy
+# uQxkb5BjAheK9MeTDLT03m7ylZWkfrjvI5o+vQs3CRidbvD1OcPu8/udWbbh0Nhd
+# rppRpyVSTNFVB7vBABKDG3PS6ysBaG+8xcsxU9oRcZ3IJsuml+lD+iBj6N0FjYD1
+# hypZCoyb4+XHO2H8lMy/bO3rqWTjfHXjwcrEW6GCFM8wghTLBgorBgEEAYI3AwMB
+# MYIUuzCCFLcGCSqGSIb3DQEHAqCCFKgwghSkAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
+# BgsqhkiG9w0BCRABBKB6BHgwdgIBAQYMKwYBBAGCqTABAwYBMDEwDQYJYIZIAWUD
+# BAIBBQAEINT4sSk+dhrMaKBX3h72cT40K2Qk8HlS9KDe/WkyklNqAghc9Ci0BeAW
+# rRgPMjAyNjEyMDQxMzM0NTdaMAMCAQECEB0hv928eVrnxyrUPwqqs02gghGnMIIE
+# 8zCCAtugAwIBAgIQVEP4N71a7hgBhHK4XNqO4zANBgkqhkiG9w0BAQsFADByMQsw
+# CQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24xETAP
+# BgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFtcGluZyBJ
+# c3N1aW5nIFJTQSBDQSAyMB4XDTI2MDYxMjE3MjI0NloXDTM2MDYwOTE3MjI0NVow
+# bjELMAkGA1UEBhMCVVMxDjAMBgNVBAgMBVRleGFzMRAwDgYDVQQHDAdIb3VzdG9u
+# MREwDwYDVQQKDAhTU0wgQ29ycDEqMCgGA1UEAwwhU1NMLmNvbSBUaW1lc3RhbXBp
+# bmcgVW5pdCAyMDI2IEUxMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6CWLuGYT
+# LkiSOPMLNskOBthXsIhRSA46feOQwvSLcDaNh6vxUzBKEx1KdFBRFs7OHrnH/K0V
+# A6MbDQIFpUg0PaOCAVIwggFOMB8GA1UdIwQYMBaAFHCaZcFDgKP86bFkiW7xMJwJ
+# Icl8ME0GCCsGAQUFBwEBBEEwPzA9BggrBgEFBQcwAoYxaHR0cDovL2NlcnQuc3Ns
+# LmNvbS9TU0wuY29tLXRpbWVTdGFtcGluZy1JLVIyLmNlcjBRBgNVHSAESjBIMDwG
+# DCsGAQQBgqkwAQMGATAsMCoGCCsGAQUFBwIBFh5odHRwczovL3d3dy5zc2wuY29t
+# L3JlcG9zaXRvcnkwCAYGZ4EMAQQCMBYGA1UdJQEB/wQMMAoGCCsGAQUFBwMIMEIG
+# A1UdHwQ7MDkwN6A1oDOGMWh0dHA6Ly9jcmxzLnNzbC5jb20vU1NMLmNvbS10aW1l
+# U3RhbXBpbmctSS1SMi5jcmwwHQYDVR0OBBYEFCesA1a6KGq6FzuDPUB/eagk7MM8
+# MA4GA1UdDwEB/wQEAwIHgDANBgkqhkiG9w0BAQsFAAOCAgEAT3ZuzvwDnsIZTXBn
+# +hjmuBXgzB12fbYxT9uYe6ZvhvpbZWKcyDQgacETkPw8k6yeqnYCYyFZ063lMPEq
+# AhAD2nMG614Zh7PtHW9DWqfsgivxbPYBeN+t7UxgkYT3expbWMdPEqBtWVyHOvLc
+# KvMxgJWfJjANwVkwVDfky/j7cf28+iimN8PKc7S/u8/LenRRnV2W2YfncRnkz9Cf
+# s5nRDzaZguiHrrp2GxwgnNQSH4GBjHOl3PzLsnVbGoZKi4ZEjgXups4mGGOK7+GB
+# 2HAlQn+OS944cHqlkH0gElt2WezoCNRpELph9qaxuBnjSEqXWWfgE6yGBwO0uxKN
+# qpWVTHmAwr6SvBPofxubXIuEn9ivR4CLOuAxUSrJ41ZBg/qqG0oJjF6GkRKbxq7c
+# yWSkEZYJhmKCg2Hg5fXHagOxiwbmn5JPZ1vhWCrbk3v/dTx2gvTK5+erC5H9/rTc
+# ljUI776yd2rfhjfkpvyAsbtXs4D7nrnw8i9wor5+fdtRSJBVxqzLmykFftoL0Up2
+# Q++tyKCUdribdcnrB4HKS3s+t3AjdcbA06DCL8GifQi9fL0yRBRNlA4o6BP+Sr75
+# 5MaCNjURYZDvDyxJHBBT7cqjZIwsiR8s+6860noFbBBtdge2Iw7CPC/1Q31I27hV
+# olS7B0yao3v8X2MtWy3msZlXTcEwggXdMIIDxaADAgECAgh7LJvTFoAymTANBgkq
+# hkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNV
+# BAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8GA1UEAwwo
+# U1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAeFw0xNjAy
+# MTIxNzM5MzlaFw00MTAyMTIxNzM5MzlaMHwxCzAJBgNVBAYTAlVTMQ4wDAYDVQQI
+# DAVUZXhhczEQMA4GA1UEBwwHSG91c3RvbjEYMBYGA1UECgwPU1NMIENvcnBvcmF0
+# aW9uMTEwLwYDVQQDDChTU0wuY29tIFJvb3QgQ2VydGlmaWNhdGlvbiBBdXRob3Jp
+# dHkgUlNBMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA+Q/doyt9y9Aq
+# /uxnhabnLhu6d+Hj9a+k7PpKXZHEV0drGHdrdvL9k+Q9D8IWngtmw1aUnheDhc5W
+# 7/IW/QBi9SIJVOhlF05BueBPRpeqG8i4bmJeabFf2yoCfvxsyvNB2O3Q6Pw/YUjt
+# sAMUHRAOSxngu07shmX/NvNeZwILnYZVYf16OO3+4hkAt2+hUGJ1dDyg+sglkrRu
+# eiLH+B6h47LdkTGrKx0E/6VKBDfphaQzK/3i1lU0fBmkSmjHsqjTt8qhk4jrwZe8
+# jPkd2SKEJHTHBD1qqSmTzOu4W+H+XyWqNFjIwSNUnRuYEcM4nH49hmylD0CGfAL0
+# XAJPKMuucZ8POsgz/hElNer8usVgPdl8GNWyqdN1eANyIso6wx/vLOUuqfqeLLZR
+# Rv2vA9bqYGjqhRY2a4XpHsCz3cQk3IAqgUFtlD7I4MmBQQCeXr9/xQiYohgsQkCz
+# +W84J0tOgPQ9gUfgiHzqHM61dVxRLhwrfxpyKOcAtdF0xtfkn60Hk7ZTNTX8N+TD
+# 9l0WviFz3pIK+KBjaryWkmo++LxlVZve9Q2JJgT8JRqmJWnLwm3KfOJZX5es6+8u
+# yLzXG1k8K8zyGciTaydjGc/86Sb4ynGbf5P+NGeETpnr/LN4CTNwumamdu0bc+sa
+# pQ3EIhMglFYKTixsTrH9z5wJuqIz7YcCAwEAAaNjMGEwHQYDVR0OBBYEFN0ECQei
+# 9Xp9UlMSkpXuOIAlDaZZMA8GA1UdEwEB/wQFMAMBAf8wHwYDVR0jBBgwFoAU3QQJ
+# B6L1en1SUxKSle44gCUNplkwDgYDVR0PAQH/BAQDAgGGMA0GCSqGSIb3DQEBCwUA
+# A4ICAQAgGBGUKfsmnRweHnBh8ZVyk3EkrWiTWI4yrxuzcAP8JSt0hZA9eGr0uYul
+# lzu1GJG7Hqf5QFuR+VWZrx4R0Fwdp2bjsZQHDDI5puobsHnYHZxwROOK3cT5lR+K
+# OEM/AYWlR6c9RrK85SJo93uc2Cw+CiHILTOsv8WBmTF0wXVxxb6x8CNF9J1r/Blj
+# naO8BMYYCyW7U4kPs4BQ3kXuRH+rlHhkmNP2KN2H2HBldPsOuRPrpw9hqTKWzN67
+# 7WNMGLupQPegVG4giHF1GOp6tDRy4CMnd1y2kOqGJUCr7zMPy5+CvqIg+/a1LRrm
+# woWxdA/7yGUCpFIBR91JIsG/2OtrrH7e7GMzFbcjCI/GD41BWt2OxbmP5UU/eNu6
+# 0htAsf5xTT/ggaK6XrTsFeCT3QgffuFVmQsh3pOeCvvmo0m9NjD+53eyoHWXtS2B
+# iBdlIPfakACfyVLMMso1fPU9D9gr1/UmbMkGNJYW6nBZGjJ5eQu2iH8PUkg9v2zY
+# okQu0U63cljTiROV/kSr+NeLG26cvCygW9VqAK9fN+HV+hALmJyG5yaPzvDsbopX
+# C4DjTrLAoGNhkLpVaDd0araS25+hhiK2ZScO7LafQmDkZ8K12kELxNOLYRu8+h+R
+# K9dEB166KazZxenvU0ha64DxKFghzbAGVfsnP1OQcKkEHlcnuTCCBsswggSzoAMC
+# AQICEFKdu8K4iYf1g4DgsOuiBjYwDQYJKoZIhvcNAQELBQAwfDELMAkGA1UEBhMC
+# VVMxDjAMBgNVBAgMBVRleGFzMRAwDgYDVQQHDAdIb3VzdG9uMRgwFgYDVQQKDA9T
+# U0wgQ29ycG9yYXRpb24xMTAvBgNVBAMMKFNTTC5jb20gUm9vdCBDZXJ0aWZpY2F0
+# aW9uIEF1dGhvcml0eSBSU0EwHhcNMjYwNjEyMTY0MjE1WhcNNDEwMjEyMTczOTM5
+# WjByMQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0
+# b24xETAPBgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFt
+# cGluZyBJc3N1aW5nIFJTQSBDQSAyMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIIC
+# CgKCAgEAny+r5nNNkLwxRps2B3laUGNU9y7vWiJ5013yf0iXz65bQdwa9bjj8l/S
+# keXqHGqfSh2Foae+80E8mDEf93oIwjsy2CX2cXmKxqtF8HJGYB4f6yRhKED50wkb
+# OysL02IXf+/EZna44jffhhVz4OU/k52xQ/PnIg/uFhc2Wk+Sc/CHqAr+lYVkPz7L
+# y5RqB9f1RKGr9JC37W1LgVdHC50dNIdsa3QXPhltYZubR3npE4Bbfi0joUW5n5O0
+# ayweN45R/YVLxA0YGlp1OHVfVnsqXq8bhnw1Lc4kjJ6XOgXlOlw/a8ze57TvbduZ
+# l3ehewTmvO0Aky/nqOWDS9IPPxdxdG6vprBbSuHlxNANBAbHTiFgkfZmf0dZYlT/
+# AnZIoFxAq0HILPolf4OgWgET76SiWSlm2XYRIXwVjpeqG0plvXwRIQBzSiEJj7Qe
+# QFnCvHx4gQMINvN3+yG/1rxhEbajGve0tTP3lX4PPOHVAE0QJp4ZzPI1YYJkhVRr
+# iVVxVRU4Fsg4BPwP6I+YLmHb1tZ4RLwOFNLh/gJYDgPlChCoxOogFxXgwPZZrDyE
+# RYB0aeOexW0OKacN4RRu9cqF2KKu/Ab5AL7eYDLVGUPrEEyYbIMApVKqpebc0/jD
+# QniC+3rkauRAjgVc8m1ip/CQgG1Dw4Z9ulVRAY9VR6Za26LsTbUCAwEAAaOCAVEw
+# ggFNMBIGA1UdEwEB/wQIMAYBAf8CAQAwHwYDVR0jBBgwFoAU3QQJB6L1en1SUxKS
+# le44gCUNplkwTQYIKwYBBQUHAQEEQTA/MD0GCCsGAQUFBzAChjFodHRwOi8vY2Vy
+# dC5zc2wuY29tL1NTTGNvbS1Sb290Q0EtUlNBLTQwOTYtUjEuY2VyMD8GA1UdIAQ4
+# MDYwNAYEVR0gADAsMCoGCCsGAQUFBwIBFh5odHRwczovL3d3dy5zc2wuY29tL3Jl
+# cG9zaXRvcnkwEwYDVR0lBAwwCgYIKwYBBQUHAwgwQgYDVR0fBDswOTA3oDWgM4Yx
+# aHR0cDovL2NybHMuc3NsLmNvbS9TU0xjb20tUm9vdENBLVJTQS00MDk2LVIxLmNy
+# bDAdBgNVHQ4EFgQUcJplwUOAo/zpsWSJbvEwnAkhyXwwDgYDVR0PAQH/BAQDAgGG
+# MA0GCSqGSIb3DQEBCwUAA4ICAQBlFFvNMemA6iBiBYo56IKQjWhWuQaYKuo4qpf0
+# KJNERAt1gz+HsA2SL3xA/V+EA8SRPNP9SvX0is+5mDsppYvpKyYGqYP36YFW0mbF
+# 1F0ZtXxumCUUO/ZV5mBNKDf5Q4PY7Qb0eWAepUc0rNJr/Mvn5ZiXfJPxDb2xmcg8
+# aRD652/nr+Ork2UBP0E43iJdI4LF7Vs29R3SGRLYZOxM15DI4QebsKRl0KDlf4Om
+# YGCKc7umTxibkZtN1C1KWgnf9jadU/JwnySaYEBgx6/v+FVC6SGONziY7TcvI9MV
+# +qYxHUPlOm6AaQP2dS4bjWXnm86ldCbUkxtOACumSfT97077JNiVa7PZ1IBkd/2P
+# E1AC8gs7U+/Yk1BN9XRPIi15k/uA1xF9oeee5KGjyiGKkqIT7W8QkgUT5zeCinFK
+# kcKafZMcROSVYpXtmtQqGGR2g4uPYqJ0K1hms6gJXrHt/34p8M9PrV8oNWe0Zl1E
+# rDMtXndUg3qhJL4pA3ZUlo7w5lM5ml+A7ijr/3Gk2v4QRoDeE2ShmTXdHgtqo8L/
+# fT119mYcETycE2NYGRXsBl3N0rzDsHRr8P3TrprqhRrX04iS0P7eQ+lDxgS3yhGn
+# 3OzWGhDt9Gf2x1qe0/qdhFAVOkXxzMZz4Uat6xsAfzX0+/m8GEKW5Ojw/HY+kLvV
+# wzSPOzGCAlcwggJTAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
+# czEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMM
+# JVNTTC5jb20gVGltZXN0YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4Y
+# AYRyuFzajuMwCwYJYIZIAWUDBAIBoIIBYDAaBgkqhkiG9w0BCQMxDQYLKoZIhvcN
+# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwNDEzMzQ1N1owKAYJKoZIhvcNAQk0
+# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEINMg
+# bhw4428ck7C57+8Qea/aBMqMhL4WCk7oOq3r3pFOMIHIBgsqhkiG9w0BCRACLzGB
+# uDCBtTCBsjCBrwQgV0/qF6r6XnxqK5sIyZixc15FCzhzykTmokygkw5j87AwgYow
+# dqR0MHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91
+# c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMMJVNTTC5jb20gVGltZXN0
+# YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4YAYRyuFzajuMwCgYIKoZI
+# zj0EAwIESDBGAiEAmDcC0j5XNrbD6m1ii91gwpYSvBPWQvxqHaLs/NagAVACIQD/
+# 3oeb8lRoPcbpcxBOo1OMGUHY1m/wr2VJ64NScuCTpQ==
 # SIG # End signature block

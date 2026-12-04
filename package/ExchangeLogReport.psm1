@@ -8,10 +8,10 @@
     order of an execution:
 
         1. Console and log        Write-Exl* functions (what the administrator sees)
-        2. Configuration          Import-ExlConfiguration (reads and checks the .psd1 file)
+        2. Configuration          Import-ExlConfiguration (reads the .psd1 file), ConvertTo-ExlSettings (checks it)
         3. Engine                 Initialize-ExlEngine (SQLite + compiled C# engine)
         4. Command line, periods  Resolve-ExlRange, Resolve-ExlPeriod, Get-ExlIgnoredParameter
-        5. Sources                Get-ExlSources (log folders of each Exchange server)
+        5. Sources                Get-ExlSources (log folders of each Exchange server), Get-ExlSourceCatalogue
         6. Collection             Invoke-ExlCollection (log files -> SQLite)
         7. Report                 New-ExlReport (SQLite -> CSV / HTML)
         8. Status and maintenance Show-ExlStatus, Invoke-ExlRetention, Enter-ExlLock
@@ -21,7 +21,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.2.0
+    Version : 3.3.0
     History : see CHANGELOG.md
 
     This Script is a Personal project.
@@ -32,7 +32,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:ToolVersion = '3.2.0'
+$script:ToolVersion = '3.3.0'
 $script:ToolRoot = $PSScriptRoot
 # The owner certificate pinned by the verifier (src\Test-PackageIntegrity.ps1) and by the entry script; PackageVerified is set once the
 # verifier has accepted the tree in this process. VerifiedManifest then holds what the verifier returned: the root, the SHA256 that the signed
@@ -41,9 +41,12 @@ $script:ToolRoot = $PSScriptRoot
 $script:OwnerThumbprint = '0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6'
 $script:PackageVerified = $false
 $script:VerifiedManifest = $null
+# The database schema that Test-ExlReportUsesDataAsCollected accepts before the engine is compiled: the schema of the engine (ExchangeLogReport.Store.SchemaVersion), which a test compares with it.
+$script:EngineSchemaVersion = '15'
 # The PowerShell files that run in the process of a start. After the verifier accepted the tree they are compared with the signed manifest again by
 # their bytes, without a new signature check: the signature belongs to the bytes, and the bytes are the ones the manifest lists.
-$script:VerifiedPowerShellFiles = @('Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1', 'src\Get-ExlExchangeSettings.ps1')
+$script:VerifiedPowerShellFiles = @('Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1', 'src\Get-ExlExchangeSettings.ps1',
+    'Start-Setup.ps1', 'src\Setup.Config.ps1', 'src\Setup.Model.ps1', 'src\Setup.Gui.ps1')
 function Get-OwnerSignatureVerdict {
     <#
         Whether a PowerShell file of the package carries the owner's signature, from a Get-AuthenticodeSignature result. The same text is in
@@ -165,32 +168,163 @@ function Assert-ExlVerifiedPowerShellFiles {
         if (-not $pair[1] -or $null -eq $actual -or $actual -cne $pair[1]) {
             $script:PackageVerified = $false
             $script:VerifiedManifest = $null
-            throw "Package integrity: $($pair[0]) is not the file the signed manifest lists; engine initialization is blocked."
+            throw "Package integrity [PackageFileHash]: $($pair[0]) is not the file the signed manifest lists; engine initialization is blocked."
         }
     }
+}
+function Test-ExlDistribution {
+    <# Whether a verification (what the verifier returned for a root) was made as a distribution. One without the property was not. #>
+    param($Verified)
+    $property = if ($null -ne $Verified) { $Verified.PSObject.Properties['Distribution'] }
+    return [bool]($property -and [bool]$property.Value)
+}
+function Get-ExlHeldVerification {
+    <# What this process holds of the verification of a package root, kept in the process itself (AppDomain data) so that importing the module again cannot forget it. $null for a root that was never verified here. #>
+    param([Parameter(Mandatory)][string]$PackageRoot)
+    $table = [AppDomain]::CurrentDomain.GetData('ExchangeLogReport.VerifiedRoots')
+    $held = $null
+    if ($null -ne $table -and $table.TryGetValue($PackageRoot, [ref]$held)) { return $held }
+    return $null
+}
+function Register-ExlVerification {
+    <#
+        Keeps the verification of a root for the life of the process: the hashes the signed manifest listed, the SHA256 of the manifest, the files the verifier hashed
+        and whether it verified a distribution. A verification is never lowered: a root held as a distribution stays one when it is verified again without
+        -Distribution. Returns what is held for the root.
+    #>
+    param([Parameter(Mandatory)]$Verified)
+    $domain = [AppDomain]::CurrentDomain
+    $table = $domain.GetData('ExchangeLogReport.VerifiedRoots')
+    if ($null -eq $table) {
+        $table = [Collections.Concurrent.ConcurrentDictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+        $domain.SetData('ExchangeLogReport.VerifiedRoots', $table)
+    }
+    $held = $null
+    if ($table.TryGetValue($Verified.Root, [ref]$held) -and (Test-ExlDistribution $held) -and -not (Test-ExlDistribution $Verified)) { $Verified = $held }
+    else { $table[$Verified.Root] = $Verified }
+    $script:VerifiedManifest = $Verified
+    $script:PackageVerified = $true
+    return $Verified
+}
+function Get-ExlVerificationOf {
+    <# The verification that this process holds for a package root, or $null: the one kept in the process, else the one of this module. Never read from the disk. #>
+    param([Parameter(Mandatory)][string]$Root)
+    $packageRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))
+    $held = Get-ExlHeldVerification -PackageRoot $packageRoot
+    if ($held) { return $held }
+    if ($script:PackageVerified -and $script:VerifiedManifest -and [string]::Equals($script:VerifiedManifest.Root, $packageRoot, [StringComparison]::OrdinalIgnoreCase)) { return $script:VerifiedManifest }
+    return $null
 }
 function Use-ExlVerifiedStart {
     <#
         The entry script verified the package at the start of this process and left its result in the process (AppDomain data 'ExchangeLogReport.VerifiedStart').
-        It is taken once: removed here, whether it is accepted or not. Accepted when it names this package root, the pinned signer, and the SHA256 of the
-        manifest and of the files in the form the verifier returns them; then the module counts the package as verified, and the files that are used from now
-        on are compared with these hashes. Returns $true when it was accepted, $false when the caller must run the verifier.
+        It is taken once: removed here, whatever happens to it. Accepted when it names this package root, the pinned signer, and the SHA256 of the manifest and of
+        the files in the form the verifier returns them; then the package is held as verified in this process (Register-ExlVerification) and the files that are used
+        from now on are compared with these hashes. Returns $null when there is none, $true when it was accepted, $false when it is well formed but lighter than the
+        -Distribution that the caller asks for (the caller verifies again, with -Distribution). A result that is there and is not accepted stops the caller.
     #>
     param([Parameter(Mandatory)][string]$PackageRoot, [switch]$Distribution)
     $domain = [AppDomain]::CurrentDomain
     $handed = $domain.GetData('ExchangeLogReport.VerifiedStart')
-    if ($null -eq $handed) { return $false }
+    if ($null -eq $handed) { return $null }
     $domain.SetData('ExchangeLogReport.VerifiedStart', $null)
+    $verified = $null
     try {
-        if (-not [string]::Equals([string]$handed.Root, $PackageRoot, [StringComparison]::OrdinalIgnoreCase) -or [string]$handed.Signer -cne $script:OwnerThumbprint -or
-            [string]$handed.ManifestSha256 -cnotmatch '^[0-9A-F]{64}$' -or @($handed.Files).Count -eq 0 -or ($Distribution -and -not [bool]$handed.Distribution)) { return $false }
-        $verified = [pscustomobject]@{ Root = $PackageRoot; Files = @($handed.Files | ForEach-Object { [pscustomobject]@{ Path = [string]$_.Path; Sha256 = [string]$_.Sha256 } }); ManifestSha256 = [string]$handed.ManifestSha256; Distribution = [bool]$handed.Distribution }
+        if ([string]::Equals([string]$handed.Root, $PackageRoot, [StringComparison]::OrdinalIgnoreCase) -and [string]$handed.Signer -ceq $script:OwnerThumbprint -and
+            [string]$handed.ManifestSha256 -cmatch '^[0-9A-F]{64}$' -and @($handed.Files).Count -gt 0) {
+            $hashedProperty = $handed.PSObject.Properties['Hashed']
+            $verified = [pscustomobject]@{
+                Root = $PackageRoot; Files = @($handed.Files | ForEach-Object { [pscustomobject]@{ Path = [string]$_.Path; Sha256 = [string]$_.Sha256 } }); ManifestSha256 = [string]$handed.ManifestSha256
+                Distribution = [bool]$handed.Distribution; Hashed = @(if ($hashedProperty) { @($hashedProperty.Value | ForEach-Object { [string]$_ }) })
+            }
+        }
     }
-    catch { return $false }
+    catch { $verified = $null }
+    if ($null -eq $verified) { throw 'Package integrity [HandOverRejected]: the verification that the entry script handed over is not for this package or is not well formed; engine initialization is blocked.' }
+    if ($Distribution -and -not $verified.Distribution) { return $false }
     Assert-ExlVerifiedPowerShellFiles -Verified $verified
-    $script:VerifiedManifest = $verified
-    $script:PackageVerified = $true
+    [void](Register-ExlVerification -Verified $verified)
     return $true
+}
+function Lock-PackageFiles {
+    <#
+        Holds the verifier, the PowerShell files that the signed manifest lists and the manifest itself, from before the signature of the verifier is judged until the process
+        ends. Each is opened for reading with a sharing that denies writing and deleting, its final path on the volume is compared with the path under the package root
+        (GetFinalPathNameByHandleW against GetLongPathNameW, so a junction or symlink cannot redirect the open to another folder), and the streams are committed to the process
+        (application-domain data 'ExchangeLogReport.HeldFiles') only once every file is open and verified: on any failure every stream opened by this call is disposed.
+        A file that another process holds for a moment is tried again after 25, 50, 100, 200, 400, 400 and 400 ms, only for access denied (0x80070005) and a sharing
+        violation (0x80070020): the bounds of Invoke-ExlWorkStep in the module, which is not loaded yet. Every refusal carries an identifier (PackageFileMissing,
+        PackageFileLocked, PackageFileRedirected). The same text is in the three entry scripts and in the module.
+    #>
+    param([Parameter(Mandatory)][string]$Root)
+    $api = Get-Variable -Name FinalPathApi -Scope Script -ValueOnly -ErrorAction Ignore
+    if ($null -eq $api) {
+        $module = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly([Reflection.AssemblyName]::new('FinalPath'), [Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('FinalPath')
+        $native = $module.DefineType('Native', 'Public, Abstract, Sealed')
+        foreach ($call in @(@('GetFinalPathNameByHandleW', [uint32], @([IntPtr], [IntPtr], [uint32], [uint32])), @('GetLongPathNameW', [uint32], @([string], [IntPtr], [uint32])))) {
+            $method = $native.DefinePInvokeMethod($call[0], 'kernel32.dll', $call[0], 'Public, Static, PinvokeImpl', 'Standard', $call[1], [type[]]$call[2], 'Winapi', 'Unicode')
+            $method.SetImplementationFlags('PreserveSig')
+        }
+        $api = $native.CreateType()
+        Set-Variable -Name FinalPathApi -Scope Script -Value $api
+    }
+    $domain = [AppDomain]::CurrentDomain
+    $table = $domain.GetData('ExchangeLogReport.HeldFiles')
+    if ($null -eq $table) {
+        $table = [Collections.Concurrent.ConcurrentDictionary[string, IO.FileStream]]::new([StringComparer]::OrdinalIgnoreCase)
+        $domain.SetData('ExchangeLogReport.HeldFiles', $table)
+    }
+    $delays = 25, 50, 100, 200, 400, 400, 400
+    $opened = [Collections.Generic.List[object]]::new()
+    try {
+        foreach ($name in @($script:VerifiedPowerShellFiles) + 'PackageIntegrity.psd1') {
+            $path = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $name))
+            if ($table.ContainsKey($path)) { continue }
+            $stream = $null
+            for ($attempt = 0; ; $attempt++) {
+                try { $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 4096, [IO.FileOptions]::None); break }
+                catch {
+                    $cause = $_.Exception
+                    while ($cause.InnerException -and $cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { $cause = $cause.InnerException }
+                    $code = [int]($cause.HResult -band 0xFFFF)
+                    if ($cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException]) { throw "Package integrity [PackageFileMissing]: $name is not there (Windows error $code), so the package cannot be verified." }
+                    if (($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException]) -and ($cause.HResult -in -2147024891, -2147024864) -and $attempt -lt $delays.Count) { Start-Sleep -Milliseconds $delays[$attempt]; continue }
+                    throw "Package integrity [PackageFileLocked]: $name cannot be held open for reading (Windows error $code), so the package cannot be verified."
+                }
+            }
+            $opened.Add(@($path, $stream))
+            $handle = $stream.SafeFileHandle.DangerousGetHandle()
+            $chars = $api::GetFinalPathNameByHandleW($handle, [IntPtr]::Zero, 0u, 0u)
+            if ($chars -eq 0u) { throw "Package integrity [PackageFileRedirected]: the final path of $name cannot be read (Windows error $([Runtime.InteropServices.Marshal]::GetLastSystemError())), so the package cannot be verified." }
+            $buf = [Runtime.InteropServices.Marshal]::AllocHGlobal([int]($chars * 2u))
+            try {
+                $written = $api::GetFinalPathNameByHandleW($handle, $buf, $chars, 0u)
+                if ($written -eq 0u -or $written -ge $chars) { throw "Package integrity [PackageFileRedirected]: the final path of $name cannot be read (Windows error $([Runtime.InteropServices.Marshal]::GetLastSystemError())), so the package cannot be verified." }
+                $final = [Runtime.InteropServices.Marshal]::PtrToStringUni($buf, [int]$written)
+            }
+            finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($buf) }
+            if ($final.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) { $final = '\\' + $final.Substring(8) }
+            elseif ($final.StartsWith('\\?\', [StringComparison]::Ordinal)) { $final = $final.Substring(4) }
+            $expected = $path
+            $longChars = $api::GetLongPathNameW($path, [IntPtr]::Zero, 0u)
+            if ($longChars -gt 0u) {
+                $longBuf = [Runtime.InteropServices.Marshal]::AllocHGlobal([int]($longChars * 2u))
+                try {
+                    $longWritten = $api::GetLongPathNameW($path, $longBuf, $longChars)
+                    if ($longWritten -gt 0u -and $longWritten -lt $longChars) { $expected = [Runtime.InteropServices.Marshal]::PtrToStringUni($longBuf, [int]$longWritten) }
+                }
+                finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($longBuf) }
+            }
+            if (-not [string]::Equals($final, $expected, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Package integrity [PackageFileRedirected]: $name resolves to another path, so the package cannot be verified."
+            }
+        }
+        foreach ($pair in $opened) { if (-not $table.TryAdd($pair[0], $pair[1])) { $pair[1].Dispose() } }
+    }
+    catch {
+        foreach ($pair in $opened) { $pair[1].Dispose() }
+        throw
+    }
 }
 function Assert-ExlPackageIntegrity {
     [CmdletBinding()]
@@ -203,9 +337,24 @@ function Assert-ExlPackageIntegrity {
     $packageRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))
     $manifest = Join-Path $packageRoot 'PackageIntegrity.psd1'
     if ((Test-Path -LiteralPath $manifest) -and -not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
-        throw 'Package integrity: PackageIntegrity.psd1 must be a file.'
+        throw 'Package integrity [ManifestNotFile]: PackageIntegrity.psd1 must be a file.'
     }
-    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+    # The result of the entry script is taken once, and a result that is there and not accepted is a refusal: the module does not verify instead.
+    if ($true -eq (Use-ExlVerifiedStart -PackageRoot $packageRoot -Distribution:$Distribution)) { return }
+    # What this process holds decides, never what is on the disk now: a root that was verified here and whose manifest is gone is a refusal, not a tree without a manifest.
+    $current = Get-ExlVerificationOf -Root $packageRoot
+    if ($current) {
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+            throw 'Package integrity [ManifestMissing]: PackageIntegrity.psd1 was verified in this process and is not there any more; engine initialization is blocked.'
+        }
+        if (-not $Distribution -or (Test-ExlDistribution $current)) {
+            $script:VerifiedManifest = $current
+            $script:PackageVerified = $true
+            Assert-ExlVerifiedPowerShellFiles -Verified $current
+            return
+        }
+    }
+    elseif (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
         if ($RequireManifest -and -not $DevelopmentMode) {
             throw 'Package integrity: PackageIntegrity.psd1 is missing. This command requires the verified package; use -DevelopmentMode explicitly for an unverified source checkout.'
         }
@@ -217,13 +366,7 @@ function Assert-ExlPackageIntegrity {
         }
         return
     }
-    # Verified in this process already: not the whole tree again. The entry script's result is taken, or the files this process runs are compared with
-    # the hashes of the verification that was made.
-    if ($script:PackageVerified -and $script:VerifiedManifest -and [string]::Equals($script:VerifiedManifest.Root, $packageRoot, [StringComparison]::OrdinalIgnoreCase) -and (-not $Distribution -or $script:VerifiedManifest.Distribution)) {
-        Assert-ExlVerifiedPowerShellFiles -Verified $script:VerifiedManifest
-        return
-    }
-    if (Use-ExlVerifiedStart -PackageRoot $packageRoot -Distribution:$Distribution) { return }
+    Lock-PackageFiles -Root $packageRoot
     $verifier = Join-Path $packageRoot 'src\Test-PackageIntegrity.ps1'
     $cursor = [IO.Path]::GetFullPath($verifier)
     while ($cursor) {
@@ -247,16 +390,17 @@ function Assert-ExlPackageIntegrity {
     if ($result.Count -ne 1 -or -not $result[0].PSObject.Properties['Status'] -or $result[0].Status -notlike 'Valid*') {
         throw 'Package integrity: the verifier did not return an explicit Valid result; engine initialization is blocked.'
     }
-    # The hashes the signed manifest listed when the verifier accepted the tree, as the verifier returned them: the files are compared with these, not with a
-    # manifest read again later.
+    # The hashes the signed manifest listed when the verifier accepted the tree, as the verifier returned them, and the files it hashed: the files are compared with
+    # these, not with a manifest read again later. They are held for the life of the process.
     $script:VerifiedManifest = $null
     $script:PackageVerified = $true
     if ($result[0].PSObject.Properties['Verified'] -and $result[0].PSObject.Properties['ManifestSha256'] -and $result[0].PSObject.Properties['Signer'] -and [string]$result[0].Signer -ceq $script:OwnerThumbprint -and
         [string]$result[0].ManifestSha256 -cmatch '^[0-9A-F]{64}$' -and @($result[0].Verified).Count) {
-        $script:VerifiedManifest = [pscustomobject]@{
-            Root = $packageRoot; Files = @($result[0].Verified | ForEach-Object { [pscustomobject]@{ Path = [string]$_.Path; Sha256 = [string]$_.Sha256 } })
-            ManifestSha256 = [string]$result[0].ManifestSha256; Distribution = [bool]$Distribution
-        }
+        $hashed = if ($result[0].PSObject.Properties['Hashed']) { @($result[0].Hashed | ForEach-Object { [string]$_ }) } else { @() }
+        [void](Register-ExlVerification -Verified ([pscustomobject]@{
+                    Root = $packageRoot; Files = @($result[0].Verified | ForEach-Object { [pscustomobject]@{ Path = [string]$_.Path; Sha256 = [string]$_.Sha256 } })
+                    ManifestSha256 = [string]$result[0].ManifestSha256; Distribution = [bool]$Distribution; Hashed = $hashed
+                }))
     }
 }
 Assert-ExlPackageIntegrity
@@ -281,20 +425,61 @@ Add-Type -AssemblyName System.Security.Cryptography.ProtectedData -ErrorAction S
 # no client access (no IIS, HttpProxy, MAPI, ActiveSync, POP3 or IMAP4): only its SMTP protocol logs
 # (TransportRoles\Logs\Edge\ProtocolLog) and its message tracking are read.
 $script:ServerRoles = @('Mailbox', 'Edge')
+# The two kinds of work an Exchange server does for this tool (Servers[].Functions): client access (the logs of the web services) and transport (SMTP, message
+# tracking and the queues). A Mailbox server does both unless the configuration says otherwise; an Edge Transport server does transport only.
+$script:ServerFunctions = @('ClientAccess', 'Transport')
 $script:EdgeRoleKey = 'HKLM:\SOFTWARE\Microsoft\ExchangeServer\v15\EdgeTransportRole'
 # Default report title: an Edge report gets its own title unless Report.Title was changed.
 $script:DefaultReportTitle = 'Exchange Server usage and troubleshooting'
 # Requests that stay open on purpose while a client waits for news (Collection.LongRunningPatterns): never slow, named by the report page.
 $script:DefaultLongRunningPatterns = @('^Mapi\|NotificationWait\|', '^Eas\|Ping\|', '^RpcHttp\|', '^Owa\|.*(notificationchannel|/ev\.owa)', '^PowerShell\|', '^Imap4\|IDLE\|')
+# The Sources block of the configuration, one row per key in the order of the file: what each log is, what it feeds, its default and the server function it
+# belongs to. The validator builds the block from this table, the three lists of kinds below are read from it, and the setup console lists its sources from it.
+#   Entry     Source (a log that is collected) or Option (a setting of the source named by Of).
+#   Type      Switch ($true or $false), Choice (one of Allowed), List (some of Allowed) or Text.
+#   Function  Transport, ClientAccess or Both: the work of a server that reads this log.
+#   Kinds     The kinds of Get-ExlSources that the key switches.
+#   Console   $false: the setup console does not show it; it stays in the product and in the file as it is.
+$script:SourceCatalogue = & {
+    $row = {
+        param([string]$Key, [string]$Label, [string]$Feeds, [string]$Function, [string]$Type = 'Switch', $Default = $true, [string[]]$Allowed = @(), [string[]]$Kinds = @(),
+            [string[]]$Flags = @(), [string]$Of = '', [bool]$Console = $true)
+        [pscustomobject]@{
+            Key = $Key; Entry = $(if ($Of) { 'Option' } else { 'Source' }); Of = $Of; Type = $Type; Default = $Default; Allowed = $Allowed
+            Label = $Label; Feeds = $Feeds; Function = $Function; Kinds = $Kinds
+            AlwaysActive = 'AlwaysActive' -in $Flags; Optional = 'Optional' -in $Flags; Additional = 'Additional' -in $Flags; Console = $Console
+        }
+    }
+    & $row HttpProxy 'HttpProxy' 'Client access and Usage: users, devices, sessions, failures, slow requests and sign-in methods' ClientAccess -Kinds HttpProxy -Flags AlwaysActive
+    & $row IisFrontEnd 'IIS front end' 'Failure reasons (IIS sub-status and Windows error) and requests refused before the proxy' ClientAccess -Kinds Iis -Flags AlwaysActive
+    & $row SmtpReceive 'SMTP receive' 'SMTP clients, TLS, session transcripts and refused mail' Transport -Kinds SmtpReceive -Flags Optional
+    & $row SmtpSend 'SMTP send' 'Outgoing connections and TLS to destinations' Transport -Kinds SmtpSend -Flags Optional
+    & $row MessageTracking 'Message tracking' 'Messages and their route, delivery times, mail statistics and results' Transport -Kinds Tracking
+    & $row TransportRoles 'Transport services read for SMTP' 'The services whose SMTP protocol logs are read on a Mailbox server' Transport -Type List -Default @('FrontEnd', 'Hub', 'Mailbox') -Allowed 'FrontEnd', 'Hub', 'Mailbox' -Of SmtpReceive -Console $false
+    & $row IisSite 'IIS site of the front end' 'The folder of the IIS log of the front end when Discover has not been run' ClientAccess -Type Text -Default 'W3SVC1' -Of IisFrontEnd -Console $false
+    & $row MapiBackEnd 'MAPI back end' 'Outlook version and mode, and MAPI failures behind HTTP 200' ClientAccess -Kinds MapiBackEnd -Flags Optional
+    & $row EasBackEnd 'ActiveSync back end' 'ActiveSync results behind HTTP 200 and the mailbox of a device' ClientAccess -Kinds EasBackEnd -Flags AlwaysActive
+    & $row IisBackEndSite 'IIS site of the back end' 'The folder of the IIS log of the back end when Discover has not been run' ClientAccess -Type Text -Default 'W3SVC2' -Of EasBackEnd -Console $false
+    & $row PopImap 'IMAP and POP' 'IMAP and POP sessions' ClientAccess -Default $false -Kinds Imap4, Pop3 -Flags Optional
+    & $row QueueLog 'Queue log' 'Queues over time' Transport -Kinds QueueLog -Flags Optional, Additional
+    & $row ConnectivityLog 'Connectivity log' 'Destinations, next hops and queues over time' Transport -Kinds Connectivity -Flags Optional, Additional
+    & $row PerformanceLog 'Exchange performance logs' 'Queue measures read from the daily performance logs' Both -Default $false -Kinds PerfLog -Flags Optional, Additional -Console $false
+    & $row EwsBackEnd 'EWS back end' 'The account names of token sign-ins that the logs show as a security identifier' ClientAccess -Type Choice -Default 'Auto' -Allowed 'Auto', 'Never' -Kinds EwsBackEnd -Flags Optional, Additional
+    & $row QueueDatabaseSize 'Queue database size' 'The size of mail.que and the free space of its volume at each collection: the Queue database block of Queues over time' Transport
+    & $row DatabaseSize 'Database size' 'The size of each mailbox database file, once a day, with the free space of its volume and of the volume of its logs: Health, Databases' Both
+    & $row PerformanceCounters 'Performance counters' 'Server health by the hour: transport, machine, client access, directory and database counters read from the collector set that each server writes' Both -Default $false
+    & $row PerformanceCounterDatabases 'Counters of the databases' 'The latency and queue counters of each mailbox database: one summary of the databases for every hour, and the databases that are over a threshold or among the worst' Both -Default $true -Of PerformanceCounters -Console $false
+}
 # Sources that Exchange itself writes all the time (health probes hit every web site within minutes):
 # a newest file older than Collection.StaleSourceHours means that logging stopped or that the logs were
 # moved. Not message tracking nor SMTP: a server without mail flow writes nothing there for months.
-$script:AlwaysActiveKinds = @('HttpProxy', 'Iis', 'EasBackEnd')
+$script:AlwaysActiveKinds = [string[]]@($script:SourceCatalogue | Where-Object AlwaysActive | ForEach-Object { $_.Kinds })
 # Sources whose folder exists only where the logging is enabled or has been used.
-$script:OptionalKinds = @('SmtpReceive', 'SmtpSend', 'Imap4', 'Pop3', 'MapiBackEnd', 'QueueLog', 'Connectivity', 'PerfLog', 'EwsBackEnd')
+$script:OptionalKinds = [string[]]@($script:SourceCatalogue | Where-Object Optional | ForEach-Object { $_.Kinds })
 # Transport history and EWS kinds. A missing folder is a warning in the log file only: the run, its table and its exit code are
 # those of a server that never had the log.
-$script:AdditionalKinds = @('QueueLog', 'Connectivity', 'PerfLog', 'EwsBackEnd')
+$script:AdditionalKinds = [string[]]@($script:SourceCatalogue | Where-Object Additional | ForEach-Object { $_.Kinds })
+
 # The anonymised export is refused until the engine can write it: a report asked with -Anonymised never comes out in clear.
 $script:AnonymisationAvailable = $false
 # IIS sites created by Exchange setup. Any other site hosting Exchange virtual directories (a second
@@ -410,6 +595,13 @@ function Format-ExlLocalTime {
     return [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeMilliseconds($UnixMs), $Zone).ToString($Format, [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Format-ExlZoneOffset {
+    <# The offset of a time zone from UTC at an instant, as UTC+01:00: a time shown in the zone of the report can then be compared with the clock of a server in another zone. #>
+    param([Parameter(Mandatory)][long]$UnixMs, [Parameter(Mandatory)][TimeZoneInfo]$Zone)
+    $offset = $Zone.GetUtcOffset([DateTimeOffset]::FromUnixTimeMilliseconds($UnixMs))
+    return [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'UTC{0}{1:00}:{2:00}', $(if ($offset -lt [TimeSpan]::Zero) { '-' } else { '+' }), [Math]::Abs($offset.Hours), [Math]::Abs($offset.Minutes))
+}
+
 function Format-ExlRange {
     param([long]$StartMs, [long]$EndMs, [TimeZoneInfo]$Zone)
     return '{0} {2} {1}' -f (Format-ExlLocalTime $StartMs $Zone), (Format-ExlLocalTime $EndMs $Zone), [char]0x2192
@@ -463,10 +655,12 @@ function Write-ExlLog {
 #   2003 Warning      discovery helper started with -ExecutionPolicy Bypass
 #   2004 Warning      data, logs or report folder differs from the rule (security identifiers, shares, date of the correction); written once per deviation
 #   2006 Warning      integrity ledger: a run could not be sealed
+#   2007 Warning      the engine library of the package is not used because this PowerShell runs on another .NET major: the verified sources are compiled (once per process)
 #   3000 Information  mail credential file written
 #   3001 Information  e-mail sent (server, recipient count, TLS)
 #   3002 Information  key file written (kind, scope, key id)
 #   3004 Warning      permissions of a folder set back (folder, identifiers removed): written even when Logging.EventLog is off
+#   3005 Information  configuration saved from the setup console (security identifier of the account, number of settings, backup file; no value)
 #   4000 Information  portal started
 #   4001 Information  portal stopped
 #   5000 Information  integrity seal written (number, first 16 hexadecimal digits of its hash): the anchor outside the database; written even when Logging.EventLog is off
@@ -586,8 +780,11 @@ function Write-ExlTableRow {
 }
 
 function Write-ExlSummary {
-    <# Final summary card (label -> @(Icon, Text)). #>
-    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][System.Collections.Specialized.OrderedDictionary]$Values, [ValidateSet('Ok', 'Warn', 'Fail')][string]$Status = 'Ok')
+    <#
+        Final summary card (label -> @(Icon, Text)). A value with more than two elements goes on: each element after the text is one more line under the same label.
+        -LabelWidth is the width of the label column: a card with a longer label (a view name) widens it.
+    #>
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][System.Collections.Specialized.OrderedDictionary]$Values, [ValidateSet('Ok', 'Warn', 'Fail')][string]$Status = 'Ok', [ValidateRange(10, 40)][int]$LabelWidth = 10)
     $C = $script:C; $F = Get-ExlFrame; $width = 74
     $color = @{ Ok = $C.Green; Warn = $C.Yellow; Fail = $C.Red }[$Status]
     $icon = $script:Icons[@{ Ok = 'Done'; Warn = 'Warn'; Fail = 'Fail' }[$Status]]
@@ -599,9 +796,15 @@ function Write-ExlSummary {
     foreach ($key in $Values.Keys) {
         $value = $Values[$key]
         $rowIcon, $text = if ($value -is [array]) { (Get-ExlIcon $value[0]), $value[1] } else { '   ', $value }
+        $goesOn = if ($value -is [array]) { @($value | Select-Object -Skip 2) } else { @() }
         $text = ConvertTo-ExlSafeText ([string]$text)
-        Write-Host ("    {0}{1}{2,-10}{3} {4}" -f $rowIcon, $C.Dim, $key, $C.Reset, $text)
+        Write-Host ("    {0}{1}{2}{3} {4}" -f $rowIcon, $C.Dim, ([string]$key).PadRight($LabelWidth), $C.Reset, $text)
         Write-ExlLog 'INFO' ("Summary - {0}: {1}" -f $key, $text)
+        foreach ($line in $goesOn) {
+            $line = ConvertTo-ExlSafeText ([string]$line)
+            Write-Host ("    {0}{1}{2}{3} {4}" -f '   ', $C.Dim, [string]::new(' ', $LabelWidth), $C.Reset, $line)
+            Write-ExlLog 'INFO' ("Summary - {0}: {1}" -f $key, $line)
+        }
     }
     Write-Host ("  {0}{1}{2}{3}{4}" -f $color, $F.BottomLeft, [string]::new($F.Horizontal, $width), $F.BottomRight, $C.Reset)
     Write-Host ''
@@ -650,15 +853,24 @@ function Get-ExlFolderWriters {
     <#
         The allow entries of one folder that let an account outside the trusted set change what the folder holds (-Parent: replace the folder itself).
         Compared by security identifier. An entry that only applies to the children of the folder (inherit only) is not an access to the folder.
+        Without -AdministratorDomainSid the built-in administrator (500), Domain Admins (512) and Enterprise Admins (519) of any domain are not counted. With it, only the
+        built-in administrator and Domain Admins of the domains it lists (a list that may be empty) are, and Enterprise Admins never are: an account of another domain or
+        forest is no administrator of this computer.
     #>
-    param([Parameter(Mandatory)][string]$Path, [switch]$Parent, [Parameter(Mandatory)][string[]]$TrustedSid)
+    param([Parameter(Mandatory)][string]$Path, [switch]$Parent, [Parameter(Mandatory)][string[]]$TrustedSid, [string[]]$AdministratorDomainSid)
+    $limited = $PSBoundParameters.ContainsKey('AdministratorDomainSid')
     # CreateFiles, CreateDirectories, DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership, GenericWrite, GenericAll
     $mask = if ($Parent) { 0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 } else { 0x2 -bor 0x4 -bor 0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000 }
     $security = [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($Path))
     foreach ($rule in $security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         $sid = $rule.IdentityReference.Value
         if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
-        if ($sid -in $TrustedSid -or $sid -match '^S-1-5-21-\d+-\d+-\d+-(500|512|519)$') { continue }
+        if ($sid -in $TrustedSid) { continue }
+        if ($limited) {
+            $account = [regex]::Match($sid, '^(S-1-5-21-\d+-\d+-\d+)-(500|512)$')
+            if ($account.Success -and $account.Groups[1].Value -in @($AdministratorDomainSid)) { continue }
+        }
+        elseif ($sid -match '^S-1-5-21-\d+-\d+-\d+-(500|512|519)$') { continue }
         $granted = [int]$rule.FileSystemRights -band $mask
         if ($granted) { [pscustomobject]@{ Sid = $sid; Path = $Path; Rights = [string][Security.AccessControl.FileSystemRights]$granted } }
     }
@@ -976,9 +1188,9 @@ function Get-ExlCollectorSid {
         the last collecting runs of the database, the principal of every scheduled task that starts this package's Run-Collector.cmd, and
         Security.DataFolderAccounts. Known: at least one source named a collector (SYSTEM and administrators count: they need no entry). Sids: the
         accounts that need an entry (not SYSTEM, not an administrator, not the current elevated account). Unresolved: the names no source could resolve.
-        The runs are read with the engine: when none is loaded yet, -CollectionEngine loads the smaller engine of a collection, otherwise the whole engine.
+        The runs are read with the engine: when none is loaded yet, -CollectionEngine loads the smaller engine of a collection, -ReportEngine the engine of a status or of a report that reads the data as it is, -PortalEngine the engine of the portal, otherwise the whole engine.
     #>
-    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root, [switch]$Collecting, [Nullable[bool]]$Elevated, [switch]$CollectionEngine)
+    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root, [switch]$Collecting, [Nullable[bool]]$Elevated, [switch]$CollectionEngine, [switch]$ReportEngine, [switch]$PortalEngine)
     if ($null -eq $Elevated) { $Elevated = Test-ExlElevated }
     $self = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $sids = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -991,7 +1203,7 @@ function Get-ExlCollectorSid {
     }
     try {
         $path = [string]$Settings.Storage.DatabasePath
-        if (-not ('ExchangeLogReport.Store' -as [type])) { Initialize-ExlEngine -Root $Root -Collection:$CollectionEngine }
+        if (-not ('ExchangeLogReport.Store' -as [type])) { Initialize-ExlEngine -Root $Root -Collection:$CollectionEngine -Report:$ReportEngine -Portal:$PortalEngine }
         if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
             foreach ($account in @([ExchangeLogReport.Store]::RecentCollectorAccounts($path, 10))) {
                 $known = $true
@@ -1174,8 +1386,9 @@ function Invoke-ExlDataFolderProtection {
         every run, never change), Off. Nothing is changed before the date of the notice, and only by an elevated run; a deviation that appears again later
         gets a new notice. Settings: Storage.DatabasePath, Logging.Path, Report.OutputPath, Report.FilePrefix, Security.*.
         -CollectionEngine: the run that follows compiles only the engine of a collection, so this check, when it has to load the engine, loads that one.
+        -ReportEngine, -PortalEngine: the same for the engine of a status or of a report that reads the data as it is, and for the engine of the portal.
     #>
-    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root, [switch]$Collecting, [Nullable[bool]]$Elevated, [datetime]$Now = [datetime]::UtcNow, [switch]$CollectionEngine)
+    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root, [switch]$Collecting, [Nullable[bool]]$Elevated, [datetime]$Now = [datetime]::UtcNow, [switch]$CollectionEngine, [switch]$ReportEngine, [switch]$PortalEngine)
     $setting = Get-ExlProtectionSetting -Settings $Settings
     if ($setting.Mode -ieq 'Off') { return }
     if ($null -eq $Elevated) { $Elevated = Test-ExlElevated }
@@ -1222,7 +1435,7 @@ function Invoke-ExlDataFolderProtection {
             $deviation = Get-ExlFolderDeviation -Path $folder.Path -Allowed $allowed.ToArray() -ShareList $shareList
             # The accounts that collect are looked for only when a folder differs from the rule: a folder that follows it costs one read of its permissions.
             if ($deviation.Any -and -not $collector) {
-                $collector = Get-ExlCollectorSid -Settings $Settings -Root $Root -Collecting:$Collecting -Elevated $Elevated -CollectionEngine:$CollectionEngine
+                $collector = Get-ExlCollectorSid -Settings $Settings -Root $Root -Collecting:$Collecting -Elevated $Elevated -CollectionEngine:$CollectionEngine -ReportEngine:$ReportEngine -PortalEngine:$PortalEngine
                 foreach ($name in $collector.Unresolved) { "Data folder: Security.DataFolderAccounts lists '$(ConvertTo-ExlSafeText $name)', which Windows does not know: it is ignored." }
             }
             if ($collector) {
@@ -1394,6 +1607,35 @@ function Get-ExlServerNameProblem {
     return $null
 }
 
+function Read-ExlConfigurationFile {
+    <# Reads the configuration file as data (nothing in it is run) and returns its hashtable; it does not check any value. #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Configuration file not found: $Path" }
+    try { return Import-PowerShellDataFile -LiteralPath $Path }
+    catch { throw "The configuration file is not valid PowerShell data ($Path): $($_.Exception.Message)" }
+}
+
+function Resolve-ExlDecommissionServer {
+    <#
+        The servers of Report.DecommissionServers as the collected servers are named (Servers): once each, in the order of the list, whatever the letter case. A name that is
+        not a collected server is left out with a warning (it never stops a run); a value that is not a list of names is an error. Returns Servers, Warnings and Errors.
+    #>
+    param([AllowNull()]$Value, [AllowNull()][string[]]$Collected)
+    $servers = [Collections.Generic.List[string]]::new()
+    $warnings = [Collections.Generic.List[string]]::new()
+    $errors = [Collections.Generic.List[string]]::new()
+    foreach ($item in @($Value)) {
+        if ($null -eq $item) { continue }
+        if ($item -isnot [string]) { $errors.Add("Report.DecommissionServers must list server names as text (current value: '$(ConvertTo-ExlSafeText ([string]$item))')."); continue }
+        $name = $item.Trim()
+        if (-not $name) { continue }
+        $match = @($Collected | Where-Object { [string]::Equals($_, $name, [StringComparison]::OrdinalIgnoreCase) }) | Select-Object -First 1
+        if (-not $match) { $warnings.Add("Report.DecommissionServers: ""$(ConvertTo-ExlSafeText $name)"" is not one of the collected servers (Servers). It is ignored."); continue }
+        if (-not @($servers | Where-Object { [string]::Equals($_, $match, [StringComparison]::OrdinalIgnoreCase) }).Count) { $servers.Add([string]$match) }
+    }
+    return [pscustomobject]@{ Servers = [string[]]$servers.ToArray(); Warnings = [string[]]$warnings.ToArray(); Errors = [string[]]$errors.ToArray() }
+}
+
 function Import-ExlConfiguration {
     <#
     .SYNOPSIS
@@ -1402,9 +1644,27 @@ function Import-ExlConfiguration {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path, [string]$Root = $script:ToolRoot)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Configuration file not found: $Path" }
-    try { $config = Import-PowerShellDataFile -LiteralPath $Path }
-    catch { throw "The configuration file is not valid PowerShell data ($Path): $($_.Exception.Message)" }
+    $config = Read-ExlConfigurationFile -Path $Path
+    $pathsFile = Join-Path (Split-Path ([IO.Path]::GetFullPath($Path)) -Parent) $script:PathsFileName
+    return ConvertTo-ExlSettings -Data $config -Root $Root -Path $Path -PathsFile $pathsFile
+}
+
+function ConvertTo-ExlSettings {
+    <#
+    .SYNOPSIS
+        Checks the content of a configuration that is already in memory and returns the settings with absolute paths: what Import-ExlConfiguration
+        does after it has read the file. All problems are reported together so that they can be fixed in one go. Data is not changed.
+    .PARAMETER Data
+        The hashtable of the configuration, as Import-PowerShellDataFile returns it.
+    .PARAMETER Path
+        The file the data comes from: named in the message of an invalid configuration and kept in ConfigPath. Absent for data that has no file.
+    .PARAMETER PathsFile
+        The file written by -Mode Discover, read when it exists. Absent: no discovery.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyCollection()]$Data, [string]$Root = $script:ToolRoot, [string]$Path, [string]$PathsFile)
+    $config = $Data
+    $invalidHeader = if ($Path) { "Invalid configuration ($Path):" } else { 'Invalid configuration:' }
 
     $errors = [Collections.Generic.List[string]]::new()
     $warnings = [Collections.Generic.List[string]]::new()
@@ -1412,7 +1672,7 @@ function Import-ExlConfiguration {
         if (-not $config.ContainsKey($section) -or $config[$section] -isnot [hashtable]) { $errors.Add("Section '$section' is missing.") }
     }
     if (-not $config.ContainsKey('Servers') -or @($config.Servers).Count -eq 0) { $errors.Add("Section 'Servers' must list at least one Exchange server.") }
-    if ($errors.Count) { throw ("Invalid configuration ($Path):`n - " + ($errors -join "`n - ")) }
+    if ($errors.Count) { throw ($invalidHeader + "`n - " + ($errors -join "`n - ")) }
 
     function Get-Value([hashtable]$Section, [string]$SectionName, [string]$Key, $Default, [switch]$Required) {
         if ($Section.ContainsKey($Key) -and $null -ne $Section[$Key] -and "$($Section[$Key])" -ne '') { return $Section[$Key] }
@@ -1453,10 +1713,80 @@ function Import-ExlConfiguration {
         return [string[]]$list
     }
 
+    # The Sources block: every key of the catalogue, in its order, with its default and its type.
+    function Get-SourceSetting([hashtable]$Section) {
+        $block = [ordered]@{}
+        foreach ($row in $script:SourceCatalogue) {
+            $name = "Sources.$($row.Key)"
+            $default = if ($row.Type -eq 'List') { ([string[]]$row.Default).Clone() } else { $row.Default }
+            $value = Get-Value $Section 'Sources' $row.Key $default
+            switch ($row.Type) {
+                'Switch' { $block[$row.Key] = Test-Bool $value $name }
+                'Choice' { $block[$row.Key] = Test-Choice $value $name $row.Allowed }
+                'List' { $block[$row.Key] = [string[]]@($value) }
+                default { $block[$row.Key] = [string]$value }
+            }
+        }
+        return $block
+    }
+
+    # Servers[n].Sources: the keys of the Sources block that one server sets for itself, each read as the global one is. Only what the file sets is returned.
+    function Get-ServerSourceSetting($Block, [int]$Index) {
+        $result = [ordered]@{}
+        if ($null -eq $Block) { return $result }
+        if ($Block -isnot [hashtable]) { $errors.Add("Servers[$Index].Sources must be a @{ } block."); return $result }
+        $known = @($script:SourceCatalogue | ForEach-Object Key)
+        foreach ($k in $Block.Keys) { if ($k -notin $known) { $errors.Add("Servers[$Index].Sources.$k is not a known setting. Allowed: $($known -join ', ').") } }
+        foreach ($row in $script:SourceCatalogue) {
+            if (-not $Block.ContainsKey($row.Key) -or $null -eq $Block[$row.Key] -or "$($Block[$row.Key])" -eq '') { continue }
+            $value = $Block[$row.Key]
+            $name = "Servers[$Index].Sources.$($row.Key)"
+            switch ($row.Type) {
+                'Switch' { $result[$row.Key] = Test-Bool $value $name }
+                'Choice' { $result[$row.Key] = Test-Choice $value $name $row.Allowed }
+                'List' {
+                    $roles = [Collections.Generic.List[string]]::new()
+                    foreach ($item in @($value)) {
+                        $match = @($row.Allowed | Where-Object { $_ -ieq "$item" })
+                        if ($match.Count -eq 1) { $roles.Add([string]$match[0]) }
+                        else { $errors.Add("$name accepts $($row.Allowed[0..($row.Allowed.Count - 2)] -join ', ') and $($row.Allowed[-1]) (current value: '$item').") }
+                    }
+                    $result[$row.Key] = [string[]]$roles.ToArray()
+                }
+                default { $result[$row.Key] = [string]$value }
+            }
+        }
+        return $result
+    }
+
+    # Servers[n].Functions: ClientAccess, Transport or both, in any letter case; the canonical list. Without the key: both for a Mailbox server and transport for an Edge server. An Edge Transport server does transport only.
+    function Get-ServerFunctionSetting($Block, [int]$Index, $Server) {
+        $edge = $Server.Role -eq 'Edge'
+        $declared = $Block.ContainsKey('Functions') -and $null -ne $Block['Functions']
+        if (-not $declared) { return , [string[]]@($(if ($edge) { 'Transport' } else { $script:ServerFunctions })) }
+        $items = @($Block['Functions'])
+        $picked = [Collections.Generic.List[string]]::new()
+        if (-not $items.Count) { $errors.Add("Servers[$Index].Functions must list at least one of: $($script:ServerFunctions -join ', ').") }
+        foreach ($item in $items) {
+            $match = @(if ($item -is [string]) { $script:ServerFunctions | Where-Object { $_ -ieq $item.Trim() } })
+            if ($match.Count -ne 1) { $errors.Add("Servers[$Index].Functions must list $($script:ServerFunctions -join ' and/or ') (current value: '$(ConvertTo-ExlSafeText ([string]$item))')."); continue }
+            if ($picked.Contains([string]$match[0])) { $warnings.Add("Servers[$Index].Functions lists $($match[0]) more than once: the repetition is ignored."); continue }
+            $picked.Add([string]$match[0])
+        }
+        if ($edge -and $picked.Contains('ClientAccess')) {
+            if ($Server.RoleOrigin -eq 'Configuration') { $errors.Add("Servers[$Index].Functions lists ClientAccess but the role of $($Server.Name) is Edge: an Edge Transport server has no client access (leave Functions out, or write @('Transport')).") }
+            else { $warnings.Add("Servers[$Index].Functions lists ClientAccess but $($Server.Name) is an Edge Transport server ($(if ($Server.RoleOrigin -eq 'Discover') { 'found by -Mode Discover' } else { 'detected' })): ClientAccess is ignored.") }
+            [void]$picked.Remove('ClientAccess')
+            if (-not $picked.Contains('Transport')) { $picked.Add('Transport') }
+        }
+        if (-not $picked.Count) { return , [string[]]@($(if ($edge) { 'Transport' } else { $script:ServerFunctions })) }
+        return , [string[]]@($script:ServerFunctions | Where-Object { $picked.Contains($_) })
+    }
+
     # ---- servers (paths are resolved once the sources are known) ----------------------------------
     $blocks = [Collections.Generic.List[hashtable]]::new()
     $index = 0
-    $allowed = @('Name', 'Role') + $script:ServerRootKeys + $script:ServerPathKeys
+    $allowed = @('Name', 'Role') + $script:ServerRootKeys + $script:ServerPathKeys + @('Functions', 'Sources')
     foreach ($s in @($config.Servers)) {
         $index++
         if ($s -isnot [hashtable]) { $errors.Add("Servers[$index] must be a @{ } block."); continue }
@@ -1469,9 +1799,8 @@ function Import-ExlConfiguration {
     }
     $duplicates = @($blocks | ForEach-Object { ([string]$_['Name']).ToUpperInvariant() } | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name)
     foreach ($d in $duplicates) { $errors.Add("Server '$d' is listed more than once.") }
-    $pathsFile = Join-Path (Split-Path ([IO.Path]::GetFullPath($Path)) -Parent) $script:PathsFileName
     $discovery = $null
-    if (Test-Path -LiteralPath $pathsFile -PathType Leaf) {
+    if ($PathsFile -and (Test-Path -LiteralPath $PathsFile -PathType Leaf)) {
         try { $discovery = Import-PowerShellDataFile -LiteralPath $pathsFile }
         catch { $errors.Add("The paths file written by -Mode Discover is not valid ($pathsFile): $($_.Exception.Message). Run -Mode Discover again.") }
     }
@@ -1480,27 +1809,11 @@ function Import-ExlConfiguration {
     $mailStats = Get-Block $r 'Report' 'MailStatistics' @('Enabled', 'TopDomains', 'MinDomainMessages', 'MaxDomains', 'TopAddresses')
     $anonymise = Get-Block $r 'Report' 'Anonymise' @('KeyFile', 'ExternalDomains', 'KeyMode', 'Ipv4Bits', 'Ipv6Bits')
     $settings = [ordered]@{
-        ConfigPath = [IO.Path]::GetFullPath($Path)
-        PathsFile  = $pathsFile
+        ConfigPath = $(if ($Path) { [IO.Path]::GetFullPath($Path) } else { '' })
+        PathsFile  = $PathsFile
         Discovery  = if ($discovery) { [pscustomobject]@{ When = [string]$discovery['Discovered']; By = [string]$discovery['By']; Via = [string]$discovery['Via']; Collector = [string]$discovery['Collector'] } } else { $null }
         Servers    = @()
-        Sources    = [ordered]@{
-            HttpProxy       = Test-Bool (Get-Value $src 'Sources' 'HttpProxy' $true) 'Sources.HttpProxy'
-            IisFrontEnd     = Test-Bool (Get-Value $src 'Sources' 'IisFrontEnd' $true) 'Sources.IisFrontEnd'
-            SmtpReceive     = Test-Bool (Get-Value $src 'Sources' 'SmtpReceive' $true) 'Sources.SmtpReceive'
-            SmtpSend        = Test-Bool (Get-Value $src 'Sources' 'SmtpSend' $true) 'Sources.SmtpSend'
-            MessageTracking = Test-Bool (Get-Value $src 'Sources' 'MessageTracking' $true) 'Sources.MessageTracking'
-            TransportRoles  = [string[]]@(Get-Value $src 'Sources' 'TransportRoles' @('FrontEnd', 'Hub', 'Mailbox'))
-            IisSite         = [string](Get-Value $src 'Sources' 'IisSite' 'W3SVC1')
-            MapiBackEnd     = Test-Bool (Get-Value $src 'Sources' 'MapiBackEnd' $true) 'Sources.MapiBackEnd'
-            EasBackEnd      = Test-Bool (Get-Value $src 'Sources' 'EasBackEnd' $true) 'Sources.EasBackEnd'
-            IisBackEndSite  = [string](Get-Value $src 'Sources' 'IisBackEndSite' 'W3SVC2')
-            PopImap         = Test-Bool (Get-Value $src 'Sources' 'PopImap' $false) 'Sources.PopImap'
-            QueueLog        = Test-Bool (Get-Value $src 'Sources' 'QueueLog' $true) 'Sources.QueueLog'
-            ConnectivityLog = Test-Bool (Get-Value $src 'Sources' 'ConnectivityLog' $true) 'Sources.ConnectivityLog'
-            PerformanceLog  = Test-Bool (Get-Value $src 'Sources' 'PerformanceLog' $false) 'Sources.PerformanceLog'
-            EwsBackEnd      = Test-Choice (Get-Value $src 'Sources' 'EwsBackEnd' 'Auto') 'Sources.EwsBackEnd' @('Auto', 'Never')
-        }
+        Sources    = Get-SourceSetting $src
         Noise      = [ordered]@{
             SystemUserPatterns     = Test-Patterns (Get-Value $n 'Noise' 'SystemUserPatterns' @()) 'Noise.SystemUserPatterns'
             ProbeUserAgentPatterns = Test-Patterns (Get-Value $n 'Noise' 'ProbeUserAgentPatterns' @()) 'Noise.ProbeUserAgentPatterns'
@@ -1675,7 +1988,8 @@ function Import-ExlConfiguration {
     }
     if ($settings.Storage.DetailRetentionDays -gt $settings.Storage.RetentionDays) { $errors.Add('Storage.DetailRetentionDays cannot be greater than Storage.RetentionDays.') }
     if ($settings.Storage.QueueDetailRetentionDays -gt $settings.Storage.QueueRetentionDays) { $errors.Add('Storage.QueueDetailRetentionDays cannot be greater than Storage.QueueRetentionDays.') }
-    foreach ($role in $settings.Sources.TransportRoles) { if ($role -notin 'FrontEnd', 'Hub', 'Mailbox') { $errors.Add("Sources.TransportRoles accepts FrontEnd, Hub and Mailbox (current value: '$role').") } }
+    $roleChoices = @($script:SourceCatalogue | Where-Object Key -eq 'TransportRoles')[0].Allowed
+    foreach ($role in $settings.Sources.TransportRoles) { if ($role -notin $roleChoices) { $errors.Add("Sources.TransportRoles accepts $($roleChoices[0..($roleChoices.Count - 2)] -join ', ') and $($roleChoices[-1]) (current value: '$role').") } }
     if ($settings.Report.DefaultRange -notin 'Last24Hours', 'Last7Days', 'Last30Days', 'PreviousMonth') { $errors.Add('Report.DefaultRange must be Last24Hours, Last7Days, Last30Days or PreviousMonth.') }
     if ($settings.Report.DefaultType -notin 'Usage', 'Detailed') { $errors.Add("Report.DefaultType must be 'Usage' or 'Detailed'.") }
     if (-not $settings.Report.Formats.Count -or @($settings.Report.Formats | Where-Object { $_ -notin 'Csv', 'Html' }).Count) { $errors.Add("Report.Formats must contain 'Csv', 'Html' or both.") }
@@ -1722,12 +2036,40 @@ function Import-ExlConfiguration {
             }
         }
     }
+    # Report.DecommissionServers: the servers to judge, as the collected servers are named; a name that is not one is left out with a warning.
+    $decommission = Resolve-ExlDecommissionServer -Value $(if ($r.ContainsKey('DecommissionServers')) { $r['DecommissionServers'] }) -Collected @($blocks | ForEach-Object { ([string]$_['Name']).ToUpperInvariant() })
+    $serverIndex = 0
     $settings.Servers = @(foreach ($b in $blocks) {
+            $serverIndex++
             $name = ([string]$b['Name']).ToUpperInvariant()
             $match = @($found.Keys | Where-Object { $_ -eq $name })
-            Resolve-ExlServerPaths -Name $name -Configured $b -Discovered $(if ($match.Count) { $found[$match[0]] }) -Sources $settings.Sources
+            $overrides = Get-ServerSourceSetting $(if ($b.ContainsKey('Sources')) { $b['Sources'] }) $serverIndex
+            $sources = $settings.Sources
+            if ($overrides.Contains('IisSite') -or $overrides.Contains('IisBackEndSite')) {
+                $sources = [ordered]@{}
+                foreach ($k in $settings.Sources.Keys) { $sources[$k] = $settings.Sources[$k] }
+                foreach ($k in $overrides.Keys) { $sources[$k] = $overrides[$k] }
+            }
+            $server = Resolve-ExlServerPaths -Name $name -Configured $b -Discovered $(if ($match.Count) { $found[$match[0]] }) -Sources $sources
+            $server.Functions = Get-ServerFunctionSetting $b $serverIndex $server
+            $server.SourceOverrides = $overrides
+            $server.Decommission = $name -in $decommission.Servers
+            $reads = @(Get-ExlServerFunction $server)
+            if ($server.Decommission -and $b.ContainsKey('Functions') -and $reads.Count -gt @($server.Functions).Count) {
+                $warnings.Add("Servers[$serverIndex] '$name' is listed in Report.DecommissionServers: both functions are read whatever Functions says.")
+            }
+            foreach ($k in $overrides.Keys) {
+                $row = @($script:SourceCatalogue | Where-Object Key -eq $k)[0]
+                if ($row.Function -ne 'Both' -and $row.Function -notin $reads) { $warnings.Add("Servers[$serverIndex].Sources.$k does not apply to $name, which does not do $(@{ ClientAccess = 'client access'; Transport = 'transport' }[[string]$row.Function]): it is ignored.") }
+            }
+            $server
         })
-    if ($errors.Count) { throw ("Invalid configuration ($Path):`n - " + ($errors -join "`n - ")) }
+    foreach ($e in $decommission.Errors) { $errors.Add($e) }
+    foreach ($w in $decommission.Warnings) { $warnings.Add($w) }
+    $settings.Report['DecommissionServers'] = $decommission.Servers
+    # Report.DatabaseLowFreeSpacePercent: a database whose volume has less free space than this share of the volume is marked.
+    $settings.Report['DatabaseLowFreeSpacePercent'] = Test-Int (Get-Value $r 'Report' 'DatabaseLowFreeSpacePercent' 15) 'Report.DatabaseLowFreeSpacePercent' 1 90
+    if ($errors.Count) { throw ($invalidHeader + "`n - " + ($errors -join "`n - ")) }
     $settings['Warnings'] = $warnings.ToArray()
     return $settings
 }
@@ -1825,7 +2167,19 @@ function Resolve-ExlServerPaths {
         if ($Configured['HttpProxyPath'] -or $Configured['LoggingPath']) { 'HttpProxy' }
         if ($Configured['MapiHttpPath'] -or $Configured['LoggingPath']) { 'MapiBackEnd' }
     )
+    # The folder of the queue database as the server writes it (a local absolute path, recorded by -Mode Discover): the share is built from the server name when it is read.
+    $server['QueueDatabasePath'] = if ($Discovered -and $Discovered['QueueDatabasePath']) { ([string]$Discovered['QueueDatabasePath']).Trim() } else { '' }
+    # The mailbox databases of the server (name, file and folder of the logs, as the server writes them), recorded by -Mode Discover.
+    $server['Databases'] = @(if ($Discovered -and $Discovered['Databases']) {
+            foreach ($d in @($Discovered['Databases'])) {
+                if ($d -is [System.Collections.IDictionary] -and $d['Name'] -and $d['Edb']) { [pscustomobject]@{ Name = ([string]$d['Name']).Trim(); Edb = ([string]$d['Edb']).Trim(); Logs = $(if ($d['Logs']) { ([string]$d['Logs']).Trim() } else { '' }) } }
+            }
+        })
     $server['Origin'] = $origin
+    # What the server does and what is read from it (Servers[].Functions and Servers[].Sources, set by the validator): both functions and the global sources unless said otherwise.
+    $server['Functions'] = [string[]]@($(if ($role -eq 'Edge') { 'Transport' } else { $script:ServerFunctions }))
+    $server['SourceOverrides'] = [ordered]@{}
+    $server['Decommission'] = $false
     return [pscustomobject]$server
 }
 
@@ -1836,18 +2190,130 @@ function Resolve-ExlServerPaths {
 function Get-ExlVerifiedSourceHashes {
     <#
         The SHA256 of each file of the package as the signed manifest lists it, by path relative to the package, from the copy read when the
-        verifier accepted the package. $null when this package has no manifest (a source tree: nothing was verified). A manifest that is there
-        but whose verified copy is not available stops the caller: it is never read again here.
+        verifier accepted the package, as this process holds them: a root that was verified here always answers with them, whether or not the manifest is still on
+        the disk. $null when this package was never verified and has no manifest (a source tree: nothing was verified). A manifest that is there but whose
+        verified copy is not available stops the caller: it is never read again here.
     #>
     param([Parameter(Mandatory)][string]$Root)
     $packageRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))
-    if (-not $script:PackageVerified -or -not (Test-Path -LiteralPath (Join-Path $packageRoot 'PackageIntegrity.psd1') -PathType Leaf)) { return $null }
-    if (-not $script:VerifiedManifest -or -not [string]::Equals($script:VerifiedManifest.Root, $packageRoot, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Package integrity: the manifest that was verified for this package is not available; engine initialization is blocked.'
+    $verification = Get-ExlVerificationOf -Root $packageRoot
+    if (-not $verification) {
+        if (-not $script:PackageVerified -or -not (Test-Path -LiteralPath (Join-Path $packageRoot 'PackageIntegrity.psd1') -PathType Leaf)) { return $null }
+        throw 'Package integrity [ManifestNotHeld]: the manifest that was verified for this package is not available; engine initialization is blocked.'
     }
     $hashes = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($entry in $script:VerifiedManifest.Files) { $hashes[[string]$entry.Path] = [string]$entry.Sha256 }
+    foreach ($entry in $verification.Files) { $hashes[[string]$entry.Path] = [string]$entry.Sha256 }
     return $hashes
+}
+
+function Get-ExlEngineRecipe {
+    <#
+        The recipe of the engine assembly: every input of the compile that decides its bytes, in one place. The in-memory compile of this module
+        (Invoke-ExlEngineCompile) and tools\Build-Engine.ps1, which writes the assembly to disk, compile with this one definition, so the two produce the same
+        assembly from the same sources. Nothing in it depends on the machine: no path, no culture, no date.
+        Optimization is the one switch of the recipe: 'Release' optimizes the engine, 'Debug' compiles without optimization, as Add-Type does by default.
+        The build tool takes the four functions of the recipe from this file by name, so they use nothing of the state of the module.
+    #>
+    $optimization = 'Release'
+    return [pscustomobject]@{
+        AssemblyName           = 'ExchangeLogReport.Engine'
+        Optimization           = $optimization
+        LanguageVersion        = 14
+        DocumentationMode      = 'None'
+        OutputKind             = 'DynamicallyLinkedLibrary'
+        Platform               = 'AnyCpu'
+        Deterministic          = $true
+        AllowUnsafe            = $false
+        CheckOverflow          = $false
+        NullableContextOptions = 'Disable'
+        PreprocessorSymbols    = [string[]]@()
+        DebugInformation       = 'None'
+        Encoding               = 'UTF-8'
+        TreePathPrefix         = 'src/'
+        SourcePatterns         = [string[]]@('Engine.*.cs', 'Storage.*.cs')
+        ReferenceNames         = [string[]]@('System.IO.Compression', 'System.Text.Json', 'System.Text.Encodings.Web', 'System.Data.Common', 'System.Linq',
+            'System.Collections', 'System.Text.RegularExpressions', 'System.Runtime', 'System.Memory', 'System.ComponentModel.Primitives', 'System.ComponentModel',
+            'System.Transactions.Local', 'System.Text.Encoding.Extensions', 'System.Runtime.Extensions', 'System.IO', 'System.Runtime.InteropServices', 'System.Console',
+            'System.Collections.NonGeneric', 'System.Diagnostics.Process', 'System.Linq.Expressions', 'System.Collections.Concurrent', 'System.Threading',
+            'System.Threading.Thread', 'System.Threading.Tasks.Parallel', 'System.IO.FileSystem', 'System.IO.FileSystem.DriveInfo', 'System.Net.Primitives', 'System.Net.Security', 'System.Net.Sockets',
+            'System.Net.NetworkInformation', 'System.Security.Cryptography', 'System.Security.Cryptography.X509Certificates', 'Microsoft.Win32.Primitives', 'System.IO.Compression.ZipFile',
+            'System.Net.HttpListener', 'System.Net.WebHeaderCollection', 'System.Threading.Tasks', 'System.Security.AccessControl', 'System.Security.Claims', 'System.IO.FileSystem.AccessControl',
+            'System.Security.Principal.Windows', 'System.Security.Principal', 'System.ObjectModel', 'System.Collections.Specialized', 'System.IO.Pipelines', 'netstandard')
+        SqliteReferenceNames   = [string[]]@('Microsoft.Data.Sqlite', 'SQLitePCLRaw.core')
+    }
+}
+
+function Get-ExlOrdinalOrder {
+    <# The names without duplicates, in ordinal order: by the numeric value of each character, whatever the culture of the computer. #>
+    param([AllowEmptyCollection()][string[]]$Name = @())
+    $unique = [Collections.Generic.HashSet[string]]::new([string[]]@($Name), [StringComparer]::Ordinal)
+    $ordered = [string[]]::new($unique.Count)
+    $unique.CopyTo($ordered)
+    [Array]::Sort($ordered, [StringComparer]::Ordinal)
+    return $ordered
+}
+
+function Resolve-ExlReferencePath {
+    <# The path of each named reference assembly in a folder; a name that is not there stops the caller. #>
+    param([Parameter(Mandatory)][string[]]$Name, [Parameter(Mandatory)][string]$Folder)
+    foreach ($n in $Name) {
+        $path = Join-Path $Folder "$n.dll"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Reference assembly not found: $path" }
+        $path
+    }
+}
+
+function Invoke-ExlEngineCompile {
+    <#
+        Compiles C# sources (Sources: Name and Bytes, in the order of the recipe) into an assembly image, with the compiler of the running PowerShell
+        and the options of the recipe. The sources are decoded as UTF-8 from the bytes given, each syntax tree is named by its file name under
+        TreePathPrefix and not by a path of this computer, and the compiler runs with the invariant culture. A compile error stops the caller; warnings do not.
+        Returns the image, the language version that the compiler used and the warnings it raised.
+    #>
+    param([Parameter(Mandatory)][object[]]$Sources, [Parameter(Mandatory)][string[]]$ReferencePath, $Recipe = (Get-ExlEngineRecipe))
+    if (-not ('Microsoft.CodeAnalysis.CSharp.CSharpCompilation' -as [type])) {
+        foreach ($n in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') { Add-Type -Path (Join-Path $PSHOME "$n.dll") }
+    }
+    $thread = [Threading.Thread]::CurrentThread
+    $culture = $thread.CurrentCulture
+    $uiCulture = $thread.CurrentUICulture
+    try {
+        $thread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+        $thread.CurrentUICulture = [Globalization.CultureInfo]::InvariantCulture
+        $language = [Enum]::ToObject([Microsoft.CodeAnalysis.CSharp.LanguageVersion], 100 * [int]$Recipe.LanguageVersion)
+        $newest = [Microsoft.CodeAnalysis.CSharp.LanguageVersionFacts]::MapSpecifiedToEffectiveVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::Latest)
+        if ([int]$newest -lt [int]$language) { $language = $newest }
+        $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new($language, [Enum]::Parse([Microsoft.CodeAnalysis.DocumentationMode], $Recipe.DocumentationMode),
+            [Microsoft.CodeAnalysis.SourceCodeKind]::Regular, [string[]]@($Recipe.PreprocessorSymbols))
+        $utf8 = [Text.UTF8Encoding]::new($false, $true)
+        $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+        foreach ($source in $Sources) {
+            $text = [Microsoft.CodeAnalysis.Text.SourceText]::From([byte[]]$source.Bytes, $source.Bytes.Length, $utf8, [Microsoft.CodeAnalysis.Text.SourceHashAlgorithm]::Sha256)
+            $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $parse, ($Recipe.TreePathPrefix + $source.Name)))
+        }
+        $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
+        foreach ($path in $ReferencePath) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)) }
+        $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Enum]::Parse([Microsoft.CodeAnalysis.OutputKind], $Recipe.OutputKind))
+        $options = $options.WithOptimizationLevel([Enum]::Parse([Microsoft.CodeAnalysis.OptimizationLevel], $Recipe.Optimization)).
+            WithDeterministic([bool]$Recipe.Deterministic).
+            WithPlatform([Enum]::Parse([Microsoft.CodeAnalysis.Platform], $Recipe.Platform)).
+            WithAllowUnsafe([bool]$Recipe.AllowUnsafe).
+            WithOverflowChecks([bool]$Recipe.CheckOverflow).
+            WithNullableContextOptions([Enum]::Parse([Microsoft.CodeAnalysis.NullableContextOptions], $Recipe.NullableContextOptions))
+        $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create($Recipe.AssemblyName, $trees, $references, $options)
+        $stream = [IO.MemoryStream]::new()
+        $result = $compilation.Emit($stream, $null, $null, $null, $null, [Microsoft.CodeAnalysis.Emit.EmitOptions]::new())
+        if (-not $result.Success) {
+            $errors = @($result.Diagnostics | Where-Object { [string]$_.Severity -ceq 'Error' } | Select-Object -First 5 | ForEach-Object { $_.ToString() })
+            throw "The engine did not compile: $($errors -join ' | ')"
+        }
+        $warnings = @($result.Diagnostics | Where-Object { [string]$_.Severity -ceq 'Warning' } | ForEach-Object { $_.Id })
+        return [pscustomobject]@{ Image = $stream.ToArray(); LanguageVersion = [int]$language / 100; Warnings = $warnings }
+    }
+    finally {
+        $thread.CurrentCulture = $culture
+        $thread.CurrentUICulture = $uiCulture
+    }
 }
 
 function Lock-ExlEngineSources {
@@ -1855,34 +2321,42 @@ function Lock-ExlEngineSources {
         Opens every engine source once, for reading only, sharing it with readers but not with writers, and hashes the bytes read through that
         handle. The files stay open until Unlock-ExlEngineSources, so nothing can change, replace or rename them between the hash and the compiler
         reading them: the compiler reads the bytes that were hashed. In a package with a verified manifest, each hash must be the one the manifest
-        lists; a file that cannot be locked or that differs stops the caller. Returns the paths, the streams to release, the hash of each file
-        (Entries, as Name=Hash) and the hash of the whole set (what identifies the compiled engine in the process).
+        lists; a file that cannot be locked or that differs stops the caller. The files are in ordinal order of their names, the order of the recipe.
+        The bytes are read once, through the handle: the hash is the hash of those bytes, and they are what the compiler gets (Sources). Returns the paths,
+        the streams to release, the sources (Name and Bytes), the hash of each file (Entries, as Name=Hash) and the hash of the whole set (what identifies
+        the compiled engine in the process).
     #>
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string[]]$Filters)
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string[]]$Filters, [string[]]$Except = @())
     $sourceFolder = Join-Path $Root 'src'
-    $files = @($Filters | ForEach-Object { Get-ChildItem -LiteralPath $sourceFolder -Filter $_ -File } | Sort-Object Name)
-    if (-not $files.Count) { throw "Engine source files not found in $sourceFolder." }
+    $found = [Collections.Generic.Dictionary[string, IO.FileInfo]]::new([StringComparer]::Ordinal)
+    foreach ($f in @($Filters | ForEach-Object { Get-ChildItem -LiteralPath $sourceFolder -Filter $_ -File } | Where-Object { $Except -cnotcontains $_.Name })) { $found[$f.Name] = $f }
+    if (-not $found.Count) { throw "Engine source files not found in $sourceFolder." }
+    $files = @(Get-ExlOrdinalOrder -Name @($found.Keys) | ForEach-Object { $found[$_] })
     $listed = Get-ExlVerifiedSourceHashes -Root $Root
     $streams = [Collections.Generic.List[IO.FileStream]]::new()
     $entries = [Collections.Generic.List[string]]::new()
+    $sources = [Collections.Generic.List[object]]::new()
     try {
         $all = [Text.StringBuilder]::new()
         foreach ($f in $files) {
             $relative = [IO.Path]::GetRelativePath($Root, $f.FullName)
             $refusedTag = Get-RefusedReparseTag $f
-            if ($refusedTag) { throw "Package integrity: $relative is a reparse point that is not accepted (tag 0x$refusedTag), so it cannot be compiled." }
+            if ($refusedTag) { throw "Package integrity [EngineSourceReparse]: $relative is a reparse point that is not accepted (tag 0x$refusedTag), so it cannot be compiled." }
             try { $stream = [IO.FileStream]::new($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 4096, [IO.FileOptions]::None) }
-            catch { throw "Package integrity: $relative cannot be locked for reading, so it cannot be compiled ($($_.Exception.Message))." }
+            catch { throw "Package integrity [EngineSourceLocked]: $relative cannot be locked for reading, so it cannot be compiled ($($_.Exception.Message))." }
             $streams.Add($stream)
-            $fileHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream))
+            $bytes = [byte[]]::new($stream.Length)
+            $stream.ReadExactly($bytes)
+            $fileHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
             if ($null -ne $listed) {
                 $expected = $null
                 if (-not $listed.TryGetValue($relative, [ref]$expected) -or $fileHash -cne $expected) {
-                    throw "Package integrity: $relative is not the file the signed manifest lists; engine initialization is blocked."
+                    throw "Package integrity [EngineSourceHash]: $relative is not the file the signed manifest lists; engine initialization is blocked."
                 }
             }
             [void]$all.Append($f.Name).Append($fileHash)
             $entries.Add("$($f.Name)=$fileHash")
+            $sources.Add([pscustomobject]@{ Name = $f.Name; Bytes = $bytes })
         }
         $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($all.ToString())))
     }
@@ -1890,7 +2364,7 @@ function Lock-ExlEngineSources {
         foreach ($s in $streams) { $s.Dispose() }
         throw
     }
-    return [pscustomobject]@{ Files = [string[]]@($files.FullName); Streams = $streams; Hash = $hash; Entries = $entries.ToArray() }
+    return [pscustomobject]@{ Files = [string[]]@($files.FullName); Streams = $streams; Sources = $sources.ToArray(); Hash = $hash; Entries = $entries.ToArray() }
 }
 
 function Unlock-ExlEngineSources {
@@ -1900,27 +2374,63 @@ function Unlock-ExlEngineSources {
 
 # The engine sources a plain collection compiles (-Mode Collect): the other sources are report, portal and mail code that a collection never calls.
 $script:CollectionEngineSources = @('Engine.CollectEws.cs', 'Engine.CollectPerfLog.cs', 'Engine.CollectSmtpStats.cs', 'Engine.CollectTransport.cs', 'Engine.Collector.cs', 'Engine.Device.cs',
-    'Engine.Directory.cs', 'Engine.Integrity.cs', 'Engine.MailStatHour.cs', 'Engine.Pipeline.cs', 'Engine.Protection.cs', 'Engine.ReportRows.cs', 'Engine.ResultModel.cs', 'Engine.Schema14.cs',
-    'Engine.ServeRollup.cs', 'Engine.Sessions.cs', 'Engine.SmtpAuth.cs', 'Engine.SmtpClients.cs', 'Engine.Store.cs', 'Engine.Text.cs', 'Engine.Vocabulary.cs')
+    'Engine.Directory.cs', 'Engine.Integrity.cs', 'Engine.MailStatHour.cs', 'Engine.Pipeline.cs', 'Engine.Protection.cs', 'Engine.ReportRows.cs', 'Engine.ResultModel.cs', 'Engine.Schema14.cs', 'Engine.Schema15.cs',
+    'Engine.ServeRollup.cs', 'Engine.Sessions.cs', 'Engine.SmtpAuth.cs', 'Engine.SmtpClients.cs', 'Engine.Store.cs', 'Engine.Text.cs', 'Engine.Vocabulary.cs',
+    'Engine.CollectAuth.cs', 'Engine.Identity.cs', 'Engine.Prepared.cs', 'Engine.QueueMetrics.cs', 'Engine.CollectCounters.cs', 'Engine.CollectSizes.cs', 'Engine.CounterCatalogue.cs', 'Engine.ZoneMapper.cs')
+
+# The engine sources a report that reads the database as it is, a status and the portal never call: the stages of a collection (reading and parsing the logs,
+# writing what they kept). Every other src\Engine.*.cs is compiled for them, so a new source is in the engine unless it is listed here.
+$script:ReportExcludedEngineSources = @('Engine.CollectAuth.cs', 'Engine.CollectEws.cs', 'Engine.CollectPerfLog.cs', 'Engine.CollectSmtpStats.cs', 'Engine.CollectTransport.cs', 'Engine.Collector.cs',
+    'Engine.Pipeline.cs', 'Engine.Sessions.cs', 'Engine.CollectCounters.cs', 'Engine.CollectSizes.cs')
+# The portal also leaves out the mail sending, and the diagnostics and the verification of the stored results.
+$script:PortalExcludedEngineSources = @($script:ReportExcludedEngineSources) + @('Engine.Mail.cs', 'Engine.ServeDiagnostics.cs', 'Engine.ServeVerification.cs')
 
 function Initialize-ExlEngine {
     <#
     .SYNOPSIS
-        Loads SQLite (lib\sqlite) and compiles src\Engine.*.cs into memory.
+        Loads SQLite (lib\sqlite) and the engine. The engine is the assembly engine\ExchangeLogReport.Engine.dll when the signed manifest that the verifier accepted
+        in this process lists it (Import-ExlEngineImage): it is read once, compared with the manifest and loaded from those bytes, and nothing is compiled. A package
+        that was verified as a distribution has no other way: a missing, changed or unreadable library stops the start. A verified manifest without a distribution
+        uses the library when it is there, and compiles the verified sources when it is not. A tree without a verified manifest never opens the library. A process
+        that runs on another .NET major than the library is built for compiles the verified sources, with one warning.
+        The compile is src\Engine.*.cs into memory, with the recipe of the engine (Get-ExlEngineRecipe).
         With -WithStorage the storage maintenance sources (src\Storage.*.cs) are compiled in the same assembly.
         With -Collection only the sources the collection needs are compiled (no report, portal, chronology or mail code), in the same way: locked, hashed and compiled in memory.
-        A process holds one compiled engine. A request is served by the engine already compiled when it was compiled from the same sources, or from a set that
-        contains every requested file with the same hash (the whole engine serves a collection); a different file is refused.
-        Compiled engine assemblies on disk (bin\) are never loaded or created.
+        With -Report the sources of the collection stages are left out: for a report or a status that reads the database as it is. With -Portal the mail sending, the diagnostics
+        and the verification of the stored results are left out as well. Both are locked, hashed and compiled in memory in the same way.
+        A process holds one engine. A request is served by the engine already loaded when it was compiled from the same sources, or from a set that
+        contains every requested file with the same hash (the whole engine serves a collection), or when it is the library that the verified manifest lists; a different engine is refused.
+        An engine assembly is never loaded from a path, and none is created.
         The sources are locked and hashed before they are compiled, and stay locked until the compiler is done (Lock-ExlEngineSources).
     #>
     [CmdletBinding()]
-    param([string]$Root = $script:ToolRoot, [switch]$WithStorage, [switch]$Collection)
-    Assert-ExlPackageIntegrity -Root $Root
-    $filters = if ($WithStorage) { @('Engine.*.cs', 'Storage.*.cs') } elseif ($Collection) { $script:CollectionEngineSources } else { @('Engine.*.cs') }
-    $locked = Lock-ExlEngineSources -Root $Root -Filters $filters
-    try { Import-ExlEngineAssembly -Root $Root -Locked $locked }
-    finally { Unlock-ExlEngineSources $locked }
+    param([string]$Root = $script:ToolRoot, [switch]$WithStorage, [switch]$Collection, [switch]$Report, [switch]$Portal)
+    try {
+        Assert-ExlPackageIntegrity -Root $Root
+        if ([AppDomain]::CurrentDomain.GetData('ExchangeLogReport.EngineImageFile')) { Assert-ExlLoadedImageCovers -Root $Root; return }
+        $loadedBefore = [bool]('ExchangeLogReport.Store' -as [type])
+        $state = Get-ExlEngineSourceState -Root $Root
+        $reason = 'this tree has no verified manifest'
+        if ($state -cne 'Sources') {
+            $reason = Import-ExlEngineImage -Root $Root -Required:($state -ceq 'Required')
+            if ($null -eq $reason) { return }
+        }
+        elseif ([IO.File]::Exists((Join-Path $Root $script:EngineLibraryFile))) { $reason = "this tree has no verified manifest, so $($script:EngineLibraryFile) is ignored" }
+        $filters = if ($WithStorage) { @('Engine.*.cs', 'Storage.*.cs') } elseif ($Collection) { $script:CollectionEngineSources } else { @('Engine.*.cs') }
+        $except = if ($WithStorage -or $Collection) { @() } elseif ($Portal) { $script:PortalExcludedEngineSources } elseif ($Report) { $script:ReportExcludedEngineSources } else { @() }
+        $locked = Lock-ExlEngineSources -Root $Root -Filters $filters -Except $except
+        try { Import-ExlEngineAssembly -Root $Root -Locked $locked }
+        finally { Unlock-ExlEngineSources $locked }
+        if (-not $loadedBefore) { Set-ExlEngineIdentity "compiled from the sources ($reason), image $([AppDomain]::CurrentDomain.GetData('ExchangeLogReport.EngineImageHash'))" }
+    }
+    catch {
+        # A refusal that the module itself words (an identifier in brackets) is one event 2000 for the process, whoever catches it: the verifier writes its own.
+        if ($_.Exception.Message -cmatch '^Package integrity \[\w+\]' -and -not [AppDomain]::CurrentDomain.GetData('ExchangeLogReport.RefusalEventWritten')) {
+            [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.RefusalEventWritten', $true)
+            Write-ExlEvent 2000 Error "Package refused: $($_.Exception.Message)"
+        }
+        throw
+    }
 }
 
 function Lock-ExlPackageFiles {
@@ -1936,14 +2446,14 @@ function Lock-ExlPackageFiles {
         foreach ($name in $Relative) {
             $file = Microsoft.PowerShell.Management\Get-Item -LiteralPath (Join-Path $Root $name) -Force -ErrorAction Stop
             $refusedTag = Get-RefusedReparseTag $file
-            if ($refusedTag) { throw "Package integrity: $name is a reparse point that is not accepted (tag 0x$refusedTag), so it cannot be loaded." }
+            if ($refusedTag) { throw "Package integrity [PackageFileReparse]: $name is a reparse point that is not accepted (tag 0x$refusedTag), so it cannot be loaded." }
             try { $stream = [IO.FileStream]::new($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 4096, [IO.FileOptions]::None) }
-            catch { throw "Package integrity: $name cannot be locked for reading, so it cannot be loaded ($($_.Exception.Message))." }
+            catch { throw "Package integrity [PackageFileLocked]: $name cannot be locked for reading, so it cannot be loaded ($($_.Exception.Message))." }
             $streams.Add($stream)
             if ($null -ne $listed) {
                 $expected = $null
                 if (-not $listed.TryGetValue($name, [ref]$expected) -or [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) -cne $expected) {
-                    throw "Package integrity: $name is not the file the signed manifest lists; engine initialization is blocked."
+                    throw "Package integrity [PackageFileHash]: $name is not the file the signed manifest lists; engine initialization is blocked."
                 }
             }
         }
@@ -2004,41 +2514,332 @@ function Test-ExlLoadedEngineCovers {
     return $true
 }
 
-function Import-ExlEngineAssembly {
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Locked)
-    $existing = 'ExchangeLogReport.Store' -as [type]
-    if ($existing) {
-        if ($existing.Assembly.Location -or -not (Test-ExlLoadedEngineCovers -Locked $Locked)) {
-            throw 'An engine from disk or different source is already loaded. Restart PowerShell; only the current in-memory engine is used.'
-        }
-        return
-    }
+function Get-ExlSqliteLayout {
+    <# Where the SQLite libraries of the package are: the folder, the native library of this processor, the managed ones and their paths relative to the package. #>
+    param([Parameter(Mandatory)][string]$Root)
     $lib = Join-Path $Root 'lib\sqlite'
     $arch = if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq 'Arm64') { 'win-arm64' } else { 'win-x64' }
     $native = Join-Path $lib "runtimes\$arch\e_sqlite3.dll"
     if (-not (Test-Path -LiteralPath $native)) { throw "SQLite native library not found: $native" }
     $managed = 'SQLitePCLRaw.core', 'SQLitePCLRaw.provider.e_sqlite3', 'SQLitePCLRaw.batteries_v2', 'Microsoft.Data.Sqlite'
-    # The libraries are hashed and held open while they are loaded: the loader reads the bytes that the signed manifest lists.
-    $libraryLocks = Lock-ExlPackageFiles -Root $Root -Relative (@("lib\sqlite\runtimes\$arch\e_sqlite3.dll") + @($managed | ForEach-Object { "lib\sqlite\$_.dll" }))
-    try {
-        [void][Runtime.InteropServices.NativeLibrary]::Load($native)
-        foreach ($name in $managed) {
-            Add-Type -LiteralPath (Join-Path $lib "$name.dll")
+    return [pscustomobject]@{ Folder = $lib; Native = $native; Managed = $managed; Relative = (@("lib\sqlite\runtimes\$arch\e_sqlite3.dll") + @($managed | ForEach-Object { "lib\sqlite\$_.dll" })) }
+}
+
+function Mount-ExlSqlite {
+    <# Loads the SQLite libraries into the process, once. The caller holds them locked and hashed (Lock-ExlPackageFiles), so that the loader reads the bytes that were verified. #>
+    param([Parameter(Mandatory)]$Layout)
+    if ([AppDomain]::CurrentDomain.GetData('ExchangeLogReport.SqliteLoaded')) { return }
+    [void][Runtime.InteropServices.NativeLibrary]::Load($Layout.Native)
+    foreach ($name in $Layout.Managed) {
+        Add-Type -LiteralPath (Join-Path $Layout.Folder "$name.dll")
+    }
+    [SQLitePCL.Batteries_V2]::Init()
+    [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.SqliteLoaded', $true)
+}
+
+function Get-ExlReferenceFolder {
+    <# The reference assemblies of the running PowerShell (its ref folder), or the folder of its own runtime assemblies when it has none. #>
+    $folder = Join-Path $PSHOME 'ref'
+    if (Test-Path -LiteralPath $folder -PathType Container) { return $folder }
+    return [IO.Path]::GetDirectoryName([object].Assembly.Location)
+}
+
+function Import-ExlEngineAssembly {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Locked)
+    $existing = 'ExchangeLogReport.Store' -as [type]
+    if ($existing) {
+        if ($existing.Assembly.Location -or -not (Test-ExlLoadedEngineCovers -Locked $Locked)) {
+            throw 'Package integrity [EngineAlreadyLoaded]: An engine from disk or different source is already loaded. Restart PowerShell; only the current in-memory engine is used.'
         }
-        [SQLitePCL.Batteries_V2]::Init()
-        $references = @(
-                (Join-Path $lib 'Microsoft.Data.Sqlite.dll'), (Join-Path $lib 'SQLitePCLRaw.core.dll'), 'System.IO.Compression', 'System.Text.Json', 'System.Text.Encodings.Web', 'System.Data.Common', 'System.Linq',
-                'System.Collections', 'System.Text.RegularExpressions', 'System.Runtime', 'System.Memory', 'System.ComponentModel.Primitives', 'System.ComponentModel',
-                'System.Transactions.Local', 'System.Text.Encoding.Extensions', 'System.Runtime.Extensions', 'System.IO', 'System.Runtime.InteropServices', 'System.Console',
-                'System.Collections.NonGeneric', 'System.Diagnostics.Process', 'System.Linq.Expressions', 'System.Collections.Concurrent', 'System.Threading',
-                'System.Threading.Thread', 'System.Threading.Tasks.Parallel', 'System.IO.FileSystem', 'System.IO.FileSystem.DriveInfo', 'System.Net.Primitives', 'System.Net.Security', 'System.Net.Sockets',
-                'System.Net.NetworkInformation', 'System.Security.Cryptography', 'System.Security.Cryptography.X509Certificates', 'Microsoft.Win32.Primitives', 'System.IO.Compression.ZipFile',
-                'System.Net.HttpListener', 'System.Net.WebHeaderCollection', 'System.Threading.Tasks', 'System.Security.AccessControl', 'System.Security.Claims', 'System.IO.FileSystem.AccessControl', 'System.Security.Principal.Windows', 'System.Security.Principal', 'System.ObjectModel', 'System.Collections.Specialized', 'System.IO.Pipelines', 'netstandard')
-        Add-Type -LiteralPath $Locked.Files -ReferencedAssemblies $references -IgnoreWarnings -WarningAction SilentlyContinue
+        return
+    }
+    $layout = Get-ExlSqliteLayout -Root $Root
+    $lib = $layout.Folder
+    # The libraries are hashed and held open while they are loaded: the loader reads the bytes that the signed manifest lists. They stay open until the compiler is done.
+    $libraryLocks = Lock-ExlPackageFiles -Root $Root -Relative $layout.Relative
+    try {
+        Mount-ExlSqlite -Layout $layout
+        $recipe = Get-ExlEngineRecipe
+        $references = @(Resolve-ExlReferencePath -Name $recipe.ReferenceNames -Folder (Get-ExlReferenceFolder)) + @(Resolve-ExlReferencePath -Name $recipe.SqliteReferenceNames -Folder $lib)
+        $compiled = Invoke-ExlEngineCompile -Sources $Locked.Sources -ReferencePath $references -Recipe $recipe
+        [void][Runtime.Loader.AssemblyLoadContext]::Default.LoadFromStream([IO.MemoryStream]::new($compiled.Image, $false))
+        [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.EngineImageHash', [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($compiled.Image)))
         [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.EngineSourceFiles', ($Locked.Entries -join "`n"))
         [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.EngineSourceHash', $Locked.Hash)
     }
     finally { foreach ($s in $libraryLocks) { $s.Dispose() } }
+}
+
+# The engine library and its build record, as the signed manifest lists them (paths relative to the package). The largest file the loader reads into memory.
+$script:EngineLibraryFile = 'engine\ExchangeLogReport.Engine.dll'
+$script:EngineRecordFile = 'engine\ExchangeLogReport.Engine.json'
+$script:EngineLibraryMaxBytes = 64MB
+$script:EngineRecordMaxBytes = 4MB
+
+function Get-ExlImageWithoutSignature {
+    <#
+        The bytes of a PE image without its Authenticode data: the certificate table cut off the end of the file, its entry in the data directories and the
+        check sum field set to zero. That is what the image was before it was signed, so the SHA256 of the result is the SHA256 that the build record states.
+        Signed is $false for an image that has no certificate table (the bytes are returned as they are). A certificate table that is not exactly one PKCS#7
+        entry, aligned on 8 bytes, at the very end of the file, or an image that is not a well-formed PE image, stops the caller.
+    #>
+    param([Parameter(Mandatory)][byte[]]$Image)
+    $bad = { param([string]$Why) throw "Package integrity [EngineImageMalformed]: $($script:EngineLibraryFile) is not a well-formed image ($Why)." }
+    if ($Image.Length -lt 512) { & $bad 'too short' }
+    $peOffset = [long][BitConverter]::ToInt32($Image, 0x3C)
+    if ($Image[0] -ne 0x4D -or $Image[1] -ne 0x5A -or $peOffset -lt 0x40 -or $peOffset + 24 + 112 + 40 -gt $Image.Length) { & $bad 'no DOS header' }
+    if ($Image[$peOffset] -ne 0x50 -or $Image[$peOffset + 1] -ne 0x45 -or $Image[$peOffset + 2] -ne 0 -or $Image[$peOffset + 3] -ne 0) { & $bad 'no PE signature' }
+    $optional = $peOffset + 24
+    $magic = [BitConverter]::ToUInt16($Image, [int]$optional)
+    $directories = if ($magic -eq 0x10B) { $optional + 96 } elseif ($magic -eq 0x20B) { $optional + 112 } else { & $bad 'unknown optional header' }
+    $directoryCount = [BitConverter]::ToUInt32($Image, [int]($directories - 4))
+    if ($directoryCount -lt 5) { & $bad 'no certificate directory entry' }
+    $entry = $directories + 4 * 8
+    if ($entry + 8 -gt $Image.Length) { & $bad 'truncated headers' }
+    $tableOffset = [long][BitConverter]::ToUInt32($Image, [int]$entry)
+    $tableSize = [long][BitConverter]::ToUInt32($Image, [int]($entry + 4))
+    if ($tableOffset -eq 0 -and $tableSize -eq 0) { return [pscustomobject]@{ Image = $Image; Signed = $false } }
+    if ($tableSize -lt 8 -or $tableOffset % 8 -ne 0 -or $tableOffset -le $entry + 8 -or $tableOffset + $tableSize -ne $Image.Length) { & $bad 'the certificate table is not alone at the end of the file' }
+    $entryLength = [long][BitConverter]::ToUInt32($Image, [int]$tableOffset)
+    $revision = [BitConverter]::ToUInt16($Image, [int]($tableOffset + 4))
+    $type = [BitConverter]::ToUInt16($Image, [int]($tableOffset + 6))
+    if ($type -ne 2 -or ($revision -ne 0x0200 -and $revision -ne 0x0100) -or $entryLength -lt 8 -or $entryLength -gt $tableSize -or (($entryLength + 7) -band -8L) -ne $tableSize) {
+        & $bad 'the certificate table is not one PKCS#7 entry'
+    }
+    $stripped = [byte[]]::new($tableOffset)
+    [Array]::Copy($Image, $stripped, $tableOffset)
+    [Array]::Clear($stripped, [int]$entry, 8)
+    [Array]::Clear($stripped, [int]($optional + 64), 4)
+    return [pscustomobject]@{ Image = $stripped; Signed = $true }
+}
+
+function Read-ExlLockedFile {
+    <#
+        One file of the package, read once: opened for reading only, sharing it with readers but not with writers, renames or deletion, and read to the end
+        through that handle. The handle stays open (Stream) so that the file cannot change while the caller uses Bytes. A reparse point whose tag is not accepted,
+        on the file or on any folder above it, judged once the file is open, or a file larger than MaxBytes, stops the caller; so does a file that cannot be locked.
+        Returns $null when the file does not exist.
+    #>
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Relative, [Parameter(Mandatory)][int]$MaxBytes)
+    $path = [IO.Path]::GetFullPath((Join-Path $Root $Relative))
+    $folder = [IO.Path]::GetDirectoryName($path)
+    if (-not [IO.Directory]::Exists($folder) -or -not [IO.File]::Exists($path)) { return $null }
+    try { $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 4096, [IO.FileOptions]::None) }
+    catch { throw "Package integrity [EngineFileLocked]: $Relative cannot be locked for reading, so it cannot be loaded ($($_.Exception.Message))." }
+    try {
+        # With the file open and refusing writers, renames and deletion, none of the folders above it can be renamed or replaced either: what is judged now is what was opened.
+        for ($cursor = $path; $cursor; $cursor = [IO.Path]::GetDirectoryName($cursor)) {
+            $refusedTag = Get-RefusedReparseTag (Microsoft.PowerShell.Management\Get-Item -LiteralPath $cursor -Force -ErrorAction Stop)
+            if ($refusedTag) { throw "Package integrity [EngineFileReparse]: $Relative is behind a reparse point that is not accepted (tag 0x$refusedTag), so it cannot be loaded." }
+        }
+        if ($stream.Length -gt $MaxBytes) { throw "Package integrity [EngineFileSize]: $Relative is larger than $MaxBytes bytes, so it cannot be loaded." }
+        $bytes = [byte[]]::new($stream.Length)
+        $stream.ReadExactly($bytes)
+        return [pscustomobject]@{ Stream = $stream; Bytes = $bytes; Sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) }
+    }
+    catch {
+        $stream.Dispose()
+        throw
+    }
+}
+
+function ConvertFrom-ExlEngineRecord {
+    <# The facts of the build record that the loader uses, from its bytes. A record that is not the expected document stops the caller. #>
+    param([Parameter(Mandatory)][byte[]]$Bytes)
+    $bad = { param([string]$Why) throw "Package integrity [EngineRecordInvalid]: $($script:EngineRecordFile) is not a valid build record ($Why)." }
+    try {
+        $record = [Text.UTF8Encoding]::new($false, $true).GetString($Bytes) | ConvertFrom-Json -ErrorAction Stop
+        $sources = @($record.sources | ForEach-Object { [pscustomobject]@{ Path = [string]$_.path; Sha256 = [string]$_.sha256 } })
+        $references = @($record.references | ForEach-Object { [pscustomobject]@{ Path = [string]$_.path; Sha256 = [string]$_.sha256 } })
+        $facts = [pscustomobject]@{
+            RecordVersion = $record.recordVersion; AssemblyName = $record.assemblyName; Version = $record.version; UnsignedSha256 = $record.unsignedSha256
+            Length = $record.length; ModuleVersionId = $record.moduleVersionId; DotNetMajor = $record.runtime.dotNetMajor; Sources = $sources; References = $references
+        }
+    }
+    catch { & $bad 'it cannot be read' }
+    $isNumber = { param($Value) $Value -is [int] -or $Value -is [long] }
+    if (-not (& $isNumber $facts.RecordVersion) -or $facts.RecordVersion -ne 1) { & $bad 'unknown record version' }
+    if ($facts.AssemblyName -isnot [string] -or $facts.Version -isnot [string] -or $facts.UnsignedSha256 -isnot [string] -or $facts.ModuleVersionId -isnot [string]) { & $bad 'a field has the wrong type' }
+    if (-not (& $isNumber $facts.Length) -or -not (& $isNumber $facts.DotNetMajor) -or $facts.Length -gt [int]::MaxValue) { & $bad 'a field has the wrong type' }
+    if ($facts.UnsignedSha256 -cnotmatch '^[0-9A-F]{64}$' -or $facts.Length -lt 1) { & $bad 'the image hash is not a SHA256' }
+    $mvid = [guid]::Empty
+    if (-not [guid]::TryParse($facts.ModuleVersionId, [ref]$mvid)) { & $bad 'the module version id is not a GUID' }
+    if ($facts.Sources.Count -eq 0) { & $bad 'no source' }
+    foreach ($item in @($facts.Sources) + @($facts.References)) {
+        if ($item.Path -cnotmatch '^[A-Za-z0-9_./-]+$' -or $item.Sha256 -cnotmatch '^[0-9A-F]{64}$') { & $bad 'a source or reference entry is malformed' }
+    }
+    $facts.ModuleVersionId = $mvid
+    return $facts
+}
+
+function Assert-ExlEngineRecordMatchesManifest {
+    <#
+        What the build record says about its inputs, against what the signed manifest lists: the sources of the engine are exactly the engine sources of the package,
+        in ordinal order, with the same SHA256, and the SQLite libraries that the library was compiled against are the ones the package carries. A library built from
+        other sources or against other libraries than these stops the caller.
+    #>
+    param([Parameter(Mandatory)]$Facts, [Parameter(Mandatory)][Collections.Generic.Dictionary[string, string]]$Listed)
+    $recipe = Get-ExlEngineRecipe
+    $stale = { param([string]$Why) throw "Package integrity [EngineLibraryStale]: $($script:EngineLibraryFile) was not built from this package ($Why); engine initialization is blocked." }
+    $recorded = [Collections.Generic.List[string]]::new()
+    foreach ($source in $Facts.Sources) {
+        if (-not $source.Path.StartsWith($recipe.TreePathPrefix, [StringComparison]::Ordinal)) { & $stale "the source $($source.Path) is outside $($recipe.TreePathPrefix)" }
+        $name = $source.Path.Substring($recipe.TreePathPrefix.Length)
+        $expected = $null
+        if ($name.Contains('/') -or -not $Listed.TryGetValue("src\$name", [ref]$expected) -or $expected -cne $source.Sha256) { & $stale "the source $name differs" }
+        $recorded.Add($name)
+    }
+    $ordered = Get-ExlOrdinalOrder -Name $recorded.ToArray()
+    if (($ordered -join '|') -cne ($recorded -join '|')) { & $stale 'the sources are not in ordinal order' }
+    $packaged = [Collections.Generic.List[string]]::new()
+    foreach ($key in $Listed.Keys) {
+        if (-not $key.StartsWith('src\', [StringComparison]::OrdinalIgnoreCase) -or $key.IndexOf('\', 4) -ge 0) { continue }
+        $name = $key.Substring(4)
+        foreach ($pattern in $recipe.SourcePatterns) { if ($name -like $pattern) { $packaged.Add($name); break } }
+    }
+    if ($packaged.Count -ne $recorded.Count) { & $stale 'the set of sources differs' }
+    foreach ($reference in $Facts.References) {
+        if (-not $reference.Path.StartsWith('lib/sqlite/', [StringComparison]::Ordinal)) { continue }
+        $expected = $null
+        if (-not $Listed.TryGetValue($reference.Path.Replace('/', '\'), [ref]$expected) -or $expected -cne $reference.Sha256) { & $stale "the library $($reference.Path) differs" }
+    }
+}
+
+function Get-ExlEngineSourceState {
+    <#
+        Where the engine comes from in this process, decided only by what the verifier established: 'Sources' (no verified manifest: an unverified source tree,
+        whose engine library is never opened), 'Optional' (a manifest was verified without a distribution: the engine library when it is there, else the verified
+        sources) or 'Required' (a manifest was verified as a distribution: the engine library, nothing else). No parameter, variable or configuration value chooses.
+    #>
+    param([Parameter(Mandatory)][string]$Root)
+    if ($null -eq (Get-ExlVerifiedSourceHashes -Root $Root)) { return 'Sources' }
+    if (Test-ExlDistribution (Get-ExlVerificationOf -Root $Root)) { return 'Required' }
+    return 'Optional'
+}
+
+function Assert-ExlLoadedImageCovers {
+    <# The engine loaded from the library in this process is the one the verified manifest of this package lists; any other request stops the caller. #>
+    param([Parameter(Mandatory)][string]$Root)
+    $listed = Get-ExlVerifiedSourceHashes -Root $Root
+    $expected = $null
+    if ($null -eq $listed -or -not $listed.TryGetValue($script:EngineLibraryFile, [ref]$expected) -or $expected -cne [string][AppDomain]::CurrentDomain.GetData('ExchangeLogReport.EngineImageFile')) {
+        throw "Package integrity [EngineAlreadyLoaded]: this process runs another engine than the one $($script:EngineLibraryFile) lists in this package: an engine from disk or different source is already loaded. Restart PowerShell; only the current in-memory engine is used."
+    }
+}
+
+function Set-ExlEngineIdentity {
+    <# What this process runs, in one line for the log and for the status: the SHA256 of the engine library, or that the engine is compiled from the sources and why. #>
+    param([Parameter(Mandatory)][string]$Text)
+    [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.EngineIdentity', $Text)
+    Write-ExlLog INFO "Engine: $Text"
+}
+
+function Import-ExlEngineImage {
+    <#
+        Loads the engine from engine\ExchangeLogReport.Engine.dll, the assembly that tools\Build-Engine.ps1 built from the sources of the package, instead of compiling.
+        Nothing is loaded before everything is checked, and what is loaded is what was checked:
+          0. SQLite is mounted, in the order of the compile path, with its libraries held and compared with the manifest;
+          1. the library and its build record are opened for reading only and read once, each through its own handle, which stays open until the library is loaded;
+          2. the SHA256 of those bytes is compared with the SHA256 that the signed manifest listed when the verifier accepted the package (never with a manifest read again);
+          3. the record must be the document of this version, describe this library (the image without its signature has the recorded SHA256, length, assembly name
+             and module version id) and name the sources and the SQLite libraries of this package;
+          4. the .NET major of this process must be the one the library was built for;
+          5. the library is loaded from the bytes that were checked, in the default load context, with no path, and the assembly that was loaded is compared with the record.
+        Returns $null when the engine was loaded. Otherwise returns the reason why the caller compiles the verified sources instead: there is no library in a package
+        whose manifest was verified without a distribution, an engine has been compiled in this process already, or this process runs on another .NET major than the
+        one the library is built for. Every other failure stops the caller, and nothing is compiled in its place.
+    #>
+    param([Parameter(Mandatory)][string]$Root, [switch]$Required)
+    if ('ExchangeLogReport.Store' -as [type]) { return 'an engine is already compiled in this process' }
+    $listed = Get-ExlVerifiedSourceHashes -Root $Root
+    if ($null -eq $listed) { throw "Package integrity [EngineUnverified]: $($script:EngineLibraryFile) is loaded only from a package whose manifest was verified." }
+    $verification = Get-ExlVerificationOf -Root $Root
+    if (-not $Required -and -not [IO.File]::Exists((Join-Path $Root $script:EngineLibraryFile))) { return "this package has no $($script:EngineLibraryFile)" }
+    if (-not $Required) {
+        # Without a distribution the library is used only if the verifier hashed it and judged its signature in this process: one that appeared since is not used.
+        $seen = @($verification.PSObject.Properties['Hashed'] | ForEach-Object { $_.Value })
+        $unseen = @($script:EngineLibraryFile, $script:EngineRecordFile | Where-Object { $_ -cnotin $seen })
+        if ($unseen.Count) { return "the verifier did not see $($script:EngineLibraryFile) and its record in this process" }
+    }
+    $library = $null
+    $record = $null
+    $sqliteLocks = @()
+    try {
+        $layout = Get-ExlSqliteLayout -Root $Root
+        $sqliteLocks = Lock-ExlPackageFiles -Root $Root -Relative $layout.Relative
+        Mount-ExlSqlite -Layout $layout
+        $library = Read-ExlLockedFile -Root $Root -Relative $script:EngineLibraryFile -MaxBytes $script:EngineLibraryMaxBytes
+        if ($null -eq $library) {
+            if ($Required) { throw "Package integrity [EngineLibraryMissing]: $($script:EngineLibraryFile) is missing; this package cannot start without its engine library, and nothing is compiled instead." }
+            return "this package has no $($script:EngineLibraryFile)"
+        }
+        $libraryHash = $null
+        $recordHash = $null
+        if (-not $listed.TryGetValue($script:EngineLibraryFile, [ref]$libraryHash) -or -not $listed.TryGetValue($script:EngineRecordFile, [ref]$recordHash)) {
+            throw "Package integrity [EngineLibraryNotListed]: the signed manifest does not list $($script:EngineLibraryFile) and its record; engine initialization is blocked."
+        }
+        if ($library.Sha256 -cne $libraryHash) { throw "Package integrity [EngineLibraryHash]: $($script:EngineLibraryFile) is not the file the signed manifest lists; engine initialization is blocked." }
+        $record = Read-ExlLockedFile -Root $Root -Relative $script:EngineRecordFile -MaxBytes $script:EngineRecordMaxBytes
+        if ($null -eq $record) { throw "Package integrity [EngineRecordMissing]: $($script:EngineRecordFile) is missing; engine initialization is blocked." }
+        if ($record.Sha256 -cne $recordHash) { throw "Package integrity [EngineRecordHash]: $($script:EngineRecordFile) is not the file the signed manifest lists; engine initialization is blocked." }
+
+        $facts = ConvertFrom-ExlEngineRecord -Bytes $record.Bytes
+        $recipe = Get-ExlEngineRecipe
+        if ($facts.AssemblyName -cne $recipe.AssemblyName) { throw "Package integrity [EngineRecordAssembly]: $($script:EngineRecordFile) describes the assembly $($facts.AssemblyName), not $($recipe.AssemblyName); engine initialization is blocked." }
+        if ($facts.Version -cne $script:ToolVersion) { throw "Package integrity [EngineRecordVersion]: $($script:EngineRecordFile) is the record of version $($facts.Version), this package is version $($script:ToolVersion); engine initialization is blocked." }
+        Assert-ExlEngineRecordMatchesManifest -Facts $facts -Listed $listed
+        $unsigned = Get-ExlImageWithoutSignature -Image $library.Bytes
+        if (-not $unsigned.Signed) { throw "Package integrity [EngineLibraryUnsigned]: $($script:EngineLibraryFile) carries no signature; an unsigned library is not loaded from a verified package." }
+        $unsignedHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($unsigned.Image))
+        if ($unsignedHash -cne $facts.UnsignedSha256 -or $unsigned.Image.Length -ne $facts.Length) {
+            throw "Package integrity [EngineLibraryImage]: $($script:EngineLibraryFile) is not the assembly that $($script:EngineRecordFile) describes; engine initialization is blocked."
+        }
+        $reader = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($unsigned.Image, $false))
+        try {
+            $metadata = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($reader)
+            $imageName = $metadata.GetString($metadata.GetAssemblyDefinition().Name)
+            $imageMvid = $metadata.GetGuid($metadata.GetModuleDefinition().Mvid)
+        }
+        finally { $reader.Dispose() }
+        if ($imageName -cne $recipe.AssemblyName -or $imageMvid -ne $facts.ModuleVersionId) {
+            throw "Package integrity [EngineLibraryImage]: $($script:EngineLibraryFile) is not the assembly that $($script:EngineRecordFile) describes; engine initialization is blocked."
+        }
+
+        $major = [Environment]::Version.Major
+        if ($major -ne $facts.DotNetMajor) {
+            if (-not [AppDomain]::CurrentDomain.GetData('ExchangeLogReport.EngineRuntimeWarned')) {
+                [AppDomain]::CurrentDomain.SetData('ExchangeLogReport.EngineRuntimeWarned', $true)
+                $warning = "Package integrity: started by a PowerShell on .NET ${major}: the engine library of this package is for .NET $($facts.DotNetMajor) and the engine is compiled from the verified sources instead. Use the launchers or powershell\pwsh.exe."
+                Write-Warning $warning
+                Write-ExlLog WARN $warning
+                Write-ExlEvent 2007 Warning $warning
+            }
+            return "this PowerShell runs on .NET $major and the engine library is for .NET $($facts.DotNetMajor)"
+        }
+
+        try { $assembly = [Runtime.Loader.AssemblyLoadContext]::Default.LoadFromStream([IO.MemoryStream]::new($library.Bytes, $false)) }
+        catch { throw "Package integrity [EngineLibraryLoad]: $($script:EngineLibraryFile) passed its checks but cannot be loaded ($($_.Exception.Message)); nothing is compiled instead." }
+        # The assembly that the load returned is the one that is judged, not whatever a name lookup would find.
+        if ($assembly.GetName().Name -cne $recipe.AssemblyName -or $assembly.ManifestModule.ModuleVersionId -ne $facts.ModuleVersionId -or $assembly.Location -or
+            [Runtime.Loader.AssemblyLoadContext]::GetLoadContext($assembly) -ne [Runtime.Loader.AssemblyLoadContext]::Default -or $null -eq $assembly.GetType('ExchangeLogReport.Store', $false)) {
+            throw "Package integrity [EngineLibraryImage]: the assembly loaded from $($script:EngineLibraryFile) is not the one that $($script:EngineRecordFile) describes."
+        }
+
+        $domain = [AppDomain]::CurrentDomain
+        $all = [Text.StringBuilder]::new()
+        foreach ($source in $facts.Sources) { [void]$all.Append($source.Path.Substring($recipe.TreePathPrefix.Length)).Append($source.Sha256) }
+        $domain.SetData('ExchangeLogReport.EngineImageHash', $unsignedHash)
+        $domain.SetData('ExchangeLogReport.EngineImageFile', $library.Sha256)
+        $domain.SetData('ExchangeLogReport.EngineSourceFiles', (@($facts.Sources | ForEach-Object { "$($_.Path.Substring($recipe.TreePathPrefix.Length))=$($_.Sha256)" }) -join "`n"))
+        $domain.SetData('ExchangeLogReport.EngineSourceHash', [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($all.ToString()))))
+        Set-ExlEngineIdentity "loaded from the engine library, SHA-256 $($library.Sha256) (image $unsignedHash), nothing compiled"
+        return $null
+    }
+    finally {
+        if ($record) { $record.Stream.Dispose() }
+        if ($library) { $library.Stream.Dispose() }
+        foreach ($s in $sqliteLocks) { $s.Dispose() }
+    }
 }
 
 function Start-ExlServe {
@@ -2066,6 +2867,11 @@ function Start-ExlServe {
         [ValidateRange(0, 10080)][double]$IdleMinutes = 0,
         # Collection.LongRunningPatterns, for the page to name the requests that stay open on purpose (null: the defaults).
         [AllowNull()][string[]]$LongRunningPatterns,
+        # Report.DecommissionServers and the servers of the configuration (Servers): the Servers to decommission view exists when the list holds a collected server.
+        [AllowNull()][string[]]$DecommissionServers,
+        [AllowNull()][string[]]$CollectedServers,
+        # Report.DatabaseLowFreeSpacePercent: the share of the volume of a database under which the Databases of the Health view mark it.
+        [ValidateRange(1, 90)][int]$DatabaseLowFreeSpacePercent = 15,
         # Logging.EventLog of the configuration: the portal writes its start and stop to the Windows event log.
         [switch]$EventLog,
         [switch]$DevelopmentMode,
@@ -2075,7 +2881,7 @@ function Start-ExlServe {
     )
     $script:EventLogEnabled = [bool]$EventLog
     Assert-ExlPackageIntegrity -Root $script:ToolRoot -RequireManifest -DevelopmentMode:$DevelopmentMode
-    Initialize-ExlEngine
+    Initialize-ExlEngine -Portal
     # The page of the portal is built from the template files when it starts: they are the files that were verified.
     if ([string]::Equals([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($WebRoot)), [IO.Path]::Combine([IO.Path]::GetFullPath($script:ToolRoot), 'templates'), [StringComparison]::OrdinalIgnoreCase)) {
         Assert-ExlVerifiedFolder -Root $script:ToolRoot -Folder 'templates'
@@ -2096,12 +2902,18 @@ function Start-ExlServe {
     $options.ScanBudgetMs = $ScanBudgetMs
     if ($TimeZone) { $options.Zone = $TimeZone }
     $options.IdleMinutes = $IdleMinutes
+    $decommission = Resolve-ExlDecommissionServer -Value $DecommissionServers -Collected $CollectedServers
+    if ($decommission.Errors.Count) { throw ($decommission.Errors -join ' ') }
+    $options.DecommissionServers = $decommission.Servers
+    $options.CollectedServers = [string[]]@($CollectedServers | Where-Object { $_ })
+    $options.DatabaseLowFreeSpacePercent = $DatabaseLowFreeSpacePercent
     $options.LongRunningPatterns = [string[]]@($(if ($null -ne $LongRunningPatterns) { $LongRunningPatterns } else { $script:DefaultLongRunningPatterns }) | Where-Object { $_ })
     $notices = [ExchangeLogReport.ServeNotices]::new()
     $options.Notices = $notices
     $idleText = if ($IdleMinutes -gt 0) { "$($IdleMinutes.ToString('0.##', [Globalization.CultureInfo]::InvariantCulture)) minute(s) without a request" } else { $null }
     Write-ExlEvent 4000 Information ("The portal started (loopback only{0})." -f $(if ($IdleMinutes -gt 0) { ", idle limit $($IdleMinutes.ToString([Globalization.CultureInfo]::InvariantCulture)) minute(s)" } else { '' }))
     Write-ExlStep $StepNumber $StepTotal 'Starting the server' -Icon Server
+    foreach ($warning in $decommission.Warnings) { Write-ExlItem Warn $warning }
     $cancel = [Threading.CancellationTokenSource]::new()
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $stopReason = $null
@@ -2126,14 +2938,14 @@ function Start-ExlServe {
         else {
             Write-ExlItem Ok ("Listening on {0} {1} this computer only" -f $notices.Address, [char]0x00B7)
             $values = [ordered]@{}
-            $values['Address'] = @('Server', $notices.Address)
+            $values['Address'] = @('Server', ($notices.Address + '  (private address: do not share it)'))
             $values['Access'] = @('Info', 'read-only: the portal never changes the database')
             $values['Token'] = @('Info', 'inside the address that the browser opens; never shown or logged')
             $values['Browser'] = if ($NoBrowser) { @('Skip', 'not opened (-NoBrowser)') } else { @('Info', 'opened by the portal (the address with its token)') }
             if ($NoBrowser -and -not ($ReadyFile -and $ReadyFileWithToken)) { $values['Reach it'] = @('Info', 'restart with -ReadyFile <new private file> -ReadyFileWithToken') }
             if ($ReadyFile) { $values['Ready file'] = @('File', ([IO.Path]::GetFullPath($ReadyFile) + $(if ($ReadyFileWithToken) { ' (holds the token: keep it private)' } else { '' }))) }
             $values['Idle stop'] = @('Clock', $(if ($idleText) { "after $idleText" } else { 'none: the portal runs until it is stopped' }))
-            $values['Stop'] = @('Info', $(if ($idleText) { 'press Ctrl+C in this window, or wait for the idle stop' } else { 'press Ctrl+C in this window' }))
+            $values['Stop'] = @('Info', $(if ($idleText) { 'the button Stop portal, Ctrl+C in this window, or wait for the idle stop' } else { 'the button Stop portal, or Ctrl+C in this window' }))
             Write-ExlSummary -Title 'Portal running' -Values $values -Status Ok
             while (-not $task.Wait(400)) { & $show }
             & $show
@@ -2154,6 +2966,73 @@ function Start-ExlServe {
     }
 }
 
+function Get-ExlCollectedUntil {
+    <#
+        What the database says of the last collection, for the start of the portal: the end of the last run that collected (Completed or Incomplete), read through one read-only
+        connection that is opened here and closed here, before the engine is compiled; nothing else is read and nothing is written. Returns Ms ($null: none recorded, or the database
+        could not be read) and Text, the line the banner shows (the words of the banner of a report); Text is $null when the database could not be read, so that the portal
+        starts without the line and says nothing it does not know.
+    #>
+    param([Parameter(Mandatory)][string]$DatabasePath, [Parameter(Mandatory)][TimeZoneInfo]$Zone, [long]$NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+    $last = $null
+    try {
+        $layout = Get-ExlSqliteLayout -Root $script:ToolRoot
+        $libraryLocks = Lock-ExlPackageFiles -Root $script:ToolRoot -Relative $layout.Relative
+        try { Mount-ExlSqlite -Layout $layout } finally { foreach ($s in $libraryLocks) { $s.Dispose() } }
+        $builder = [Microsoft.Data.Sqlite.SqliteConnectionStringBuilder]::new()
+        $builder.DataSource = [IO.Path]::GetFullPath($DatabasePath); $builder.Mode = [Microsoft.Data.Sqlite.SqliteOpenMode]::ReadOnly; $builder.Pooling = $false
+        $db = [Microsoft.Data.Sqlite.SqliteConnection]::new($builder.ToString())
+        try {
+            $db.Open()
+            $command = $db.CreateCommand()
+            $command.CommandText = "SELECT MAX(ended_ms) FROM run WHERE status IN ('Completed', 'Incomplete');"
+            $value = $command.ExecuteScalar()
+            if ($null -ne $value -and $value -isnot [DBNull]) { $last = [long]$value }
+        }
+        finally { $db.Dispose() }
+    }
+    catch {
+        Write-ExlLog 'DEBUG' "The end of the last collection could not be read for the start of the portal: $($_.Exception.Message)"
+        return [pscustomobject]@{ Ms = $null; Text = $null }
+    }
+    $text = if ($null -eq $last) { 'no collection recorded yet' } else { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Zone), (Format-ExlDuration ([Math]::Max(0, $NowMs - $last) / 1000.0)) }
+    return [pscustomobject]@{ Ms = $last; Text = $text }
+}
+function Test-ExlReportUsesDataAsCollected {
+    <#
+        Report mode, before the engine is compiled: is it certain that the report reads the database as it is, without reading new log lines first? Answered from the end
+        of the last collection in the database, with the SQLite library and without the engine, for the cases that need no period: -NoCollect, no collection recorded yet,
+        Report.MaxDataAgeMinutes = 0, or a last collection younger than it (the rules of Resolve-ExlReportCollection, which is given the same time). False when anything
+        is uncertain (-Collect, an older or unreadable database, an older last collection): the whole engine is compiled then.
+    #>
+    param([Parameter(Mandatory)]$Settings, [switch]$Collect, [switch]$NoCollect, [Parameter(Mandatory)][long]$NowMs)
+    if ($Collect) { return $false }
+    if ($NoCollect) { return $true }
+    $path = [string]$Settings.Storage.DatabasePath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $true }
+    $maxAge = [int]$Settings.Report.MaxDataAgeMinutes
+    try {
+        $layout = Get-ExlSqliteLayout -Root $script:ToolRoot
+        $libraryLocks = Lock-ExlPackageFiles -Root $script:ToolRoot -Relative $layout.Relative
+        try { Mount-ExlSqlite -Layout $layout } finally { foreach ($s in $libraryLocks) { $s.Dispose() } }
+        $builder = [Microsoft.Data.Sqlite.SqliteConnectionStringBuilder]::new()
+        $builder.DataSource = [IO.Path]::GetFullPath($path); $builder.Mode = [Microsoft.Data.Sqlite.SqliteOpenMode]::ReadOnly; $builder.Pooling = $false
+        $db = [Microsoft.Data.Sqlite.SqliteConnection]::new($builder.ToString())
+        try {
+            $db.Open()
+            $command = $db.CreateCommand(); $command.CommandText = "SELECT value FROM metadata WHERE key='schema_version';"
+            if ([string]$command.ExecuteScalar() -cne $script:EngineSchemaVersion) { return $false }
+            $command.CommandText = "SELECT MAX(ended_ms) FROM run WHERE status IN ('Completed', 'Incomplete');"
+            $value = $command.ExecuteScalar()
+            if ($null -eq $value -or $value -is [DBNull]) { return $true }
+            if ($maxAge -eq 0) { return $true }
+            return ($NowMs - [long]$value) -le [long]$maxAge * 60000
+        }
+        finally { $db.Dispose() }
+    }
+    catch { return $false }
+}
+
 function Resolve-ExlReportCollection {
     <#
     .SYNOPSIS
@@ -2163,7 +3042,7 @@ function Resolve-ExlReportCollection {
           no collection in the database (or no database)   no: the report stops, run -Mode Collect first
           -NoCollect                                       no
           the period ends before the last collection       no: the data of the period is complete
-          last collection younger than MaxDataAgeMinutes   no (an hourly scheduled collection keeps it fresh)
+          last collection younger than MaxDataAgeMinutes   no (the scheduled collection keeps it fresh)
           Report.MaxDataAgeMinutes = 0                     no, the age is shown
           otherwise                                        yes: only the lines written since the last collection
         Returns Collect, NoData, LastMs and Text (banner and log).
@@ -2325,10 +3204,11 @@ function Get-ExlIgnoredParameter {
           servers     -Server                                 -Mode Report and Collect
           discovery   -ConnectTo                              -Mode Discover only
           credential  -Credential                             -Mode Discover and MailCheck
-          tasks       -CreateTasks                            -Mode Status only
+          tasks       -CreateTasks -CounterSetCommands        -Mode Status only
+                      -CollectionIntervalHours                -Mode Status with -CreateTasks only
           mail        -SendMail                               -Mode Report only
     #>
-    param([Parameter(Mandatory)][ValidateSet('Report', 'Collect', 'Status', 'Discover', 'MailCheck', 'MailTest')][string]$Mode, [string[]]$Name)
+    param([Parameter(Mandatory)][ValidateSet('Report', 'Collect', 'Status', 'Discover', 'MailCheck', 'MailTest')][string]$Mode, [string[]]$Name, [switch]$CreateTasks)
     # MailTest is the deprecated name of MailCheck.
     if ($Mode -eq 'MailTest') { $Mode = 'MailCheck' }
     $groups = @(
@@ -2342,12 +3222,18 @@ function Get-ExlIgnoredParameter {
                 Status   = '-Mode Status describes the whole database'
                 Discover = '-Mode Discover reads the settings of every Exchange server'
                 MailCheck = '-Mode MailCheck reads no log' } }
-        @{ Names = @('CreateTasks', 'VerifyIntegrity', 'RestorePermissions'); Modes = @('Status'); Why = 'used by -Mode Status only' }
+        @{ Names = @('CreateTasks', 'VerifyIntegrity', 'RestorePermissions', 'CounterSetCommands'); Modes = @('Status'); Why = 'used by -Mode Status only' }
+        @{ Names = @('CollectionIntervalHours'); Modes = @('Status'); Why = @{
+                Report    = 'used with -Mode Status -CreateTasks only'
+                Collect   = 'used with -Mode Status -CreateTasks only'
+                Status    = 'it sets the rhythm of the collection task that -CreateTasks creates: add -CreateTasks'
+                Discover  = 'used with -Mode Status -CreateTasks only'
+                MailCheck = 'used with -Mode Status -CreateTasks only' } }
         @{ Names = @('ConnectTo'); Modes = @('Discover'); Why = 'used by -Mode Discover only' }
         @{ Names = @('Credential'); Modes = 'Discover', 'MailCheck'; Why = 'used by -Mode Discover (remote PowerShell) and -Mode MailCheck (account of the SMTP server) only' }
     )
     foreach ($g in $groups) {
-        if ($Mode -in $g.Modes) { continue }
+        if ($Mode -in $g.Modes -and ($CreateTasks -or $g.Names -notcontains 'CollectionIntervalHours')) { continue }
         $hit = @($g.Names | Where-Object { $_ -in $Name })
         if (-not $hit.Count) { continue }
         $why = if ($g.Why -is [hashtable]) { $g.Why[$Mode] } else { $g.Why }
@@ -2444,10 +3330,79 @@ function Resolve-ExlPeriod {
 
 #region 5. Sources --------------------------------------------------------------------------------
 
+function Get-ExlSourceCatalogue {
+    <# The table of the Sources block of the configuration (key, label, what it feeds, default, server function, kinds): see $script:SourceCatalogue. #>
+    return $script:SourceCatalogue
+}
+
+function Get-ExlServerFunction {
+    <#
+    .SYNOPSIS
+        The functions a server is read for: ClientAccess, Transport or both, as a list in the order of $script:ServerFunctions (wrap the call in @( ): one function is one text). The operator's declaration (Servers[].Functions)
+        wins over what the logs show; an Edge Transport server (set, found by -Mode Discover or detected) does transport only; a server listed in Report.DecommissionServers is
+        always read for both, whatever is declared, because the judgement "ready to remove" is evidence about both.
+    #>
+    param([Parameter(Mandatory)]$Server)
+    if (Test-ExlEdgeServer $Server) { return [string[]]@('Transport') }
+    if ($Server.PSObject.Properties['Decommission'] -and $Server.Decommission) { return [string[]]@($script:ServerFunctions) }
+    if ($Server.PSObject.Properties['Functions'] -and @($Server.Functions).Count) { return [string[]]@($script:ServerFunctions | Where-Object { $_ -in @($Server.Functions) }) }
+    return [string[]]@($script:ServerFunctions)
+}
+
+function Get-ExlServerSourceState {
+    <#
+    .SYNOPSIS
+        One entry per key of the Sources catalogue for one server, in the order of the catalogue: Key, Value (what applies to this server: the global value, or the one that
+        Servers[].Sources sets for it), Origin (Global or Server), Applies (the function of the source is one the server is read for) and the catalogue Row. A source whose
+        function the server is not read for is never collected there, whatever its value says: that is different from a source that is switched off. Without a server the answer is
+        the global one. -AllFunctions: every function applies (what would be read if the server did both).
+    #>
+    param($Server, [Parameter(Mandatory)]$Settings, [switch]$AllFunctions)
+    $functions = if ($AllFunctions -or -not $Server) { @($script:ServerFunctions) } else { @(Get-ExlServerFunction $Server) }
+    $overrides = if ($Server -and $Server.PSObject.Properties['SourceOverrides']) { $Server.SourceOverrides } else { $null }
+    $global = $Settings.Sources
+    $isDictionary = $global -is [Collections.IDictionary]
+    foreach ($row in $script:SourceCatalogue) {
+        $key = [string]$row.Key
+        $origin = 'Global'
+        if ($null -ne $overrides -and $overrides.Contains($key)) { $value = $overrides[$key]; $origin = 'Server' }
+        elseif ($isDictionary) { $value = if ($global.Contains($key)) { $global[$key] } else { $row.Default } }
+        else { $value = if ($global.PSObject.Properties[$key]) { $global.$key } else { $row.Default } }
+        [pscustomobject]@{ Key = $key; Value = $value; Origin = $origin; Applies = ($row.Function -eq 'Both' -or $row.Function -in $functions); Row = $row }
+    }
+}
+
+function Get-ExlServerSource {
+    <#
+    .SYNOPSIS
+        The Sources of one server as Get-ExlSources reads them: the global switches, then the function of the server (a source of a function it is not read for is off), then the
+        Servers[].Sources of the server. A hashtable of the same keys as Settings.Sources. -AllFunctions: as if the server did both functions.
+    #>
+    param($Server, [Parameter(Mandatory)]$Settings, [switch]$AllFunctions)
+    $effective = [ordered]@{}
+    foreach ($state in Get-ExlServerSourceState -Server $Server -Settings $Settings -AllFunctions:$AllFunctions) {
+        $value = $state.Value
+        if (-not $state.Applies) {
+            $value = switch ($state.Row.Type) { 'Switch' { $false } 'Choice' { 'Never' } 'List' { [string[]]@() } default { $value } }
+        }
+        $effective[$state.Key] = $value
+    }
+    return $effective
+}
+
+function Copy-ExlServerPolicy {
+    <# What the configuration says of a server beyond its folders (Functions, SourceOverrides, Decommission), copied onto a server object built another way (-Mode Discover). #>
+    param($From, [Parameter(Mandatory)]$To)
+    if (-not $From) { return }
+    foreach ($name in 'Functions', 'SourceOverrides', 'Decommission') { if ($From.PSObject.Properties[$name] -and $To.PSObject.Properties[$name]) { $To.$name = $From.$name } }
+}
+
 function Get-ExlSources {
     <#
     .SYNOPSIS
-        Lists the log folders to read for one server, as (Kind, Role, Label, Folder, Filter, Recurse, PathKey, Optional) entries.
+        Lists the log folders to read for one server, as (Kind, Role, Label, Folder, Filter, Recurse, PathKey, Optional) entries. What is listed follows the Sources
+        switches, then the functions of the server (Servers[].Functions: a transport-only server has no client access source and the reverse), then Servers[].Sources.
+        -AllFunctions lists what would be read if the server did both functions.
           HttpProxy    <HttpProxyPath>\<protocol>\*.log
           Iis          <IisFrontEndPath>\*.log (front end: Default Web Site, W3SVC1 by default)
                        + the folder of each custom IIS site hosting front-end Exchange virtual directories
@@ -2467,8 +3422,8 @@ function Get-ExlSources {
         Sources.TransportRoles does not apply to it.
         Optional: the folder may not exist yet (logging off or never used, custom site without traffic).
     #>
-    param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)]$Settings)
-    $src = $Settings.Sources
+    param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)]$Settings, [switch]$AllFunctions)
+    $src = Get-ExlServerSource -Server $Server -Settings $Settings -AllFunctions:$AllFunctions
     $list = [Collections.Generic.List[object]]::new()
     $add = { param($Kind, $Role, $Label, $Key, $Filter, $Recurse, $Folder = $null, [bool]$Conditional = $false) $list.Add([pscustomobject]@{ Kind = $Kind; Role = $Role; Label = $Label; Folder = $(if ($Folder) { $Folder } else { $Server.$Key }); Filter = $Filter; Recurse = $Recurse; PathKey = $Key; Optional = $Kind -in $script:OptionalKinds; Conditional = $Conditional }) }
     # The connectivity log of an Edge Transport server is in its own folder; a role detected after the paths were derived changes the default.
@@ -2713,6 +3668,122 @@ function Set-ExlOption {
     return $true
 }
 
+function Invoke-ExlCounterCollection {
+    <#
+    .SYNOPSIS
+        Reads the counter files of the collector set of each server (Sources.PerformanceCounters) and stores their hours, after the text logs are committed. The engine lists the
+        folder of the runs of each server and reads its files over the administrative share, as text: this function starts no process and makes no remote call. With the source
+        off nothing is listed and nothing is read. A folder that is missing is one warning, a failure is one warning for the server, and none of them changes the exit code.
+        Returns Servers (asked), Hours (stored) and Warnings.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings, [object[]]$Servers, [long]$NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+    $result = [pscustomobject]@{ Servers = 0; Hours = 0; Warnings = 0 }
+    if (-not $Servers) { $Servers = $Settings.Servers }
+    $wanted = @{}
+    foreach ($server in $Servers) { $wanted[[string]$server.Name] = Get-ExlServerSource -Server $server -Settings $Settings }
+    if (-not @($wanted.Values | Where-Object { $_.PerformanceCounters }).Count) { return $result }
+    $collector = 'ExchangeLogReport.CounterCollector' -as [type]
+    if (-not $collector) { Write-ExlLog 'DEBUG' 'Counters: this engine does not read them.'; return $result }
+    $requests = [Collections.Generic.List[ExchangeLogReport.CounterRequest]]::new()
+    foreach ($server in $Servers) {
+        $sources = $wanted[[string]$server.Name]
+        if (-not $sources.PerformanceCounters) { continue }
+        $request = [ExchangeLogReport.CounterRequest]::new()
+        $request.Server = [string]$server.Name
+        $request.Role = if ($server.Role -eq 'Edge') { 'Edge' } else { 'Mailbox' }
+        $request.Databases = [bool]$sources.PerformanceCounterDatabases
+        if ($Settings.PSObject.Properties['Storage'] -and $Settings.Storage) {
+            [void](Set-ExlOption -Options $request -Name 'QueueCutoffMs' -Value ($NowMs - [long]$Settings.Storage.QueueRetentionDays * 86400000L))
+            [void](Set-ExlOption -Options $request -Name 'QueueDetailCutoffMs' -Value ($NowMs - [long]$Settings.Storage.QueueDetailRetentionDays * 86400000L))
+        }
+        $requests.Add($request)
+    }
+    try { $run = $collector::Collect($Store, $requests.ToArray(), $NowMs) }
+    catch { Write-ExlItem Warn "The performance counters could not be read: $($_.Exception.Message)"; $result.Warnings++; return $result }
+    foreach ($line in $run.Messages) {
+        $message = Split-ExlEngineMessage $line
+        if ($message.Level -eq 'WARN') { $result.Warnings++; Write-ExlItem Warn $message.Text } else { Write-ExlLog 'INFO' (ConvertTo-ExlSafeText $message.Text) }
+    }
+    $result.Servers = [int]$run.Asked
+    $result.Hours = [int](@($run.Servers | Measure-Object -Property Hours -Sum).Sum)
+    $read = @($run.Servers | Where-Object { $_.FolderFound -and -not $_.Failed }).Count
+    Write-ExlItem Ok ("Performance counters: read on {0} of {1}, {2} stored" -f (Format-ExlNumber $read), (Format-ExlCount $run.Asked 'server'), (Format-ExlCount $result.Hours 'hour')) -Icon Chart
+    return $result
+}
+
+function Get-ExlCounterSetBlock {
+    <#
+    .SYNOPSIS
+        The text that creates, checks and removes the collector set of the performance counters on an Exchange server, for one role (Mailbox or Edge). The one place that
+        produces it: the command that prints it, the tests and the setup console all call this function. The text is built from constants of the engine only: no server name,
+        no path and no value of the configuration is ever put in it, and this function reads nothing and contacts nothing. Create writes the definition in a new folder under the Windows folder Logs
+        (only administrators can write there), imports it with logman.exe, compares the set Windows registered with what it wrote and removes the folder (it works in Constrained Language Mode), never changes a set that exists and does not start it. Check says whether the set exists,
+        the state of its task and what the folder of the runs holds. RemoveSet stops and deletes the set; RemoveFolders, a second step, removes the folder of the runs.
+        Needs the engine (Initialize-ExlEngine).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('Mailbox', 'Edge')][string]$Role)
+    if (-not ('ExchangeLogReport.CounterSetBlocks' -as [type])) { throw 'The engine is not loaded: run Initialize-ExlEngine first.' }
+    $blocks = [ExchangeLogReport.CounterSetBlocks]::Build($Role)
+    return [pscustomobject]@{
+        Role = $blocks.Role; PathCount = $blocks.PathCount; Xml = $blocks.Xml
+        Create = $blocks.Create; Check = $blocks.Check; RemoveSet = $blocks.RemoveSet; RemoveFolders = $blocks.RemoveFolders
+    }
+}
+
+function Invoke-ExlCounterSetCommand {
+    <#
+    .SYNOPSIS
+        -Mode Status -CounterSetCommands: prints the servers of the configuration with their role, then the blocks to paste in Windows PowerShell, run as administrator, on each
+        Exchange server: Create (one per role present), Check, and the two steps of Remove. It creates nothing, changes nothing and contacts no server: no remote call, no
+        share, no file of a server, nothing is written. The role is the one of the configuration or of -Mode Discover; a server without one is a Mailbox server.
+        Returns Servers, Mailbox, Edge, Roles (the roles printed) and Blocks (the objects of Get-ExlCounterSetBlock).
+    #>
+    param([Parameter(Mandatory)]$Settings)
+    $servers = @($Settings.Servers)
+    $dot = [char]0x00B7
+    $roleOf = { param($Server) if ([string]$Server.Role -eq 'Edge') { 'Edge' } else { 'Mailbox' } }
+    $where = @{ Configuration = 'set in the configuration'; Discover = 'found by -Mode Discover' }
+    Write-ExlStep 1 2 'Servers concerned' -Icon Server
+    if (-not $servers.Count) { Write-ExlItem Warn 'There is no server in the configuration: nothing to prepare.' }
+    foreach ($server in $servers) {
+        $role = & $roleOf $server
+        $origin = if ($where.ContainsKey([string]$server.RoleOrigin)) { $where[[string]$server.RoleOrigin] } else { 'role not set: taken as Mailbox' }
+        Write-ExlItem Info ("{0}: {1} server ({2})" -f (ConvertTo-ExlSafeText ([string]$server.Name)), $role, $origin) -Icon Server
+    }
+    $mailbox = @($servers | Where-Object { (& $roleOf $_) -eq 'Mailbox' })
+    $edge = @($servers | Where-Object { (& $roleOf $_) -eq 'Edge' })
+    if (@($mailbox | Where-Object { $_.RoleOrigin -notin 'Configuration', 'Discover' }).Count) {
+        Write-ExlItem Info "An Edge Transport server whose role is not set would be given the Mailbox block: set Role = 'Edge' in the Servers block, or run -Mode Discover, first."
+    }
+    Write-ExlStep 2 2 'Blocks to paste on each server (this command creates nothing and contacts no server)' -Icon File
+    Write-ExlItem Info 'On each Exchange server itself: open Windows PowerShell as administrator, paste one block at a time, read what it prints.'
+    Write-ExlItem Info 'Create never changes a set that exists. Check changes nothing. Remove has two steps: the second one deletes the folder of the runs, on purpose.'
+    Write-ExlItem Warn ("The folder {0} belongs to the set: the data manager of Windows deletes any folder in it and follows links out of it. Never put anything else there." -f ('%SystemRoot%\' + [ExchangeLogReport.CounterSetNames]::RootRelative))
+    $names = { param($List) (@($List | ForEach-Object { ConvertTo-ExlSafeText ([string]$_.Name) }) -join ', ') }
+    $printed = [Collections.Generic.List[object]]::new()
+    $show = {
+        param([string]$Title, [string]$Text)
+        Write-Host ''
+        Write-ExlItem Info $Title -Icon File
+        Write-Host ''
+        foreach ($line in ($Text.TrimEnd("`n") -split "`n")) { Write-Host $line }
+    }
+    foreach ($group in @(@{ Role = 'Mailbox'; List = $mailbox }, @{ Role = 'Edge'; List = $edge })) {
+        if (-not $group.List.Count) { continue }
+        $block = Get-ExlCounterSetBlock -Role $group.Role
+        $printed.Add($block)
+        & $show ("Create {0} {1} servers: {2} ({3} counter paths)" -f $dot, $group.Role, (& $names $group.List), $block.PathCount) $block.Create
+    }
+    $any = if ($printed.Count) { $printed[0] } else { Get-ExlCounterSetBlock -Role Mailbox }
+    & $show ("Check {0} every server" -f $dot) $any.Check
+    & $show ("Remove, step 1 {0} stops and deletes the set; its folders stay" -f $dot) $any.RemoveSet
+    & $show ("Remove, step 2 {0} only when the set is gone: deletes the folder of the runs" -f $dot) $any.RemoveFolders
+    Write-ExlLog 'INFO' ("Counter set blocks printed: {0} Mailbox and {1} Edge server(s); nothing created, no server contacted." -f $mailbox.Count, $edge.Count)
+    return [pscustomobject]@{ Servers = $servers.Count; Mailbox = $mailbox.Count; Edge = $edge.Count; Roles = @($printed | ForEach-Object Role); Blocks = $printed.ToArray() }
+}
+
 function Invoke-ExlCollection {
     <#
     .SYNOPSIS
@@ -2727,7 +3798,7 @@ function Invoke-ExlCollection {
     $collector = New-ExlCollector -Store $Store -Settings $Settings -RunId $RunId
     $identityLog = { foreach ($l in $collector.TakeMessages()) { $level, $text = $l.Split('|', 2); Write-ExlLog $level $text } }
     $since = [DateTime]::UtcNow.AddDays(-$Settings.Collection.BackfillDays)
-    $totals = [ordered]@{ Files = 0L; Bytes = 0L; Lines = 0L; Kept = 0L; Noise = 0L; Stored = 0L; Errors = 0L; Recovered = 0L; Seconds = 0.0; Threads = 0; Statistics = $null; Unreachable = [Collections.Generic.List[string]]::new(); Stale = [Collections.Generic.List[string]]::new(); Warnings = [Collections.Generic.List[string]]::new(); NoiseReasons = @{} }
+    $totals = [ordered]@{ Files = 0L; Bytes = 0L; Lines = 0L; Kept = 0L; Noise = 0L; Stored = 0L; Errors = 0L; Recovered = 0L; Seconds = 0.0; Threads = 0; Statistics = $null; Unreachable = [Collections.Generic.List[string]]::new(); Unanswered = [Collections.Generic.List[string]]::new(); Stale = [Collections.Generic.List[string]]::new(); Warnings = [Collections.Generic.List[string]]::new(); NoiseReasons = @{} }
     $clock = [Diagnostics.Stopwatch]::StartNew()
 
     # ---- plan: the folders of every server, listed in parallel ------------------------------------------------
@@ -2748,6 +3819,10 @@ function Invoke-ExlCollection {
     $collector.Plan($jobs.ToArray(), $since)
     $listedFiles = 0; $filesToRead = 0
     foreach ($job in $jobs) { $listedFiles += $job.Total; $filesToRead += $job.Files.Count }
+    # A server none of whose log folders was found did not answer in this run: the counters and the sizes of that server are not asked for.
+    $found = @{}
+    foreach ($job in $jobs) { if ($job.FolderFound) { $found[[string]$job.Server] = $true } elseif (-not $found.ContainsKey([string]$job.Server)) { $found[[string]$job.Server] = $false } }
+    foreach ($name in $found.Keys) { if (-not $found[$name]) { $totals.Unanswered.Add($name) } }
     Write-ExlLog 'INFO' ("Listing: {0} folder(s), {1} file(s), {2} to read, in {3:0.0} s" -f $jobs.Count, $listedFiles, $filesToRead, $watch.Elapsed.TotalSeconds)
     Write-Progress -Id 1 -Activity 'Reading the new log lines' -Completed
     # The SIDs stored as logged that the logs name: the next part of the evidence scan of the lines collected while no evidence was gathered (only
@@ -2758,6 +3833,10 @@ function Invoke-ExlCollection {
     Write-ExlTableRow -Header
     $staleOf = @{}
     $toRead = [Collections.Generic.List[ExchangeLogReport.SourceJob]]::new()
+    # The servers read for both functions whose client access logs are missing or stale: one line of advice for each, at the end of the listing.
+    $webOf = @{}
+    foreach ($row in $script:SourceCatalogue) { foreach ($kind in $row.Kinds) { $webOf[$kind] = $row.Function -eq 'ClientAccess' } }
+    $clientTrouble = [Collections.Generic.List[object]]::new()
     foreach ($job in $jobs) {
         $server = $sourceOf[$job.Index].Server; $source = $sourceOf[$job.Index].Source
         if (-not $job.FolderFound) {
@@ -2771,11 +3850,15 @@ function Invoke-ExlCollection {
             }
             Write-ExlTableRow -Status Fail -Server $server.Name -Source $source.Label -Files '-' -Read '-' -Lines 0 -Kept 0 -Noise '-' -Duration 'not found' -Rate ''
             $totals.Unreachable.Add("$($server.Name) $($source.Label): $($source.Folder)")
+            if ($webOf[$source.Kind] -and $clientTrouble -notcontains $server) { $clientTrouble.Add($server) }
             continue
         }
         if ($job.ListError) { Write-ExlLog 'WARN' "$($server.Name) $($source.Label): $($source.Folder) could not be listed completely: $($job.ListError)" }
         $stale = Test-ExlStaleSource -Source $source -Plan ([pscustomobject]@{ Total = $job.Total; Newest = $job.Newest }) -Settings $Settings
-        if ($stale) { $staleOf[$job.Index] = $stale; $totals.Stale.Add("$($server.Name) $($source.Label): $stale ($($source.Folder))") }
+        if ($stale) {
+            $staleOf[$job.Index] = $stale; $totals.Stale.Add("$($server.Name) $($source.Label): $stale ($($source.Folder))")
+            if ($webOf[$source.Kind] -and $clientTrouble -notcontains $server) { $clientTrouble.Add($server) }
+        }
         if (-not $job.Files.Count) {
             if ($stale) { Write-ExlTableRow -Status Warn -Server $server.Name -Source $source.Label -Files "0/$($job.Total)" -Read '-' -Lines 0 -Kept 0 -Noise '-' -Duration 'stale' -Rate '' }
             elseif ($job.Total) { Write-ExlTableRow -Status Skip -Server $server.Name -Source $source.Label -Files "0/$($job.Total)" -Read '-' -Lines 0 -Kept 0 -Noise '-' -Duration 'up to date' -Rate '' }
@@ -2783,6 +3866,11 @@ function Invoke-ExlCollection {
             continue
         }
         $toRead.Add($job)
+    }
+    foreach ($server in $clientTrouble) {
+        if (@(Get-ExlServerFunction $server).Count -ge $script:ServerFunctions.Count -and -not ($server.PSObject.Properties['Decommission'] -and $server.Decommission)) {
+            Write-ExlItem Info ("If {0} does not serve clients, set Functions = @('Transport') for it in Servers: it is then no longer read for client access, and these warnings stop." -f (ConvertTo-ExlSafeText ([string]$server.Name)))
+        }
     }
 
     # ---- read: one row per source as soon as its last file is saved -------------------------------------------------
@@ -2852,6 +3940,193 @@ function Invoke-ExlCollection {
     if ($identityText) { Write-ExlLog 'INFO' $identityText }
     $totals.Seconds = $clock.Elapsed.TotalSeconds
     return [pscustomobject]$totals
+}
+
+function Select-ExlAnsweringServer {
+    <#
+    .SYNOPSIS
+        The servers whose sizes and counters are read after the logs of this run. A server none of whose log folders was found in the run (the Unanswered list of
+        Invoke-ExlCollection) is left out when its sizes or its counters are on, and one line says so: asking its share again would only wait for the timeouts a second and a
+        third time. A server with no log folder in this run (read for its counters alone) is kept, and so is every server of a run that has no such list. No server is contacted here.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Settings, [object[]]$Servers, $Collection)
+    if (-not $Servers) { $Servers = $Settings.Servers }
+    $silent = @(if ($Collection -and $Collection.PSObject.Properties['Unanswered']) { $Collection.Unanswered })
+    if (-not $silent.Count) { return @($Servers) }
+    $kept = [Collections.Generic.List[object]]::new(); $left = [Collections.Generic.List[string]]::new()
+    foreach ($server in $Servers) {
+        if ([string]$server.Name -notin $silent) { $kept.Add($server); continue }
+        $on = Get-ExlServerSource -Server $server -Settings $Settings
+        if ($on.PerformanceCounters -or $on.QueueDatabaseSize -or $on.DatabaseSize) { $left.Add((ConvertTo-ExlSafeText ([string]$server.Name))) } else { $kept.Add($server) }
+    }
+    if ($left.Count) { Write-ExlItem Info ("Sizes and performance counters: not asked for on {0}, none of its log folders answered in this run." -f ($left -join ', ')) -Icon Server }
+    return $kept.ToArray()
+}
+
+function Invoke-ExlSizeCollection {
+    <#
+    .SYNOPSIS
+        Reads the size of mail.que on each server and the free space of its volume (Sources.QueueDatabaseSize) and stores them under the hour of the run.
+        Each server is asked once, through its administrative share: the size is the one of the directory entry of the file, which is never opened, and the space
+        is the one of the volume of its folder. The folder is the one -Mode Discover recorded; its path is checked again here by the same function.
+        A failure is one warning for the server and never changes the exit code. With the switch off nothing is queried. Returns Queue (servers read) and Warnings.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings, [object[]]$Servers, [long]$NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+    $result = [pscustomobject]@{ Queue = 0; Databases = 0; Warnings = 0 }
+    if (-not $Servers) { $Servers = $Settings.Servers }
+    $wanted = @{}
+    foreach ($server in $Servers) { $wanted[[string]$server.Name] = Get-ExlServerSource -Server $server -Settings $Settings }
+    if (-not @($wanted.Values | Where-Object { $_.QueueDatabaseSize -or $_.DatabaseSize }).Count) { return $result }
+    $collector = 'ExchangeLogReport.SizeCollector' -as [type]
+    if (-not $collector) { Write-ExlLog 'DEBUG' 'Sizes: this engine does not read them.'; return $result }
+    $requests = [Collections.Generic.List[ExchangeLogReport.SizeRequest]]::new()
+    foreach ($server in $Servers) {
+        $sources = $wanted[[string]$server.Name]
+        if (-not $sources.QueueDatabaseSize -and -not $sources.DatabaseSize) { continue }
+        $request = [ExchangeLogReport.SizeRequest]::new()
+        $request.Server = [string]$server.Name
+        $request.QueueDatabasePath = if ($server.PSObject.Properties['QueueDatabasePath']) { [string]$server.QueueDatabasePath } else { '' }
+        $request.Queue = [bool]$sources.QueueDatabaseSize
+        $request.DatabaseSizes = [bool]$sources.DatabaseSize -and -not (Test-ExlEdgeServer $server)
+        if ($request.DatabaseSizes -and $server.PSObject.Properties['Databases']) {
+            $request.Databases = [ExchangeLogReport.SizeDatabase[]]@(foreach ($d in @($server.Databases)) { $o = [ExchangeLogReport.SizeDatabase]::new(); $o.Name = [string]$d.Name; $o.Edb = [string]$d.Edb; $o.Logs = [string]$d.Logs; $o })
+        }
+        $requests.Add($request)
+    }
+    $run = $collector::Collect($Store, $requests.ToArray(), $NowMs)
+    foreach ($line in $run.Messages) {
+        $message = Split-ExlEngineMessage $line
+        if ($message.Level -eq 'WARN') { $result.Warnings++; Write-ExlItem Warn $message.Text } else { Write-ExlItem Info $message.Text }
+    }
+    $result.Queue = [int]$run.QueueServers
+    $result.Databases = [int]$run.Databases
+    if ($result.Queue) { Write-ExlItem Ok ("Size of mail.que read on {0} of {1}" -f (Format-ExlCount $result.Queue 'server'), (Format-ExlCount $run.Asked 'server')) -Icon Database }
+    if ($result.Databases) { Write-ExlItem Ok ("Size of {0} read on {1}" -f (Format-ExlCount $result.Databases 'database'), (Format-ExlCount $run.DatabaseServers 'server')) -Icon Database }
+    return $result
+}
+
+function Save-ExlServerProfile {
+    <#
+    .SYNOPSIS
+        Records in the database what each server is read for: its role and its functions (the ones the collection reads, see Get-ExlServerFunction), one row per server and change,
+        so that the reports and the portal read them there and never in the configuration. A server whose latest row already says the same adds nothing. A failure is one warning for
+        the server and never changes the exit code. Returns the names of the servers that got a row.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings, [object[]]$Servers, [long]$NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+    $added = [Collections.Generic.List[string]]::new()
+    if (-not $Servers) { $Servers = $Settings.Servers }
+    if (-not $Store.PSObject.Methods['SaveServerProfile']) { return , $added.ToArray() }
+    foreach ($server in $Servers) {
+        $role = if (Test-ExlEdgeServer $server) { 'Edge' } else { 'Mailbox' }
+        $functions = @(Get-ExlServerFunction $server) -join ','
+        try {
+            if ($Store.SaveServerProfile([string]$server.Name, $role, $functions, $NowMs)) {
+                $added.Add([string]$server.Name)
+                Write-ExlLog 'INFO' ("Server profile {0}: {1}, {2}" -f $server.Name, $role, $functions)
+            }
+        }
+        catch { Write-ExlItem Warn ("The profile of {0} could not be recorded: {1}" -f (ConvertTo-ExlSafeText ([string]$server.Name)), $_.Exception.Message) }
+    }
+    return , $added.ToArray()
+}
+
+function Get-ExlNewestWrite {
+    <# The time of the newest file that matches a source (UTC), looked for in the folder only by its directory entries: no file is opened. Stops at the first file written since the limit. $null: no folder or no file. #>
+    param([Parameter(Mandatory)]$Source, [datetime]$Since = [datetime]::MaxValue)
+    if (-not [IO.Directory]::Exists([string]$Source.Folder)) { return $null }
+    $options = [IO.EnumerationOptions]::new()
+    $options.RecurseSubdirectories = [bool]$Source.Recurse
+    $options.IgnoreInaccessible = $true
+    $options.MatchCasing = [IO.MatchCasing]::CaseInsensitive
+    $newest = $null
+    try {
+        foreach ($file in [IO.DirectoryInfo]::new([string]$Source.Folder).EnumerateFiles([string]$Source.Filter, $options)) {
+            $written = $file.LastWriteTimeUtc
+            if ($null -eq $newest -or $written -gt $newest) { $newest = $written; if ($newest -ge $Since) { break } }
+        }
+    }
+    catch { return $null }
+    return $newest
+}
+
+function Format-ExlFunctionFinding {
+    <# The sentence for a server whose declaration and logs disagree: Findings are (Label, Ms) pairs of the sources it is not read for, written lately. #>
+    param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)][object[]]$Findings, [Parameter(Mandatory)]$Settings)
+    $functions = @(Get-ExlServerFunction $Server)
+    $skipped = if ('Transport' -in $functions) { 'ClientAccess' } else { 'Transport' }
+    $labels = @($Findings | ForEach-Object { ConvertTo-ExlSafeText ([string]$_.Label) })
+    $newest = ($Findings | Measure-Object -Property Ms -Maximum).Maximum
+    return ("{0} is set to {1} only but its {2} {3} written on {4}: its {5} is not read. Change Functions if {6}." -f
+        (ConvertTo-ExlSafeText ([string]$Server.Name)), ($functions -join ' and '), ($labels -join ', '), $(if ($labels.Count -gt 1) { 'logs were' } else { 'log was' }),
+        (Format-ExlLocalTime ([long]$newest) $Settings.Zone 'yyyy-MM-dd HH:mm'), $(if ($skipped -eq 'ClientAccess') { 'client access' } else { 'mail flow' }),
+        $(if ($skipped -eq 'ClientAccess') { 'clients use it' } else { 'it handles mail' }))
+}
+
+function Read-ExlFunctionCheck {
+    <# What the daily checks stored, by lower-case server name: Day (UTC milliseconds) and Findings ((Label, Ms) pairs; none when the logs agree with the declaration). #>
+    param([Parameter(Mandatory)]$Store)
+    $state = @{}
+    foreach ($row in $Store.Query("SELECT key, value FROM metadata WHERE key LIKE 'functions_check:%'", $null).Rows) {
+        $name = ([string]$row[0]).Substring('functions_check:'.Length)
+        $day = 0L
+        $bar = ([string]$row[1]).IndexOf('|')
+        if ($bar -lt 1 -or -not [long]::TryParse(([string]$row[1]).Substring(0, $bar), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$day)) { continue }
+        $findings = @(foreach ($part in ([string]$row[1]).Substring($bar + 1).Split(';', [StringSplitOptions]::RemoveEmptyEntries)) {
+                $cut = $part.LastIndexOf('=')
+                $ms = 0L
+                if ($cut -gt 0 -and [long]::TryParse($part.Substring($cut + 1), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$ms)) { [pscustomobject]@{ Label = $part.Substring(0, $cut); Ms = $ms } }
+            })
+        $state[$name] = [pscustomobject]@{ Day = $day; Findings = $findings }
+    }
+    return $state
+}
+
+function Invoke-ExlFunctionCheck {
+    <#
+    .SYNOPSIS
+        Once a day for each server that is read for one function only: looks at the directory entries of the sources it skipped because of that (one listing for each; no file is
+        opened) and, when one of them was written in the last 24 hours, says so on the screen and in the log and keeps it for -Mode Status. The operator's declaration wins: nothing
+        is read because of what is found, and the exit code never changes. A server that is read for both functions has nothing to check; a finding that no longer applies is cleared.
+        The day is kept in the database: a second collection the same day looks at nothing. Returns Checked (servers looked at) and Findings (servers with a disagreement).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings, [object[]]$Servers, [long]$NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+    $result = [pscustomobject]@{ Checked = 0; Findings = 0 }
+    if (-not $Store.PSObject.Methods['SaveFunctionsCheck']) { return $result }
+    if (-not $Servers) { $Servers = $Settings.Servers }
+    $day = $NowMs - ($NowMs % 86400000L)
+    $since = [DateTimeOffset]::FromUnixTimeMilliseconds($NowMs - 86400000L).UtcDateTime
+    $stored = Read-ExlFunctionCheck -Store $Store
+    foreach ($server in $Servers) {
+        $name = [string]$server.Name
+        $key = $name.ToLowerInvariant()
+        $before = if ($stored.ContainsKey($key)) { $stored[$key] } else { $null }
+        if ((Test-ExlEdgeServer $server) -or @(Get-ExlServerFunction $server).Count -ge $script:ServerFunctions.Count) {
+            if ($before -and $before.Findings.Count) { $Store.SaveFunctionsCheck($name, $day, '') }
+            continue
+        }
+        if ($before -and $before.Day -eq $day) { continue }
+        try {
+            $planned = @(Get-ExlSources $server $Settings | ForEach-Object { '{0}|{1}' -f $_.Kind, $_.Folder })
+            $found = [Collections.Generic.List[object]]::new()
+            foreach ($source in @(Get-ExlSources $server $Settings -AllFunctions)) {
+                if (('{0}|{1}' -f $source.Kind, $source.Folder) -in $planned -or ($source.PSObject.Properties['Conditional'] -and $source.Conditional)) { continue }
+                $newest = Get-ExlNewestWrite -Source $source -Since $since
+                if ($newest -and $newest -ge $since) { $found.Add([pscustomobject]@{ Label = ([string]$source.Label -replace '[;=|]', ' '); Ms = [DateTimeOffset]::new($newest, [TimeSpan]::Zero).ToUnixTimeMilliseconds() }) }
+            }
+            $Store.SaveFunctionsCheck($name, $day, (@($found | ForEach-Object { '{0}={1}' -f $_.Label, $_.Ms }) -join ';'))
+            $result.Checked++
+            if ($found.Count) {
+                $result.Findings++
+                Write-ExlItem Warn (Format-ExlFunctionFinding -Server $server -Findings $found.ToArray() -Settings $Settings)
+            }
+        }
+        catch { Write-ExlLog 'WARN' ("{0}: the logs of the functions it is not read for could not be looked at: {1}" -f $name, $_.Exception.Message) }
+    }
+    return $result
 }
 
 #endregion
@@ -2956,6 +4231,179 @@ function New-ExlReport {
     return $result
 }
 
+function Get-ExlExtValue {
+    <# One value of the description of a report (ext) by the names that lead to it; $null when a step is missing or is not a map. #>
+    param([AllowNull()]$Object, [Parameter(Mandatory)][string[]]$Path)
+    foreach ($name in $Path) {
+        if ($Object -isnot [Collections.IDictionary]) { return $null }
+        $next = $null; $found = $false
+        foreach ($key in @($Object.Keys)) { if ($key -ceq $name) { $next = $Object[$key]; $found = $true; break } }
+        if (-not $found) { return $null }
+        $Object = $next
+    }
+    return $Object
+}
+
+function Format-ExlSpan {
+    <# A length of time given in milliseconds, in whole minutes when it is one ("5 min"), as Format-ExlDuration says it otherwise. #>
+    param([Parameter(Mandatory)][long]$Milliseconds)
+    if ($Milliseconds -gt 0 -and $Milliseconds % 60000 -eq 0 -and $Milliseconds -lt 3600000) { return '{0} min' -f ($Milliseconds / 60000).ToString([Globalization.CultureInfo]::InvariantCulture) }
+    return Format-ExlDuration ($Milliseconds / 1000.0)
+}
+
+function Get-ExlReportSummaryValue {
+    <#
+        The rows of the summary box of a report that say what it found, one group per view, as Write-ExlSummary takes them (label -> @(Icon, Text, more lines...)):
+        Servers, Mail flow, Client access, Usage (an Edge report has Mail flow only here: its Health figures are in the Health view) and, only when Report.DecommissionServers lists servers, Decommission. They are the figures of the
+        report itself (its counts, its servers and the description of its views); a figure that the report does not hold is left out, and so is a view
+        whose figures are not there.
+    #>
+    param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][ValidateSet('Usage', 'Detailed')][string]$ReportType, [AllowNull()][string[]]$DecommissionServers)
+    $dot = [char]0x00B7
+    $counts = if ($Report.PSObject.Properties['Counts'] -and $Report.Counts) { $Report.Counts } else { @{} }
+    $ext = if ($Report.PSObject.Properties['Ext']) { $Report.Ext }
+    $serverRows = if ($Report.PSObject.Properties['ServerRows'] -and $Report.ServerRows) { $Report.ServerRows } else { @() }
+    $serverColumns = @(if ($Report.PSObject.Properties['Schema'] -and $Report.Schema -and $Report.Schema.ContainsKey('servers')) { $Report.Schema['servers'] | ForEach-Object { $_.Name } })
+    $number = { param([string]$Name) if ($counts.ContainsKey($Name)) { [long]$counts[$Name] } }
+    # The total of a column of the servers dataset: the figure of the header tile of the page, which sums the same column.
+    $total = {
+        param([string]$Column)
+        $at = [array]::IndexOf($serverColumns, $Column)
+        if ($at -lt 0) { return }
+        $sum = 0L
+        foreach ($row in $serverRows) { if ($null -ne $row[$at]) { $sum += [long]$row[$at] } }
+        $sum
+    }
+    # An Edge report is one whose servers are all Edge Transport servers; a report of both roles also has SMTP destinations and is not one.
+    $edge = if ($Report.PSObject.Properties['Edge']) { [bool]$Report.Edge } else { $counts.ContainsKey('smtpdestinations') }
+    $rows = [ordered]@{}
+    $put = { param([string]$Label, [string]$Icon, $Lines) $lines = @($Lines | Where-Object { $_ }); if ($lines.Count) { $rows[$Label] = @($Icon) + $lines } }
+
+    # Servers: how many, and how many of them have real usage.
+    $really = $null
+    $verdict = [array]::IndexOf($serverColumns, 'Verdict')
+    # The Edge Transport servers of a report of both roles have no usage to judge: they are counted apart.
+    $edgeNames = @(if ($Report.PSObject.Properties['EdgeServers'] -and $Report.EdgeServers -and -not $edge) { $Report.EdgeServers | ForEach-Object { ([string]$_).ToLowerInvariant() } })
+    if (-not $edge -and $verdict -ge 0 -and $serverRows.Count) { $really = @($serverRows | Where-Object { $_[$verdict] -ne 'No real usage' -and ([string]$_[0]).ToLowerInvariant() -notin $edgeNames }).Count }
+    & $put 'Servers' 'Server' @("{0} in the report{1}{2}" -f (Format-ExlNumber (& $number 'servers')), $(if ($edge) { " $dot Edge Transport" } elseif ($null -ne $really) { " $dot $(Format-ExlNumber $really) really used" } else { '' }), $(if ($edgeNames.Count) { " $dot $(Format-ExlNumber $edgeNames.Count) Edge Transport" } else { '' }))
+
+    # Mail flow.
+    $messageParts = @()
+    if ($counts.ContainsKey('messages')) {
+        $refused = if ($counts.ContainsKey('messagesRefusedSmtp')) { [long]$counts['messagesRefusedSmtp'] } else { 0L }
+        $messageParts = @((Format-ExlCount ($counts['messages'] - $refused) 'message')) + @(if ($refused) { "$(Format-ExlNumber $refused) refused during SMTP" }) + @(Format-ExlCount (& $number 'smtp') 'SMTP transaction')
+    }
+    $mailLines = [Collections.Generic.List[string]]::new()
+    if ($edge) {
+        $mailLines.Add(("{0} SMTP client(s) {1} {2} SMTP destination(s)" -f (Format-ExlNumber (& $number 'smtpclients')), $dot, (Format-ExlNumber (& $number 'smtpdestinations'))))
+        if ($messageParts.Count) { $mailLines.Add(($messageParts -join " $dot ")) }
+    }
+    else {
+        if ($messageParts.Count) { $mailLines.Add(($messageParts -join " $dot ") + $(if ($counts.ContainsKey('smtpclients')) { ' from ' + (Format-ExlCount $counts['smtpclients'] 'SMTP client') } else { '' })) }
+        elseif ($null -ne ($messages = & $total 'Messages')) { $mailLines.Add((Format-ExlCount $messages 'message')) }
+    }
+    $mail = Get-ExlExtValue $ext 'views', 'mail'
+    if ($null -ne $mail -and (Get-ExlExtValue $mail 'available') -eq $true) {
+        $tiles = Get-ExlExtValue $mail 'tiles'
+        $late = Get-ExlExtValue $tiles 'late'; $unresolved = Get-ExlExtValue $tiles 'unresolved'; $deferred = Get-ExlExtValue $tiles 'deferred'
+        $pressure = Get-ExlExtValue $tiles 'backPressure'; $queue = Get-ExlExtValue $tiles 'highestQueue'
+        if ($edge) {
+            # The perimeter: what came in from the Internet, what went out, what the filters and connectors refused.
+            $perimeter = @()
+            foreach ($tile in @(@('received', 'received from the Internet'), @('sent', 'sent to the Internet'), @('refused', 'refused during SMTP'))) {
+                $figure = Get-ExlExtValue $tiles $tile[0]
+                if ($null -ne $figure -and (Get-ExlExtValue $figure 'available') -ne $false) { $perimeter += '{0} {1}' -f (Format-ExlNumber (Get-ExlExtValue $figure 'count')), $tile[1] }
+            }
+            if ($perimeter.Count) { $mailLines.Add(($perimeter -join " $dot ")) }
+        }
+        $problems = @()
+        if ($null -ne $late -and (Get-ExlExtValue $late 'available') -ne $false) { $problems += '{0} slower than {1}' -f (Format-ExlNumber (Get-ExlExtValue $late 'count')), (Format-ExlSpan ([long](Get-ExlExtValue $mail 'lateMs'))) }
+        if ($null -ne $unresolved -and (Get-ExlExtValue $unresolved 'available') -ne $false) { $problems += '{0} refused, not delivered or pending' -f (Format-ExlNumber (Get-ExlExtValue $unresolved 'count')) }
+        if ($null -ne $deferred -and (Get-ExlExtValue $deferred 'available') -ne $false) { $problems += Format-ExlCount (Get-ExlExtValue $deferred 'count') 'deferral' }
+        if ($problems.Count) { $mailLines.Add(($problems -join " $dot ")) }
+        $queues = @()
+        if ($null -ne $pressure -and (Get-ExlExtValue $pressure 'available') -ne $false) {
+            $episodes = [long](Get-ExlExtValue $pressure 'episodes')
+            if ($episodes -gt 0) {
+                $servers = [long](Get-ExlExtValue $pressure 'servers')
+                $queues += 'back pressure {0} ({1}, {2})' -f (Format-ExlSpan ([long](Get-ExlExtValue $pressure 'ms'))), $(if ($servers -gt 1) { Format-ExlCount $servers 'server' } else { [string](Get-ExlExtValue $pressure 'server') }), $(if ((Get-ExlExtValue $pressure 'source') -eq 'estimate') { 'estimate' } else { 'measured' })
+            }
+            else { $queues += 'no back pressure' }
+        }
+        if ($queue) { $queues += 'highest queue {0} ({1})' -f (Format-ExlNumber (Get-ExlExtValue $queue 'value')), [string](Get-ExlExtValue $queue 'server') }
+        if ($queues.Count) { $mailLines.Add(($queues -join " $dot ")) }
+    }
+    & $put 'Mail flow' 'Mail' $mailLines
+
+    if (-not $edge) {
+        # Client access.
+        $clientLines = [Collections.Generic.List[string]]::new()
+        $client = Get-ExlExtValue $ext 'views', 'client'
+        $clientTiles = if ($null -ne $client -and (Get-ExlExtValue $client 'available') -eq $true) { Get-ExlExtValue $client 'tiles' }
+        $requests = & $total 'Requests'
+        if ($null -eq $requests -and $clientTiles) { $requests = Get-ExlExtValue $clientTiles 'requests' }
+        $first = @()
+        if ($null -ne $requests) { $first += Format-ExlCount $requests 'request' }
+        if ($counts.ContainsKey('users')) { $first += '{0} real user(s)' -f (Format-ExlNumber $counts['users']) }
+        if ($first.Count) { $clientLines.Add(($first -join " $dot ")) }
+        $sessions = $null
+        if ($clientTiles) { $sessions = @((Get-ExlExtValue $clientTiles 'sessions'), (Get-ExlExtValue $clientTiles 'sessionsWithFailures'), (Get-ExlExtValue $clientTiles 'slowSessions')) }
+        elseif ($counts.ContainsKey('sessions')) { $sessions = @($counts['sessions'], (& $number 'sessionsWithFailures'), $null) }
+        if ($sessions) {
+            $text = '{0} client session(s) {1} {2} with failures' -f (Format-ExlNumber $sessions[0]), $dot, (Format-ExlNumber $sessions[1])
+            if ($null -ne $sessions[2]) { $text += ' {0} {1} slow' -f $dot, (Format-ExlNumber $sessions[2]) }
+            $clientLines.Add($text)
+        }
+        if ($counts.ContainsKey('issues')) { $clientLines.Add(('{0} failed or slow request(s) kept' -f (Format-ExlNumber $counts['issues']))) }
+        & $put 'Client access' 'People' $clientLines
+
+        # Usage.
+        $usageLines = [Collections.Generic.List[string]]::new()
+        $usage = Get-ExlExtValue $ext 'views', 'usage'
+        if ($null -ne $usage -and (Get-ExlExtValue $usage 'available') -eq $true) {
+            $authentication = Get-ExlExtValue $usage 'authentication'
+            if ([long](Get-ExlExtValue $authentication 'recorded') -gt 0) {
+                $usageLines.Add(('{0} of {1} user(s) on legacy authentication (Basic {2} {5} NTLM or Negotiate {3} {5} Kerberos {4})' -f (Format-ExlNumber (Get-ExlExtValue $authentication 'legacy')), (Format-ExlNumber (Get-ExlExtValue $usage 'users')),
+                    (Format-ExlNumber (Get-ExlExtValue $authentication 'basic')), (Format-ExlNumber (Get-ExlExtValue $authentication 'ntlm')), (Format-ExlNumber (Get-ExlExtValue $authentication 'kerberos')), $dot))
+            }
+            else { $usageLines.Add('no authentication type recorded in this period') }
+            $old = Get-ExlExtValue $usage 'old'
+            if ([long](Get-ExlExtValue $old 'users') -gt 0) {
+                $names = Get-ExlExtValue $old 'protocols'
+                $usageLines.Add(('{0} user(s) on old protocols ({1})' -f (Format-ExlNumber (Get-ExlExtValue $old 'users')), $(if ($names -is [Collections.IDictionary]) { (@($names.Keys) | Sort-Object) -join ', ' })))
+            }
+        }
+        & $put 'Usage' 'Chart' $usageLines
+    }
+
+    # Servers to decommission: only when the configuration lists some.
+    $listed = @($DecommissionServers | Where-Object { $_ })
+    if ($listed.Count) {
+        $decommission = Get-ExlExtValue $ext 'decommission'
+        $lines = [Collections.Generic.List[string]]::new()
+        $judged = $null -ne $decommission -and (Get-ExlExtValue $decommission 'available') -eq $true
+        if ($judged) {
+            $servers = @(Get-ExlExtValue $decommission 'servers')
+            $ready = @($servers | Where-Object { (Get-ExlExtValue $_ 'state') -eq 'ready' }).Count
+            $lines.Add(('{0} server(s) listed {1} {2} ready to remove' -f (Format-ExlNumber $listed.Count), $dot, (Format-ExlNumber $ready)))
+            foreach ($server in $servers) {
+                $state = Get-ExlExtValue $server 'state'
+                $says = if ($state -eq 'ready') { 'ready' }
+                elseif ($state -eq 'notReady') { 'not ready: ' + ((@(Get-ExlExtValue $server 'used') | ForEach-Object { switch ($_) { 'clientAccess' { 'client access' } 'internet' { 'mail from the Internet' } 'organization' { 'mail from your organization' } default { 'SMTP' } } }) -join ' and ') + ' still used' }
+                elseif ((Get-ExlExtValue $server 'collected') -eq $false) { 'not proven: nothing collected from this server' }
+                else { 'not proven: the logs do not cover the period' }
+                $lines.Add(('{0}  {1}' -f (Get-ExlExtValue $server 'server'), $says))
+            }
+        }
+        else {
+            $reason = [string](Get-ExlExtValue $decommission 'reason')
+            $lines.Add(('{0} server(s) listed {1} not judged in this report{2}' -f (Format-ExlNumber $listed.Count), $dot, $(if ($reason) { ': ' + $reason.TrimEnd('.') } else { '' })))
+        }
+        & $put 'Decommission' 'Broom' $lines
+    }
+    return $rows
+}
+
 #endregion
 
 #region 8. Status and maintenance ------------------------------------------------------------------
@@ -2974,6 +4422,8 @@ function Get-ExlReportOption {
         MailStatisticsMaxDomains        = [int]$Settings.Report.MailStatistics.MaxDomains
         MailStatisticsTopAddresses      = [bool]$Settings.Report.MailStatistics.TopAddresses
         MessageExpiryMs                 = [long]$Settings.Collection.MessageExpiryHours * 3600000L
+        DecommissionServers             = [string[]]@($Settings.Report.DecommissionServers)
+        DatabaseLowFreeSpacePercent     = [int]$Settings.Report.DatabaseLowFreeSpacePercent
     }
     if ($Anonymised) {
         $options['Anonymise'] = $true
@@ -3029,35 +4479,76 @@ function Invoke-ExlReportRetention {
     if ($unmarked) { Write-ExlLog 'INFO' "Report.RetentionDays: $unmarked report folder(s) without the mark of this tool are never removed." }
 }
 
+function Test-ExlEdgeOnlyConfiguration {
+    <# Every configured server is an Edge Transport server: the views of its reports are Mail flow and Health. #>
+    param([Parameter(Mandatory)]$Settings)
+    $servers = @($Settings.Servers)
+    return $servers.Count -gt 0 -and @($servers | Where-Object { -not (Test-ExlEdgeServer $_) }).Count -eq 0
+}
+
 function Show-ExlStatus {
     <# Database content per server and source, and the noise set aside by the last collection. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings)
     $zone = $Settings.Zone; $K = $script:C; $dot = [char]0x00B7
+    $engineIdentity = [string][AppDomain]::CurrentDomain.GetData('ExchangeLogReport.EngineIdentity')
+    if ($engineIdentity) { Write-ExlItem Info "Engine: $engineIdentity" }
     $counts = $Store.Query("SELECT (SELECT COUNT(*) FROM access_usage), (SELECT COUNT(*) FROM access_event), (SELECT COUNT(*) FROM smtp_transaction), (SELECT COUNT(*) FROM message_event), (SELECT COUNT(DISTINCT message_id) FROM message_event), (SELECT COUNT(DISTINCT user) FROM access_usage)", $null).Rows[0]
     Write-ExlItem Info ('{0}  ({1})' -f $Store.FilePath, (Format-ExlBytes $Store.FileBytes)) -Icon Database
-    Write-ExlItem Info ('{0} {6} {1} {6} {2} kept {6} {3} {6} {4} ({5})' -f
-        (Format-ExlCount $counts[5] 'real user'), (Format-ExlCount $counts[0] 'daily usage row'), (Format-ExlCount $counts[1] 'failed request'), (Format-ExlCount $counts[2] 'SMTP transaction'), (Format-ExlCount $counts[3] 'tracking event'), (Format-ExlCount $counts[4] 'message'), $dot) -Icon Chart
+    # A configuration of Edge Transport servers only has no client access: the status says Mail flow and Health.
+    if (-not (Test-ExlEdgeOnlyConfiguration $Settings)) { Write-ExlItem Info ('Client access: {0} {3} {1} {3} {2} kept' -f (Format-ExlCount $counts[5] 'real user'), (Format-ExlCount $counts[0] 'daily usage row'), (Format-ExlCount $counts[1] 'failed request'), $dot) -Icon Chart }
+    Write-ExlItem Info ('Mail flow: {0} {3} {1} ({2})' -f (Format-ExlCount $counts[2] 'SMTP transaction'), (Format-ExlCount $counts[3] 'tracking event'), (Format-ExlCount $counts[4] 'message'), $dot) -Icon Chart
     $rows = $Store.Query("SELECT server, kind, COUNT(*), SUM(offset), SUM(lines), SUM(kept), SUM(noise), MIN(first_ms), MAX(last_ms), MAX(updated_ms) FROM source_file GROUP BY server, kind ORDER BY server, kind", $null).Rows
-    if (-not $rows.Count) { Write-ExlItem Warn 'Nothing has been collected yet. Run: .\Run-Collector.cmd -Mode Collect'; return }
+    if (-not $rows.Count) { Write-ExlItem Warn 'Nothing has been collected yet. Run: .\Run-Collector.cmd -Mode Collect'; Show-ExlFunctionStatus -Store $Store -Settings $Settings; return }
     Write-Host ''
     Write-Host ('      {0}{1}{2,-10} {3,-12} {4,7} {5,10} {6,13} {7,11} {8,6}  {9,-33} {10}{11}' -f $K.Dim, ('  ' + $script:IconPad), 'Server', 'Source', 'Files', 'Read', 'Lines', 'Kept', 'Noise', 'Data from - to', 'Last read', $K.Reset)
     $staleMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$Settings.Collection.StaleSourceHours * 3600000
     $stale = [Collections.Generic.List[string]]::new()
+    # The view of each kind of log: the logs of the client access servers are Client access, the others Mail flow.
+    $viewOf = @{}
+    foreach ($source in $script:SourceCatalogue) { foreach ($kind in $source.Kinds) { $viewOf[$kind] = $(if ($source.Function -eq 'ClientAccess') { 'Client access' } else { 'Mail flow' }) } }
+    $shown = [Collections.Generic.List[object]]::new()
+    # What each configured server is read for: a source of a function it is not read for is not applicable there, and one that its own Sources switch off is off: neither is ever stale.
+    $keyOfKind = @{}
+    foreach ($source in $script:SourceCatalogue) { foreach ($kind in $source.Kinds) { if (-not $keyOfKind.ContainsKey($kind)) { $keyOfKind[$kind] = [string]$source.Key } } }
+    $stateOf = @{}
+    foreach ($server in @($Settings.Servers)) {
+        $states = @{}
+        foreach ($entry in Get-ExlServerSourceState -Server $server -Settings $Settings) { $states[$entry.Key] = $entry }
+        $stateOf[([string]$server.Name).ToLowerInvariant()] = [pscustomobject]@{ States = $states; Words = ((@(Get-ExlServerFunction $server) -join ' and ') + ' only') }
+    }
     foreach ($r in $rows) {
         $noise = if ($r[4]) { '{0:0}%' -f (100.0 * $r[6] / $r[4]) } else { '-' }
         $range = if ($r[7]) { '{0} {1} {2}' -f (Format-ExlLocalTime $r[7] $zone 'yyyy-MM-dd HH:mm'), [char]0x2192, (Format-ExlLocalTime $r[8] $zone 'MM-dd HH:mm') } else { '-' }
         $last = if ($r[9]) { Format-ExlLocalTime $r[9] $zone 'yyyy-MM-dd HH:mm' } else { '-' }
-        $old = $Settings.Collection.StaleSourceHours -gt 0 -and [string]$r[1] -in $script:AlwaysActiveKinds -and $null -ne $r[8] -and [long]$r[8] -lt $staleMs
+        $note = $null
+        $mine = $stateOf[([string]$r[0]).ToLowerInvariant()]
+        if ($mine -and $keyOfKind.ContainsKey([string]$r[1]) -and $mine.States.ContainsKey($keyOfKind[[string]$r[1]])) {
+            $entry = $mine.States[$keyOfKind[[string]$r[1]]]
+            if (-not $entry.Applies) { $note = "not applicable ($($mine.Words))" }
+            elseif ($entry.Origin -eq 'Server' -and $entry.Row.Type -eq 'Switch' -and -not $entry.Value) { $note = 'off for this server' }
+        }
+        $old = -not $note -and $Settings.Collection.StaleSourceHours -gt 0 -and [string]$r[1] -in $script:AlwaysActiveKinds -and $null -ne $r[8] -and [long]$r[8] -lt $staleMs
         if ($old) { $stale.Add("$($r[0]) $($r[1])") }
-        $state = if ($old) { 'Warn' } else { 'Ok' }
-        Write-Host ('      {0}{1}{2}{3,-10} {4,-12} {5,7} {6,10} {7,13} {8,11} {9,6}  {10,-33} {11}' -f $(if ($old) { $K.Yellow } else { $K.Green }), (Get-ExlIcon $state), $K.Reset, (ConvertTo-ExlSafeText ([string]$r[0])), (ConvertTo-ExlSafeText ([string]$r[1])), (Format-ExlNumber $r[2]), (Format-ExlBytes ([double]$r[3])), (Format-ExlNumber $r[4]), (Format-ExlNumber $r[5]), $noise, $range, $last)
+        $state = if ($old) { 'Warn' } elseif ($note) { 'Skip' } else { 'Ok' }
+        $text = ('      {0}{1}{2}{3,-10} {4,-12} {5,7} {6,10} {7,13} {8,11} {9,6}  {10,-33} {11}' -f $(if ($old) { $K.Yellow } elseif ($note) { $K.Dim } else { $K.Green }), (Get-ExlIcon $state), $K.Reset, (ConvertTo-ExlSafeText ([string]$r[0])), (ConvertTo-ExlSafeText ([string]$r[1])), (Format-ExlNumber $r[2]), (Format-ExlBytes ([double]$r[3])), (Format-ExlNumber $r[4]), (Format-ExlNumber $r[5]), $noise, $range, $last)
+        if ($note) { $text += '  ' + $K.Dim + $note + $K.Reset }
         Write-ExlLog 'INFO' ("Status {0} {1}: {2} files, {3} lines, {4} kept, noise {5}, {6}" -f $r[0], $r[1], $r[2], $r[4], $r[5], $noise, $range)
+        $shown.Add([pscustomobject]@{ View = $(if ($viewOf.ContainsKey([string]$r[1])) { $viewOf[[string]$r[1]] } else { 'Other sources' }); Kind = [string]$r[1]; Text = $text })
+    }
+    foreach ($view in 'Mail flow', 'Client access', 'Other sources') {
+        $inView = @($shown | Where-Object View -EQ $view)
+        if (-not $inView.Count) { continue }
+        Write-Host ('      {0}{1}{2}  {3}{4}{2}' -f $K.Bold, $view, $K.Reset, $K.Dim, (ConvertTo-ExlSafeText (($inView | ForEach-Object Kind | Select-Object -Unique) -join ', ')))
+        foreach ($entry in $inView) { Write-Host $entry.Text }
     }
     if ($stale.Count) { Write-ExlItem Warn ("No log line newer than {0} h for {1}: the scheduled collection stopped, the logging stopped or the logs were moved (run -Mode Discover)." -f $Settings.Collection.StaleSourceHours, ($stale -join ', ')) }
     $configured = @($Settings.Servers | ForEach-Object Name)
     $collected = @($rows | ForEach-Object { [string]$_[0] } | Select-Object -Unique)
     foreach ($n in $configured) { if ($n -notin $collected) { Write-ExlItem Warn "$n is in the configuration but nothing has been collected from it yet." } }
+    $listed = @(if ($Settings.Report.Contains('DecommissionServers')) { $Settings.Report['DecommissionServers'] | Where-Object { $_ } })
+    if ($listed.Count) { Write-ExlItem Info ('To decommission (Report.DecommissionServers): {0}' -f ($listed -join ', ')) -Icon Broom }
+    Show-ExlFunctionStatus -Store $Store -Settings $Settings
     $last = $Store.Query("SELECT id, started_ms, status FROM run WHERE mode IN ('Collect','Report') AND files > 0 ORDER BY id DESC LIMIT 1", $null).Rows
     if ($last.Count) {
         $noise = $Store.Query("SELECT reason, SUM(lines) FROM noise WHERE run_id = @r GROUP BY reason ORDER BY 2 DESC LIMIT 12", @{ r = $last[0][0] }).Rows
@@ -3068,7 +4559,71 @@ function Show-ExlStatus {
         }
     }
     Show-ExlIdentityStatus -Store $Store -Settings $Settings
+    Show-ExlCounterStatus -Store $Store -Settings $Settings
     Show-ExlMailFlowStatus -Store $Store
+    Show-ExlSizeStatus -Store $Store -Settings $Settings
+    Show-ExlDatabaseStatus -Store $Store -Settings $Settings
+}
+
+function Show-ExlFunctionStatus {
+    <#
+        What each server is read for, when it is not both functions (Servers[].Functions), the sources the configuration sets for one server only (Servers[].Sources), and what the
+        daily check of the functions found: a server read for one function whose logs of the other were written lately. It reads what the collection stored; it checks nothing and
+        never changes the exit code.
+    #>
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings)
+    $checks = Read-ExlFunctionCheck -Store $Store
+    foreach ($server in @($Settings.Servers)) {
+        $name = ConvertTo-ExlSafeText ([string]$server.Name)
+        $functions = @(Get-ExlServerFunction $server)
+        if ($functions.Count -lt $script:ServerFunctions.Count -and -not (Test-ExlEdgeServer $server)) {
+            $other = if ('Transport' -in $functions) { 'client access' } else { 'mail flow' }
+            $text = ("{0}: read for {1} only (Servers[].Functions): its {2} sources are not collected." -f $name, ($functions -join ' and '), $other)
+            Write-ExlLog 'INFO' ("Status {0} Functions: {1}" -f $server.Name, ($functions -join ','))
+            Write-ExlItem Info $text -Icon Server
+        }
+        if ($server.PSObject.Properties['SourceOverrides'] -and $server.SourceOverrides.Count) {
+            $parts = foreach ($key in $server.SourceOverrides.Keys) {
+                $value = $server.SourceOverrides[$key]
+                $shown = if ($value -is [bool]) { if ($value) { 'on' } else { 'off' } } else { (@($value) -join '+') }
+                '{0} {1}' -f $key, $shown
+            }
+            Write-ExlLog 'INFO' ("Status {0} Sources: {1}" -f $server.Name, ($parts -join ', '))
+            Write-ExlItem Info ("{0}: sources set for this server only (Servers[].Sources): {1}." -f $name, (ConvertTo-ExlSafeText ($parts -join ', '))) -Icon Server
+        }
+        $check = $checks[([string]$server.Name).ToLowerInvariant()]
+        if ($functions.Count -lt $script:ServerFunctions.Count -and $check -and $check.Findings.Count) {
+            Write-ExlItem Warn ("{0} (checked {1})" -f (Format-ExlFunctionFinding -Server $server -Findings $check.Findings -Settings $Settings), [DateTimeOffset]::FromUnixTimeMilliseconds($check.Day).UtcDateTime.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture))
+        }
+    }
+}
+
+function Show-ExlCounterStatus {
+    <# One line per server for the performance counters: the age of the newest sample the collection saw and the newest hour stored, or no measurement. #>
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings)
+    # The counters are the sources of the Health view: an Edge configuration names the group, as the sources of Mail flow are named.
+    if (Test-ExlEdgeOnlyConfiguration $Settings) { Write-Host ('      {0}Health{1}  {2}performance counters (collector set, one sample per minute){1}' -f $script:C.Bold, $script:C.Reset, $script:C.Dim) }
+    if (-not $Settings.Sources.PerformanceCounters) { Write-ExlItem Info 'Performance counters: not collected (Sources.PerformanceCounters is off).' -Icon Chart; return }
+    $zone = $Settings.Zone
+    $newest = @{}
+    foreach ($row in $Store.Query("SELECT key, value FROM metadata WHERE key LIKE 'counters_newest:%'", $null).Rows) { $newest[([string]$row[0]).Substring(16)] = [long]$row[1] }
+    $gap = @{}
+    foreach ($row in $Store.Query("SELECT key, value FROM metadata WHERE key LIKE 'counters_gap:%'", $null).Rows) { $gap[([string]$row[0]).Substring(13)] = [string]$row[1] }
+    $stored = @{}
+    foreach ($row in $Store.Query('SELECT server, MAX(hour_ms) FROM perf_stat_hour GROUP BY server', $null).Rows) { $stored[([string]$row[0]).ToLowerInvariant()] = [long]$row[1] }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    foreach ($server in @($Settings.Servers)) {
+        $key = ([string]$server.Name).ToLowerInvariant()
+        if ($newest.ContainsKey($key) -and $newest[$key] -gt 0) {
+            $text = 'newest sample {0} ago' -f (Format-ExlDuration (([double]($now - $newest[$key])) / 1000))
+            if ($stored.ContainsKey($key)) { $text += ', newest hour stored {0} ({1}, the time zone of the report)' -f (Format-ExlLocalTime $stored[$key] $zone 'yyyy-MM-dd HH:mm'), (Format-ExlZoneOffset $stored[$key] $zone) }
+        }
+        else { $text = 'no measurement' }
+        Write-ExlLog 'INFO' ("Status {0} Counters: {1}" -f $server.Name, $text)
+        Write-ExlItem $(if ($text -eq 'no measurement') { 'Warn' } else { 'Info' }) ("Performance counters {0}: {1}" -f (ConvertTo-ExlSafeText ([string]$server.Name)), $text) -Icon Chart
+        if ($gap.ContainsKey($key) -and $gap[$key]) { Write-ExlItem Info ("Performance counters {0}: {1}" -f (ConvertTo-ExlSafeText ([string]$server.Name)), (ConvertTo-ExlSafeText $gap[$key])) -Icon Chart }
+        if ($text -eq 'no measurement') { Write-ExlDetail 'No collector set on this server yet? .\Run-Collector.cmd -Mode Status -CounterSetCommands prints what to paste on it; a new set collects from the next full hour.' }
+    }
 }
 
 function Show-ExlMailFlowStatus {
@@ -3104,6 +4659,30 @@ function Show-ExlMailFlowStatus {
         Write-ExlItem Info ("Learnt by a collection and not applied yet: {0} domain(s) and {1} server address(es). The end of that collection, or the next collection, applies them." -f @($pendingDomains).Count, @($pendingServers).Count) -Icon Mail
         Write-ExlLog 'INFO' ("Status outside the organization: not applied yet: domains {0}; server addresses {1}" -f (@($pendingDomains) -join ', '), (@($pendingServers) -join ', '))
     }
+}
+
+function Show-ExlSizeStatus {
+    <# One line for the size of mail.que: the last reading of each server (size, free space of its volume, when), or that none was read yet or that the source is off. #>
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings)
+    if (-not $Settings.Sources.QueueDatabaseSize) { Write-ExlItem Info 'Queue database size: not collected (Sources.QueueDatabaseSize is off).' -Icon Database; return }
+    $rows = $Store.Query("SELECT s.server, s.hour_ms, s.bytes, s.volume_free FROM size_hour s JOIN (SELECT server, MAX(hour_ms) AS last FROM size_hour WHERE kind = 'QueueDatabase' GROUP BY server) m ON m.server = s.server AND m.last = s.hour_ms WHERE s.kind = 'QueueDatabase' ORDER BY s.server", $null).Rows
+    if (-not $rows.Count) { Write-ExlItem Info 'Queue database size: nothing read yet (the next collection reads it; -Mode Discover records where the file is).' -Icon Database; return }
+    $zone = $Settings.Zone
+    $parts = foreach ($r in $rows) {
+        '{0} {1}{2}, {3}' -f (ConvertTo-ExlSafeText ([string]$r[0])), (Format-ExlBytes ([double]$r[2])), $(if ($null -ne $r[3] -and $r[3] -isnot [DBNull]) { ', ' + (Format-ExlBytes ([double]$r[3])) + ' free' } else { '' }), (Format-ExlLocalTime ([long]$r[1]) $zone 'yyyy-MM-dd HH:mm')
+    }
+    Write-ExlItem Info ('Queue database size (mail.que): ' + ($parts -join ' ' + [char]0x00B7 + ' ')) -Icon Database
+}
+
+function Show-ExlDatabaseStatus {
+    <# One line for the size of the mailbox databases: how many were read, on how many servers, the day of the last reading and the least free space, or that none was read yet or that the source is off. #>
+    param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings)
+    if (-not $Settings.Sources.DatabaseSize) { Write-ExlItem Info 'Database size: not collected (Sources.DatabaseSize is off).' -Icon Database; return }
+    $last = $Store.Query('SELECT MAX(day_ms) FROM database_size_day', $null).Rows
+    if (-not $last.Count -or $last[0][0] -is [DBNull] -or $null -eq $last[0][0]) { Write-ExlItem Info 'Database size: nothing read yet (a collection reads each database once a day, once -Mode Discover has recorded the databases).' -Icon Database; return }
+    $row = $Store.Query('SELECT COUNT(*), COUNT(DISTINCT server), MIN(CASE WHEN volume_total > 0 THEN 100.0 * volume_free / volume_total END) FROM database_size_day WHERE day_ms = @d', @{ d = [long]$last[0][0] }).Rows[0]
+    $low = if ($row[2] -is [DBNull] -or $null -eq $row[2]) { '' } else { ', least free space ' + ([double]$row[2]).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) + ' %' }
+    Write-ExlItem Info ('Database size: {0} on {1}, last reading {2}{3}' -f (Format-ExlCount $row[0] 'database'), (Format-ExlCount $row[1] 'server'), [DateTimeOffset]::FromUnixTimeMilliseconds([long]$last[0][0]).UtcDateTime.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture), $low) -Icon Database
 }
 
 # Security identifiers listed one by one on the screen (the log file lists every one).
@@ -3229,6 +4808,7 @@ $script:TaskCases = @{
     NotFoundCollector = @{ State = 'Warn'; Text = 'Task "{task}" does not exist on this computer. Nothing collects the logs by itself.'; Advice = 'Create it: user guide, chapter 3, step 3.' }
     NotFoundElsewhere = @{ State = 'Unknown'; Text = 'No task "{task}" on this computer. This is normal if the collection runs on another computer.'; Advice = $null }
     NotFoundOptional  = @{ State = 'Unknown'; Text = $null; Advice = $null }
+    NotFoundAnother   = @{ State = 'Unknown'; Text = 'Task "{task}" is not created: "{collection}" is the collection task, and there is one.'; Advice = $null }
     Disabled          = @{ State = 'Warn'; Text = 'Task "{task}" is disabled: it will not run.'; Advice = 'Enable it in Task Scheduler.' }
     Missed            = @{ State = 'Warn'; Text = 'Task "{task}" has not run for {h} hours.'; Advice = 'Open Task Scheduler and read its history.' }
     NeverRan          = @{ State = 'Unknown'; Text = 'Task "{task}" has not run yet.'; Advice = 'Wait for its next run ({next}), or start it once by hand.' }
@@ -3339,7 +4919,7 @@ function Get-ExlTaskHealthEntry {
         A missing task is a warning on the collector (the computer that collects), information elsewhere, and nothing for a task of the reports,
         which is optional.
     #>
-    param([Parameter(Mandatory)][string]$Name, [AllowNull()]$Record, [bool]$Collector, [bool]$CollectionTask = $true,
+    param([Parameter(Mandatory)][string]$Name, [AllowNull()]$Record, [bool]$Collector, [bool]$CollectionTask = $true, [string]$CollectionName = '', [bool]$Another = $false,
         [Parameter(Mandatory)][datetime]$NowUtc, [Parameter(Mandatory)][TimeZoneInfo]$Zone, [int]$MissedRunHours = 3)
     $iso = { param($u) if ($null -eq $u) { $null } else { ([datetime]$u).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture) } }
     $local = { param($u) if ($null -eq $u) { '-' } else { Format-ExlLocalTime ([DateTimeOffset]::new([DateTime]::SpecifyKind(([datetime]$u).ToUniversalTime(), [DateTimeKind]::Utc)).ToUnixTimeMilliseconds()) $Zone 'yyyy-MM-dd HH:mm' } }
@@ -3362,7 +4942,7 @@ function Get-ExlTaskHealthEntry {
         }
     }
     $case = if (-not $readable) { 'Unreadable' }
-        elseif (-not $exists) { if (-not $Collector) { 'NotFoundElsewhere' } elseif ($CollectionTask) { 'NotFoundCollector' } else { 'NotFoundOptional' } }
+        elseif (-not $exists) { if ($Another) { 'NotFoundAnother' } elseif (-not $Collector) { 'NotFoundElsewhere' } elseif ($CollectionTask) { 'NotFoundCollector' } else { 'NotFoundOptional' } }
         elseif (-not $enabled) { 'Disabled' }
         elseif ($running) { 'Running' }
         elseif ($null -ne $result -and -not $neverRan -and $script:TaskResultCases.ContainsKey(('{0:X8}' -f $result))) { $script:TaskResultCases[('{0:X8}' -f $result)] }
@@ -3374,7 +4954,7 @@ function Get-ExlTaskHealthEntry {
         elseif ($null -ne $nextRun) { 'Ok' }
         else { 'OkNoNext' }
     $row = $script:TaskCases[$case]
-    $values = @{ task = $Name; time = (& $local $lastRun); next = (& $local $nextRun); h = $hours; hex = $hex; account = $(if ($exists -and $Record.Account) { [string]$Record.Account } else { '-' }) }
+    $values = @{ task = $Name; collection = $CollectionName; time = (& $local $lastRun); next = (& $local $nextRun); h = $hours; hex = $hex; account = $(if ($exists -and $Record.Account) { [string]$Record.Account } else { '-' }) }
     return [ordered]@{
         name          = ConvertTo-ExlSafeText $Name
         exists        = $exists
@@ -3404,12 +4984,13 @@ function Get-ExlTaskHealth {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $names = @(@($Settings.Health.Tasks.Names) | Where-Object { $_ -and $seen.Add([string]$_) })
     if (-not $names.Count) { return @() }
-    $collection = @($names | Where-Object { $_ -match '(?i)collect' })
+    $collection = @($names | Where-Object { $_ -match '(?i)collect' } | Select-Object -First 1)
     if (-not $collection.Count) { $collection = @($names[0]) }
     $records = @(Read-ExlScheduledTask -Name $names)
     for ($i = 0; $i -lt $names.Count; $i++) {
         $record = $records | Where-Object { $_.Name -eq $names[$i] } | Select-Object -First 1
-        Get-ExlTaskHealthEntry -Name $names[$i] -Record $record -Collector $Collector -CollectionTask ($names[$i] -in $collection) -NowUtc $NowUtc -Zone $Settings.Zone -MissedRunHours ([int]$Settings.Health.Tasks.MissedRunHours)
+        $another = $names[$i] -match '(?i)collect' -and $names[$i] -ne $collection[0]
+        Get-ExlTaskHealthEntry -Name $names[$i] -Record $record -Collector $Collector -CollectionTask ($names[$i] -eq $collection[0]) -CollectionName ([string]$collection[0]) -Another $another -NowUtc $NowUtc -Zone $Settings.Zone -MissedRunHours ([int]$Settings.Health.Tasks.MissedRunHours)
     }
 }
 
@@ -3646,20 +5227,46 @@ function Show-ExlHostHealth {
 # Guided creation of the tasks (-Mode Status -CreateTasks, off unless asked): the tasks that do not exist, as the guide creates them (SYSTEM, highest run
 # level, through Run-Collector.cmd). An existing task is never changed. Where this account or a policy refuses, the command of the guide is shown.
 
+$script:CollectionIntervalHours = @(1, 2, 3, 4, 6, 8, 12, 24)
+
 function Get-ExlTaskSchedule {
-    <# How often a task of the tool runs and with which arguments, from its name; $null for a name this tool has no schedule for. #>
-    param([Parameter(Mandatory)][string]$Name)
-    if ($Name -match '(?i)collect') { return [pscustomobject]@{ Kind = 'Hourly'; Arguments = '-Mode Collect'; Text = 'every hour' } }
-    if ($Name -match '(?i)daily') { return [pscustomobject]@{ Kind = 'Daily'; Arguments = '-Range Last24Hours -ReportType Detailed'; Text = 'every day at 07:00' } }
-    if ($Name -match '(?i)month') { return [pscustomobject]@{ Kind = 'Monthly'; Arguments = '-Range PreviousMonth'; Text = 'the 1st of every month at 07:00' } }
+    <#
+    .SYNOPSIS
+        How often a task of the tool runs and with which arguments, from its name; $null for a name this tool has no schedule for.
+        The collection runs every IntervalHours hours (one of 1, 2, 3, 4, 6, 8, 12 and 24: they divide a day, so the runs fall on the same hours every
+        day); 24 is a daily task at 06:00, an hour before the daily report. The other tasks have a fixed schedule.
+    #>
+    param([Parameter(Mandatory)][string]$Name, [int]$IntervalHours = 1)
+    if ($Name -match '(?i)collect') {
+        if ($IntervalHours -notin $script:CollectionIntervalHours) { throw ('The collection interval must be one of {0} hours.' -f ($script:CollectionIntervalHours -join ', ')) }
+        if ($IntervalHours -eq 24) { return [pscustomobject]@{ Kind = 'Daily'; Arguments = '-Mode Collect'; Text = 'every day at 06:00'; StartHour = 6; IntervalHours = 24; Collection = $true } }
+        return [pscustomobject]@{ Kind = 'Hourly'; Arguments = '-Mode Collect'; Text = $(if ($IntervalHours -eq 1) { 'every hour' } else { "every $IntervalHours hours" }); StartHour = 0; IntervalHours = $IntervalHours; Collection = $true }
+    }
+    if ($Name -match '(?i)daily') { return [pscustomobject]@{ Kind = 'Daily'; Arguments = '-Range Last24Hours -ReportType Detailed'; Text = 'every day at 07:00'; StartHour = 7; IntervalHours = 24; Collection = $false } }
+    if ($Name -match '(?i)month') { return [pscustomobject]@{ Kind = 'Monthly'; Arguments = '-Range PreviousMonth'; Text = 'the 1st of every month at 07:00'; StartHour = 7; IntervalHours = 0; Collection = $false } }
     return $null
 }
 
+function Get-ExlIntervalText {
+    <# A planned interval, in seconds, in words: every hour, every 2 hours, every day, every 90 minutes. #>
+    param([Parameter(Mandatory)][long]$Seconds)
+    $each = { param($n, $unit) if ($n -eq 1) { "every $unit" } else { "every $n ${unit}s" } }
+    if ($Seconds -ge 86400 -and $Seconds % 86400 -eq 0) { return & $each ($Seconds / 86400) 'day' }
+    if ($Seconds -ge 3600 -and $Seconds % 3600 -eq 0) { return & $each ($Seconds / 3600) 'hour' }
+    if ($Seconds -ge 60 -and $Seconds % 60 -eq 0) { return & $each ($Seconds / 60) 'minute' }
+    return & $each $Seconds 'second'
+}
+
 function Get-ExlTaskCommand {
-    <# The schtasks command of the guide that creates one task, for an administrator to run when this tool cannot. #>
+    <# The schtasks command of the guide that creates one task, for an administrator to run when this tool cannot: the trigger is the one that Register-ExlScheduledTask writes, from the same schedule. It has no /F: run on a task that exists it fails, it never replaces it (to change a task, the command that deletes it comes first). #>
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Schedule, [Parameter(Mandatory)][string]$Root)
-    $when = switch ($Schedule.Kind) { 'Hourly' { '/SC HOURLY' } 'Daily' { '/SC DAILY /ST 07:00' } 'Monthly' { '/SC MONTHLY /D 1 /ST 07:00' } }
-    return 'schtasks /Create /F /RU SYSTEM /RL HIGHEST /TN "{0}" {1} /TR "\"{2}\" {3}"' -f $Name, $when, [IO.Path]::Combine($Root, 'Run-Collector.cmd'), $Schedule.Arguments
+    $plan = Get-ExlTaskTrigger -Schedule $Schedule
+    $when = switch ($plan.Type) {
+        1 { if ($plan.IntervalHours -gt 1) { '/SC HOURLY /MO {0} /ST {1}' -f $plan.IntervalHours.ToString([Globalization.CultureInfo]::InvariantCulture), $plan.Anchor } else { '/SC HOURLY' } }
+        2 { "/SC DAILY /ST $($plan.Anchor)" }
+        4 { "/SC MONTHLY /D $($plan.DaysOfMonth.ToString([Globalization.CultureInfo]::InvariantCulture)) /ST $($plan.Anchor)" }
+    }
+    return 'schtasks /Create /RU SYSTEM /RL HIGHEST /TN "{0}" {1} /TR "\"{2}\" {3}"' -f $Name, $when, [IO.Path]::Combine($Root, 'Run-Collector.cmd'), $Schedule.Arguments
 }
 
 function Get-ExlHResultText {
@@ -3669,6 +5276,34 @@ function Get-ExlHResultText {
     for ($e = $Exception; $null -ne $e; $e = $e.InnerException) { if ($e.HResult) { $code = $e.HResult } }
     if ($null -eq $code) { return $null }
     return '{0:X8}' -f (ConvertTo-ExlUInt32 ([long]$code))
+}
+
+function Get-ExlTaskTrigger {
+    <#
+    .SYNOPSIS
+        The trigger of a task from its schedule, as plain values for the task scheduler: Type (1 once, repeating; 2 daily; 4 monthly), StartBoundary, Repetition
+        (an ISO 8601 interval, or $null), DaysInterval, DaysOfMonth and MonthsOfYear (0 when the type does not use them). A repeating trigger starts at the
+        next hour that is a multiple of its interval counted from midnight, so that it runs on the same hours every day; it has no end.
+    #>
+    param([Parameter(Mandatory)]$Schedule, [datetime]$Now = [datetime]::Now)
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
+    $boundary = { param([datetime]$When) $When.ToString("yyyy-MM-dd'T'HH:mm:ss", $invariant) }
+    $plan = [ordered]@{ Type = 0; StartBoundary = $null; Repetition = $null; IntervalHours = 0; Anchor = $null; DaysInterval = 0; DaysOfMonth = 0; MonthsOfYear = 0 }
+    $clock = { param([int]$Hour) $Hour.ToString('00', $invariant) + ':00' }
+    switch ($Schedule.Kind) {
+        'Hourly' {
+            $hours = [int]$Schedule.IntervalHours
+            $plan.Type = 1
+            $plan.StartBoundary = & $boundary $Now.Date.AddHours(([Math]::Floor($Now.Hour / $hours) + 1) * $hours)
+            $plan.Repetition = 'PT' + $hours.ToString($invariant) + 'H'
+            $plan.IntervalHours = $hours
+            $plan.Anchor = & $clock 0
+        }
+        'Daily' { $plan.Type = 2; $plan.StartBoundary = & $boundary $Now.Date.AddHours([int]$Schedule.StartHour); $plan.Anchor = & $clock ([int]$Schedule.StartHour); $plan.DaysInterval = 1 }
+        'Monthly' { $plan.Type = 4; $plan.StartBoundary = & $boundary $Now.Date.AddHours([int]$Schedule.StartHour); $plan.Anchor = & $clock ([int]$Schedule.StartHour); $plan.DaysOfMonth = 1; $plan.MonthsOfYear = 4095 }
+        default { throw "No schedule for $($Schedule.Kind)." }
+    }
+    return [pscustomobject]$plan
 }
 
 function Register-ExlScheduledTask {
@@ -3681,7 +5316,6 @@ function Register-ExlScheduledTask {
         [string]$UserId = 'SYSTEM', [int]$LogonType = 5, [int]$RunLevel = 1, [datetime]$Now = [datetime]::Now)
     $result = [pscustomobject]@{ Created = $false; Code = $null }
     try {
-        $invariant = [Globalization.CultureInfo]::InvariantCulture
         $service = New-Object -ComObject 'Schedule.Service'
         $service.Connect()
         $task = $service.NewTask(0)
@@ -3693,25 +5327,12 @@ function Register-ExlScheduledTask {
         $task.Settings.DisallowStartIfOnBatteries = $false
         $task.Settings.StopIfGoingOnBatteries = $false
         $task.Settings.MultipleInstances = 2
-        switch ($Schedule.Kind) {
-            'Hourly' {
-                $trigger = $task.Triggers.Create(1)
-                $trigger.StartBoundary = $Now.Date.AddHours($Now.Hour + 1).ToString("yyyy-MM-dd'T'HH:mm:ss", $invariant)
-                $trigger.Repetition.Interval = 'PT1H'
-            }
-            'Daily' {
-                $trigger = $task.Triggers.Create(2)
-                $trigger.StartBoundary = $Now.Date.AddHours(7).ToString("yyyy-MM-dd'T'HH:mm:ss", $invariant)
-                $trigger.DaysInterval = 1
-            }
-            'Monthly' {
-                $trigger = $task.Triggers.Create(4)
-                $trigger.StartBoundary = $Now.Date.AddHours(7).ToString("yyyy-MM-dd'T'HH:mm:ss", $invariant)
-                $trigger.DaysOfMonth = 1
-                $trigger.MonthsOfYear = 4095
-            }
-            default { throw "No schedule for $($Schedule.Kind)." }
-        }
+        $plan = Get-ExlTaskTrigger -Schedule $Schedule -Now $Now
+        $trigger = $task.Triggers.Create($plan.Type)
+        $trigger.StartBoundary = $plan.StartBoundary
+        if ($plan.Repetition) { $trigger.Repetition.Interval = $plan.Repetition }
+        if ($plan.DaysInterval) { $trigger.DaysInterval = $plan.DaysInterval }
+        if ($plan.DaysOfMonth) { $trigger.DaysOfMonth = $plan.DaysOfMonth; $trigger.MonthsOfYear = $plan.MonthsOfYear }
         $trigger.Enabled = $true
         $action = $task.Actions.Create(0)
         $action.Path = [IO.Path]::Combine($Root, 'Run-Collector.cmd')
@@ -3724,15 +5345,42 @@ function Register-ExlScheduledTask {
     return $result
 }
 
+function Write-ExlIntervalNotes {
+    <# What a collection that does not run every hour means, in plain words, printed under the task that the command creates or shows. #>
+    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][int]$Hours)
+    $missed = [int]$Settings.Health.Tasks.MissedRunHours
+    $maxAge = [int]$Settings.Report.MaxDataAgeMinutes
+    $suggested = $Hours * 60 + 30
+    Write-ExlDetail ('The reports and the Portal show the data of the last collection: up to {0} hours old. A failure in the last hours is seen at the next run.' -f $Hours)
+    Write-ExlDetail ('Each run reads {0} times more lines than an hourly run: it lasts longer and may use more memory (the total work is the same).' -f $Hours)
+    if ($maxAge -eq 0) { Write-ExlDetail 'Report.MaxDataAgeMinutes is 0: a report never reads the new lines on its own, it shows the age of the data.' }
+    elseif ($maxAge -lt $suggested) {
+        Write-ExlDetail ('A report made between two collections reads the new lines itself when the data is older than Report.MaxDataAgeMinutes ({0}): it is slower but complete. To avoid it, set that value to {1} (this command does not change the configuration).' -f $maxAge, $suggested)
+    }
+    else { Write-ExlDetail ('Report.MaxDataAgeMinutes ({0}) already lets a report use the data of the last collection.' -f $maxAge) }
+    Write-ExlDetail ('A collection that stops is reported as missed {0} hours after its planned time (Health.Tasks.MissedRunHours).' -f $missed)
+    Write-ExlDetail 'The queue and size curves have one point per collection.'
+    Write-ExlDetail 'To change the rhythm of a task that exists: delete it, then run this command again.'
+    if ([int]$Settings.Collection.BackfillDays * 24 -le $Hours) {
+        Write-ExlItem Warn ('Collection.BackfillDays ({0}) is not longer than the interval: a log file that appears and is closed between two collections could be skipped. Set it to 2 or more.' -f $Settings.Collection.BackfillDays)
+    }
+}
+
 function Invoke-ExlTaskSetup {
     <#
     .SYNOPSIS
         -Mode Status -CreateTasks: creates the tasks of Health.Tasks.Names that do not exist and for which the tool knows a schedule (a name with
-        collect: every hour; daily: every day at 07:00; month: the 1st of every month at 07:00), as SYSTEM. It needs an administrator window.
-        Where it cannot create a task (not elevated, or Windows refuses: a policy of the computer) it changes nothing and shows the command that does it.
+        collect: every hour, or every CollectionIntervalHours hours; daily: every day at 07:00; month: the 1st of every month at 07:00), as SYSTEM.
+        There is one collection task: the first name of the list that contains collect; another such name is not created, whatever the rhythm asked.
+        It needs an administrator window. Where it cannot create a task (not elevated, or Windows refuses: a policy of the computer) it changes nothing
+        and shows the command that does it. A collection task that exists with another rhythm than the one asked is left as it is, with the commands that
+        delete it and create it again. CollectionIntervalHours 0: not asked, every hour.
         Returns the number of tasks created. Never changes an exit code.
     #>
-    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root)
+    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root, [int]$CollectionIntervalHours = 0)
+    $asked = $CollectionIntervalHours -ne 0
+    $hours = if ($asked) { $CollectionIntervalHours } else { 1 }
+    if ($hours -notin $script:CollectionIntervalHours) { throw ('The collection interval must be one of {0} hours.' -f ($script:CollectionIntervalHours -join ', ')) }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $names = @(@($Settings.Health.Tasks.Names) | Where-Object { $_ -and $seen.Add([string]$_) })
     Write-Host ''
@@ -3741,31 +5389,49 @@ function Invoke-ExlTaskSetup {
     $elevated = Test-ExlElevated
     $records = @(Read-ExlScheduledTask -Name $names)
     $created = 0
+    $collection = @($names | Where-Object { $_ -match '(?i)collect' } | Select-Object -First 1)
     foreach ($name in $names) {
         $record = $records | Where-Object { $_.Name -eq $name } | Select-Object -First 1
         $shown = ConvertTo-ExlSafeText $name
-        $schedule = Get-ExlTaskSchedule -Name $name
+        $another = $name -match '(?i)collect' -and $name -ne $collection[0]
+        $schedule = if ($another) { $null } else { Get-ExlTaskSchedule -Name $name -IntervalHours $hours }
         if ($null -ne $record -and -not $record.Readable) { Write-ExlItem Warn ('Task "{0}" could not be read: nothing was created for it.' -f $shown); continue }
-        if ($null -ne $record -and $record.Found) { Write-ExlItem Info ('Task "{0}" already exists: left as it is.' -f $shown); continue }
+        if ($null -ne $record -and $record.Found) {
+            if ($asked -and $null -ne $schedule -and $schedule.Collection -and $record.IntervalSeconds -gt 0 -and [long]$record.IntervalSeconds -ne $hours * 3600) {
+                Write-ExlItem Warn ('Task "{0}" already exists and runs {1}, not {2}: left as it is. To change its rhythm, delete it, then create it again:' -f $shown, (Get-ExlIntervalText ([long]$record.IntervalSeconds)), $schedule.Text)
+                Write-ExlDetail ('schtasks /Delete /F /TN "{0}"' -f $name)
+                Write-ExlDetail (Get-ExlTaskCommand -Name $name -Schedule $schedule -Root $Root)
+            }
+            else { Write-ExlItem Info ('Task "{0}" already exists: left as it is.' -f $shown) }
+            continue
+        }
+        if ($another) { Write-ExlItem Info ('Task "{0}" is not created: "{1}" is the collection task, and there is one. An existing task is never changed.' -f $shown, (ConvertTo-ExlSafeText $collection[0])); continue }
         if ($null -eq $schedule) { Write-ExlItem Info ('No schedule is known for the task "{0}": create it yourself (developer guide, chapter 7).' -f $shown); continue }
         $command = Get-ExlTaskCommand -Name $name -Schedule $schedule -Root $Root
+        $notes = $asked -and $schedule.Collection -and $hours -gt 1
         if (-not $elevated) {
             Write-ExlItem Warn ('Task "{0}" was not created: creating a task needs a PowerShell window run as administrator. Nothing was changed.' -f $shown)
             Write-ExlDetail $command
+            if ($notes) { Write-ExlIntervalNotes -Settings $Settings -Hours $hours }
             continue
         }
         $made = Register-ExlScheduledTask -Name $name -Schedule $schedule -Root $Root
-        if ($made.Created) { $created++; Write-ExlItem Ok ('Task "{0}" created: {1}, as SYSTEM.' -f $shown, $schedule.Text); continue }
+        if ($made.Created) {
+            $created++
+            Write-ExlItem Ok ('Task "{0}" created: {1}, as SYSTEM.' -f $shown, $schedule.Text)
+            if ($notes) { Write-ExlIntervalNotes -Settings $Settings -Hours $hours }
+            continue
+        }
         if ($made.Code -in $script:TaskPolicyRefusalCodes) {
             Write-ExlItem Warn $script:TaskPolicyRefusal.Text
             Write-ExlDetail $script:TaskPolicyRefusal.Advice
         }
         else { Write-ExlItem Warn ('Task "{0}" could not be created{1}. Nothing was changed.' -f $shown, $(if ($made.Code) { " (error 0x$($made.Code))" } else { '' })) }
         Write-ExlDetail $command
+        if ($notes) { Write-ExlIntervalNotes -Settings $Settings -Hours $hours }
     }
     return $created
 }
-
 #endregion
 
 #region 8b. Integrity ledger -----------------------------------------------------------------------
@@ -3887,20 +5553,31 @@ function Get-ExlTempFolder {
 
 function Remove-ExlStaleWorkFile {
     <#
-        The work file of a report (.report-<32 hexadecimal digits>.tmp and the journal files SQLite adds) that a process killed during a large report left
-        in the report folder, in Report.ScratchFolder, in the folder of the database or in the temporary folder of the database: removed when it is more than
-        two hours old and nothing holds it open. Only that name; any other file is never touched. Returns the number removed.
+        The work file of a report (.report-<32 hexadecimal digits>.tmp and the journal files SQLite adds) and the archive that a mail was built in
+        (.mail-<32 hexadecimal digits>.zip.partial) that a process killed, or a scanner that held the file, left in the report folders (the folders of the
+        report folder that carry its mark), in Report.ScratchFolder, in the folder of the database or in the temporary folder of the database: removed when
+        it is more than two hours old and nothing holds it open. Only those names; any other file is never touched. Returns the number removed.
     #>
     param([Parameter(Mandatory)]$Settings, [datetime]$Now = [datetime]::UtcNow, [int]$MinAgeHours = 2)
     $folders = [Collections.Generic.List[string]]::new()
     foreach ($candidate in @([string]$Settings.Report.OutputPath, [string]$Settings.Report.ScratchFolder, [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath([string]$Settings.Storage.DatabasePath)), (Get-ExlTempFolder -Settings $Settings))) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Container) -and -not @($folders | Where-Object { [string]::Equals($_, $candidate, [StringComparison]::OrdinalIgnoreCase) }).Count) { $folders.Add($candidate) }
     }
+    # A report is written in a folder of its own under Report.OutputPath, and its work file and its mail archive are made there.
+    if ($Settings.Report.OutputPath -and (Test-Path -LiteralPath ([string]$Settings.Report.OutputPath) -PathType Container)) {
+        try {
+            foreach ($child in [IO.Directory]::EnumerateDirectories([string]$Settings.Report.OutputPath)) {
+                if ([IO.File]::GetAttributes($child) -band [IO.FileAttributes]::ReparsePoint) { continue }
+                if ([IO.File]::Exists((Join-Path $child '.exl-report'))) { $folders.Add($child) }
+            }
+        }
+        catch { Write-ExlLog 'DEBUG' "Report folders not read for work files: $($_.Exception.Message)" }
+    }
     $removed = 0
     foreach ($folder in $folders) {
         try {
             foreach ($file in [IO.Directory]::EnumerateFiles($folder)) {
-                if ([IO.Path]::GetFileName($file) -cnotmatch '^\.report-[0-9a-f]{32}\.tmp(-journal|-wal|-shm)?$') { continue }
+                if ([IO.Path]::GetFileName($file) -cnotmatch '^\.(report-[0-9a-f]{32}\.tmp(-journal|-wal|-shm)?|mail-[0-9a-f]{32}\.zip\.partial)$') { continue }
                 try {
                     if ([IO.File]::GetLastWriteTimeUtc($file) -gt $Now.AddHours(-$MinAgeHours)) { continue }
                     if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { continue }
@@ -4231,6 +5908,64 @@ function Read-ExlConfigurationXml {
     finally { if ($reader) { $reader.Dispose() }; $stream.Dispose() }
 }
 
+function Read-ExlAppSetting {
+    <#
+        The value of one key of the appSettings of a .NET configuration file, read as data and nothing else: the file is read as a stream with a bound on its size, as XML with
+        DTD processing prohibited and no resolver (no external entity), and every other element is passed over. Nothing in the file is run, expanded or followed (a
+        configSource or a file attribute is ignored). $null when the key is absent; an empty value is $null as well. A file that is larger than MaxBytes or is not XML is an error.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Key, [long]$MaxBytes = 1MB)
+    $settings = [Xml.XmlReaderSettings]::new()
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $settings.MaxCharactersInDocument = $MaxBytes
+    $settings.IgnoreComments = $true
+    $settings.IgnoreProcessingInstructions = $true
+    $settings.IgnoreWhitespace = $true
+    $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader = $null
+    try {
+        if ($stream.Length -gt $MaxBytes) { throw [IO.InvalidDataException]::new('TooLarge') }
+        $reader = [Xml.XmlReader]::Create($stream, $settings)
+        $inside = $false
+        $value = $null
+        while ($reader.Read()) {
+            if ($reader.NodeType -eq [Xml.XmlNodeType]::Element) {
+                if ($reader.Depth -eq 1 -and $reader.LocalName -ceq 'appSettings') { $inside = -not $reader.IsEmptyElement }
+                elseif ($inside -and $reader.Depth -eq 2 -and $reader.LocalName -ceq 'add' -and [string]::Equals($reader.GetAttribute('key'), $Key, [StringComparison]::OrdinalIgnoreCase)) { $value = $reader.GetAttribute('value') }
+            }
+            elseif ($reader.NodeType -eq [Xml.XmlNodeType]::EndElement -and $reader.Depth -eq 1) { $inside = $false }
+        }
+        if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+        return $value
+    }
+    finally { if ($reader) { $reader.Dispose() }; $stream.Dispose() }
+}
+
+function Get-ExlQueueDatabasePath {
+    <#
+        The folder of the queue database of a server, for -Mode Discover: the key QueueDatabasePath of Bin\EdgeTransport.exe.config under the installation folder of Exchange
+        (a setting of the transport service of the server), read over the administrative share with Read-ExlAppSetting and judged by the same function as every path of a size
+        (SizeProbe). A key that is absent gives the documented default folder under the installation folder; a file that cannot be read gives no folder, never a guess.
+        Returns Path (a local absolute path as the server writes it, or $null), Origin (Configuration or Default) and Problem (a code, or $null).
+    #>
+    param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][string]$InstallFolder, [long]$MaxBytes = 1MB)
+    $none = { param([string]$Problem) [pscustomobject]@{ Path = $null; Origin = $null; Problem = $Problem } }
+    $problem = $null
+    $file = [ExchangeLogReport.SizeProbe]::ConfigurationFile($Server, $InstallFolder, 'EdgeTransport.exe.config', $MaxBytes, [ref]$problem)
+    if (-not $file) { return & $none $problem }
+    try { $value = Read-ExlAppSetting -Path $file -Key 'QueueDatabasePath' -MaxBytes $MaxBytes }
+    catch { return & $none ('Unreadable ' + $(if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { $_.Exception.GetType().Name })) }
+    if ($null -eq $value) {
+        $default = [ExchangeLogReport.SizeProbe]::DefaultQueueFolder($InstallFolder)
+        if (-not $default) { return & $none 'NoInstallFolder' }
+        return [pscustomobject]@{ Path = $default; Origin = 'Default'; Problem = $null }
+    }
+    $checked = [ExchangeLogReport.SizeProbe]::CheckPath($value, [ref]$problem)
+    if (-not $checked) { return & $none "Refused $problem" }
+    return [pscustomobject]@{ Path = $checked; Origin = 'Configuration'; Problem = $null }
+}
+
 function Get-ExlApplicationLogMap {
     <# Only settings of the formats parsed by this tool: not MAPI LogPath / LogFilePath, nor native EWS logs. #>
     param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)]$IisMap, [switch]$Local, $Sources)
@@ -4455,11 +6190,12 @@ function Get-ExlManifestFileState {
     #>
     param([Parameter(Mandatory)][string]$Path, [string]$Root = $script:ToolRoot)
     $manifestPath = Join-Path $Root 'PackageIntegrity.psd1'
-    if (-not $script:PackageVerified -or -not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { return 'None' }
-    if (-not $script:VerifiedManifest -or -not [string]::Equals($script:VerifiedManifest.Root, [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root)), [StringComparison]::OrdinalIgnoreCase)) {
+    $verification = Get-ExlVerificationOf -Root $Root
+    if (-not $verification) {
+        if (-not $script:PackageVerified -or -not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { return 'None' }
         throw 'Package integrity: the hashes that the signed manifest listed when this package was verified are not held by this process; the file cannot be compared with them. Start the command again.'
     }
-    $files = $script:VerifiedManifest.Files
+    $files = $verification.Files
     $relative = [IO.Path]::GetRelativePath($Root, $Path)
     $entry = @($files | Where-Object { [string]::Equals($_.Path, $relative, [StringComparison]::OrdinalIgnoreCase) })
     if ($entry.Count -ne 1) { return 'Mismatch' }
@@ -4488,50 +6224,14 @@ function Get-ExlExecutionPolicyGroupScope {
 function Get-ExlUrlZone {
     <# The zone that the Windows URL security manager maps a path to (0 this computer, 1 intranet, 2 trusted sites, 3 Internet, 4 restricted sites): the zone that Windows PowerShell applies to a script by where it is. -1 when it cannot be read. #>
     param([Parameter(Mandatory)][string]$Path)
-    if (-not ('ExchangeLogReport.ZoneMapper' -as [type])) {
-        Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-namespace ExchangeLogReport
-{
-    [ComImport, Guid("79eac9ee-baf9-11ce-8c82-00aa004ba90b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IInternetSecurityManager
-    {
-        [PreserveSig] int SetSecuritySite(IntPtr site);
-        [PreserveSig] int GetSecuritySite(out IntPtr site);
-        [PreserveSig] int MapUrlToZone([MarshalAs(UnmanagedType.LPWStr)] string url, out uint zone, uint flags);
-    }
-
-    public static class ZoneMapper
-    {
-        [DllImport("urlmon.dll")] static extern int CoInternetCreateSecurityManager(IntPtr site, out IInternetSecurityManager manager, uint reserved);
-        [DllImport("mpr.dll", CharSet = CharSet.Unicode)] static extern int WNetGetConnection(string local, StringBuilder remote, ref int length);
-
-        public static int UrlZone(string path)
-        {
-            IInternetSecurityManager manager;
-            if (CoInternetCreateSecurityManager(IntPtr.Zero, out manager, 0) != 0 || manager == null) return -1;
-            try { uint zone; return manager.MapUrlToZone(path, out zone, 0) == 0 ? (int)zone : -1; }
-            finally { Marshal.ReleaseComObject(manager); }
-        }
-
-        public static string NetworkPath(string drive)
-        {
-            var remote = new StringBuilder(1024); int length = remote.Capacity;
-            return WNetGetConnection(drive, remote, ref length) == 0 ? remote.ToString() : null;
-        }
-    }
-}
-"@
-    }
+    if (-not ('ExchangeLogReport.ZoneMapper' -as [type])) { Initialize-ExlEngine -Collection }
     return [ExchangeLogReport.ZoneMapper]::UrlZone($Path)
 }
 
 function Resolve-ExlDrivePath {
     <# The UNC path behind a mapped network drive ('Z:'), or $null when the drive is not a mapped network drive. #>
     param([Parameter(Mandatory)][string]$Drive)
-    if (-not ('ExchangeLogReport.ZoneMapper' -as [type])) { [void](Get-ExlUrlZone -Path $env:SystemRoot) }
+    if (-not ('ExchangeLogReport.ZoneMapper' -as [type])) { Initialize-ExlEngine -Collection }
     return [ExchangeLogReport.ZoneMapper]::NetworkPath($Drive)
 }
 
@@ -4801,6 +6501,26 @@ function Get-ExlJsonPropertyText {
     finally { $document.Dispose() }
 }
 
+function Invoke-ExlWorkStep {
+    <#
+        Runs a step on a work file of the tool (a rename that replaces a file) again after a short wait when a scanner or an indexer holds the file for a
+        moment: at most seven times, waiting 25, 50, 100, 200, 400, 400 and 400 ms, only when the error is access denied (0x80070005) or a sharing
+        violation (0x80070020). Any other error is raised at once, and the error of the last attempt is raised as it is.
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Step)
+    $delays = 25, 50, 100, 200, 400, 400, 400
+    for ($attempt = 0; ; $attempt++) {
+        try { & $Step; return }
+        catch {
+            $cause = $_.Exception
+            while ($cause.InnerException -and $cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { $cause = $cause.InnerException }
+            $held = ($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException]) -and $cause.HResult -in -2147024891, -2147024864
+            if (-not $held -or $attempt -ge $delays.Count) { throw }
+            Start-Sleep -Milliseconds $delays[$attempt]
+        }
+    }
+}
+
 function Save-ExlDirectorySnapshot {
     <#
     .SYNOPSIS
@@ -4817,7 +6537,7 @@ function Save-ExlDirectorySnapshot {
     $path = Join-Path $Folder $name
     $temp = $path + '.tmp'
     [IO.File]::WriteAllText($temp, $text, [Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $temp -Destination $path -Force
+    Invoke-ExlWorkStep { [IO.File]::Move($temp, $path, $true) }
     $pattern = '^ExchangeLogReport\.directory\.\d{8}T\d{6}Z\.json$'
     $files = @([IO.Directory]::EnumerateFiles($Folder) | Where-Object { [IO.Path]::GetFileName($_) -match $pattern } | Sort-Object { [IO.Path]::GetFileName($_) } -Descending)
     foreach ($old in @($files | Select-Object -Skip $Keep)) {
@@ -4923,7 +6643,44 @@ function Invoke-ExlDiscovery {
             }
         }
         $e = [ordered]@{ Version = [string]$x.Version; Site = [string]$x.Site; Role = $(if ($edge) { 'Edge' } else { 'Mailbox' }) }
+        # What this server is read for: the functions and the sources that the configuration sets for it (the global ones when it is not configured).
+        $mine = @($Settings.Servers | Where-Object Name -eq $name) | Select-Object -First 1
+        $wants = Get-ExlServerSource -Server $(if ($mine) { $mine }) -Settings $Settings
         foreach ($key in $raw.Keys) { $e[$key] = ConvertTo-ExlRemotePath -Server $name -Path $raw[$key] -Local:$local }
+        # The folder of the queue database: the setting of the transport service, else the documented default. It is recorded as the server writes it (a local path); the share is built from the server name when it is read.
+        if ($wants.QueueDatabaseSize) {
+            if (-not ('ExchangeLogReport.SizeProbe' -as [type])) { Initialize-ExlEngine -Collection }
+            if (-not $raw.Contains('ExchangePath')) { & $warn "${name}: the installation folder of Exchange is unknown, so the folder of the queue database cannot be read: its size will not be collected." }
+            else {
+                $queue = Get-ExlQueueDatabasePath -Server $name -InstallFolder $raw.ExchangePath
+                if ($queue.Path) {
+                    $e.QueueDatabasePath = $queue.Path
+                    Write-ExlItem Info ("{0}: queue database folder {1} ({2})" -f $name, $queue.Path, $(if ($queue.Origin -eq 'Default') { 'the default folder: EdgeTransport.exe.config does not set it' } else { 'set in EdgeTransport.exe.config' })) -Icon Folder
+                }
+                else { & $warn "${name}: the folder of the queue database cannot be determined ($($queue.Problem)): its size will not be collected." }
+            }
+        }
+        # The mailbox databases of the server: the name, the file and the folder of the logs, each judged by the same function as every path of a size.
+        if ($wants.DatabaseSize -and -not $edge) {
+            if (-not ('ExchangeLogReport.SizeProbe' -as [type])) { Initialize-ExlEngine -Collection }
+            $listed = [Collections.Generic.List[object]]::new()
+            $refused = [Collections.Generic.List[string]]::new()
+            foreach ($d in @(& $prop $x 'Databases' | Where-Object { $_ })) {
+                $databaseName = ([string](& $prop $d 'Name')).Trim()
+                $problem = $null
+                $file = [ExchangeLogReport.SizeProbe]::CheckDatabaseFile([string](& $prop $d 'EdbFilePath'), [ref]$problem)
+                if (-not $databaseName -or $databaseName.Length -gt [ExchangeLogReport.SizeProbe]::MaxNameLength -or $databaseName -match '[\x00-\x1F\x7F-\x9F\u2028\u2029]') { $refused.Add('a database with a name that is not a name'); continue }
+                if (-not $file) { $refused.Add("$(ConvertTo-ExlSafeText $databaseName) ($problem)"); continue }
+                $logs = [ExchangeLogReport.SizeProbe]::CheckPath([string](& $prop $d 'LogFolderPath'), [ref]$problem)
+                $listed.Add([ordered]@{ Name = $databaseName; Edb = $file; Logs = [string]$logs })
+            }
+            if ($refused.Count) { & $warn ("{0}: {1} database(s) not recorded, their file is not a local path to a .edb file: {2}." -f $name, $refused.Count, (($refused | Select-Object -First 3) -join ', ')) }
+            if ($listed.Count -gt [ExchangeLogReport.SizeProbe]::MaxDatabasesPerServer) {
+                & $warn ("{0}: {1} database(s) beyond the first {2} are not recorded: their size is not collected." -f $name, ($listed.Count - [ExchangeLogReport.SizeProbe]::MaxDatabasesPerServer), [ExchangeLogReport.SizeProbe]::MaxDatabasesPerServer)
+            }
+            $kept = @($listed | Sort-Object { $_.Name } | Select-Object -First ([ExchangeLogReport.SizeProbe]::MaxDatabasesPerServer))
+            if ($kept.Count) { $e.Databases = $kept; Write-ExlItem Info ("{0}: {1} mailbox database(s) recorded for their size" -f $name, $kept.Count) -Icon Folder }
+        }
         if (-not $edge) {
             $e.ImapProtocolLog = [bool]$x.ImapProtocolLog
             $e.PopProtocolLog = [bool]$x.PopProtocolLog
@@ -4943,13 +6700,13 @@ function Invoke-ExlDiscovery {
         }
 
         # Settings that leave holes in the data.
-        if ($Settings.Sources.MessageTracking -and $x.MessageTrackingEnabled -eq $false) { & $warn "${name}: message tracking is disabled (Set-TransportService $name -MessageTrackingLogEnabled `$true)." }
-        if ($Settings.Sources.PopImap -and -not $edge) {
+        if ($wants.MessageTracking -and $x.MessageTrackingEnabled -eq $false) { & $warn "${name}: message tracking is disabled (Set-TransportService $name -MessageTrackingLogEnabled `$true)." }
+        if ($wants.PopImap -and -not $edge) {
             if (-not $e.ImapProtocolLog) { & $warn "${name}: IMAP4 protocol logging is off (Set-ImapSettings -Server $name -ProtocolLogEnabled `$true, then restart the IMAP4 services)." }
             if (-not $e.PopProtocolLog) { & $warn "${name}: POP3 protocol logging is off (Set-PopSettings -Server $name -ProtocolLogEnabled `$true, then restart the POP3 services)." }
         }
         $off = @($x.LoggingOff | Where-Object { $_ })
-        if (($Settings.Sources.SmtpReceive -or $Settings.Sources.SmtpSend) -and $off.Count) { & $warn ("{0}: SMTP protocol logging is off on {1}: this SMTP traffic is not in the reports." -f $name, ($off -join ', ')) }
+        if (($wants.SmtpReceive -or $wants.SmtpSend) -and $off.Count) { & $warn ("{0}: SMTP protocol logging is off on {1}: this SMTP traffic is not in the reports." -f $name, ($off -join ', ')) }
         $found[$name] = $e
     }
     # Subscribed Edge Transport servers seen from the organisation: their log settings are in their own AD LDS
@@ -4973,6 +6730,7 @@ function Invoke-ExlDiscovery {
             if ($current.RoleOrigin -eq 'Configuration') { $explicit['Role'] = $current.Role }
         }
         $server = Resolve-ExlServerPaths -Name $name -Configured $explicit -Discovered $found[$name] -Sources $Settings.Sources
+        Copy-ExlServerPolicy -From $current -To $server
         $missing = [Collections.Generic.List[string]]::new(); $notYet = [Collections.Generic.List[string]]::new(); $ok = 0
         foreach ($s in Get-ExlSources $server $Settings) {
             if (Test-Path -LiteralPath $s.Folder -PathType Container -ErrorAction SilentlyContinue) { $ok++ }
@@ -5012,6 +6770,11 @@ function Invoke-ExlDiscovery {
                 foreach ($c in @($value)) { $lines.Add(('                @{{ Name = {0}; Id = {1}; Role = {2}; Vdirs = {3}; Folder = {4} }}' -f (& $q $c.Name), (& $q $c.Id), (& $q $c.Role), (& $q $c.Vdirs), (& $q $c.Folder))) }
                 $lines.Add('            )')
             }
+            elseif ($key -eq 'Databases') {
+                $lines.Add(('            {0,-19} = @(' -f $key))
+                foreach ($d in $value) { $lines.Add(('                @{{ Name = {0}; Edb = {1}; Logs = {2} }}' -f (& $q $d.Name), (& $q $d.Edb), (& $q $d.Logs))) }
+                $lines.Add('            )')
+            }
             elseif ($key -eq 'ApplicationLogSources') {
                 $lines.Add(('            {0,-19} = @(' -f $key))
                 foreach ($a in $value) {
@@ -5028,7 +6791,7 @@ function Invoke-ExlDiscovery {
     $lines.Add('}')
     $temp = $Settings.PathsFile + '.tmp'
     [IO.File]::WriteAllLines($temp, $lines, [Text.UTF8Encoding]::new($true))
-    Move-Item -LiteralPath $temp -Destination $Settings.PathsFile -Force
+    Invoke-ExlWorkStep { [IO.File]::Move($temp, $Settings.PathsFile, $true) }
     Write-ExlItem Ok $Settings.PathsFile -Icon File
     # The organisation directory, when the helper read it: one dated file, imported by the next collection.
     $snapshot = $null
@@ -5355,10 +7118,10 @@ function Get-ExlMailFailureAdvice {
 #endregion
 
 # SIG # Begin signature block
-# MIIolgYJKoZIhvcNAQcCoIIohzCCKIMCAQExDzANBglghkgBZQMEAgEFADB5Bgor
+# MIImKgYJKoZIhvcNAQcCoIImGzCCJhcCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCDSlc3EC25eZfiz
-# svfGAf/UaHJnoZt3JqxE/1yFpW/Ot6CCIYYwggZyMIIEWqADAgECAghkM1HTxzif
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCCnnUiaf0LiPKUT
+# RsryeSzVOhHIhXy8aRKq0jjuiYn8p6CCDW8wggZyMIIEWqADAgECAghkM1HTxzif
 # CDANBgkqhkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMx
 # EDAOBgNVBAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8G
 # A1UEAwwoU1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAe
@@ -5393,183 +7156,170 @@ function Get-ExlMailFailureAdvice {
 # NmC2gzyKVMtODWgqlBF1JhTqIDfM63kXdlV4cW3iSTgzN9vkbFnHI2LmvM4uVEv9
 # XgMqyN0eS3FE0HU+MWJliymm7STheh2ENH+kF3y0rH0/NVjLw78a3Z9UVm1F5VPz
 # iIorMaPKPlDRADTsJwjDZ8Zc6Gi/zy4WZbg8Zv87spWrmo2dzJTw7XhQf+xkR6Od
-# MIIGgjCCBGqgAwIBAgIQNsKwvXwbOuejs902y8l1aDANBgkqhkiG9w0BAQwFADCB
-# iDELMAkGA1UEBhMCVVMxEzARBgNVBAgTCk5ldyBKZXJzZXkxFDASBgNVBAcTC0pl
-# cnNleSBDaXR5MR4wHAYDVQQKExVUaGUgVVNFUlRSVVNUIE5ldHdvcmsxLjAsBgNV
-# BAMTJVVTRVJUcnVzdCBSU0EgQ2VydGlmaWNhdGlvbiBBdXRob3JpdHkwHhcNMjEw
-# MzIyMDAwMDAwWhcNMzgwMTE4MjM1OTU5WjBXMQswCQYDVQQGEwJHQjEYMBYGA1UE
-# ChMPU2VjdGlnbyBMaW1pdGVkMS4wLAYDVQQDEyVTZWN0aWdvIFB1YmxpYyBUaW1l
-# IFN0YW1waW5nIFJvb3QgUjQ2MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKC
-# AgEAiJ3YuUVnnR3d6LkmgZpUVMB8SQWbzFoVD9mUEES0QUCBdxSZqdTkdizICFNe
-# INCSJS+lV1ipnW5ihkQyC0cRLWXUJzodqpnMRs46npiJPHrfLBOifjfhpdXJ2aHH
-# sPHggGsCi7uE0awqKggE/LkYw3sqaBia67h/3awoqNvGqiFRJ+OTWYmUCO2GAXse
-# PHi+/JUNAax3kpqstbl3vcTdOGhtKShvZIvjwulRH87rbukNyHGWX5tNK/WABKf+
-# Gnoi4cmisS7oSimgHUI0Wn/4elNd40BFdSZ1EwpuddZ+Wr7+Dfo0lcHflm/FDDrO
-# J3rWqauUP8hsokDoI7D/yUVI9DAE/WK3Jl3C4LKwIpn1mNzMyptRwsXKrop06m7N
-# UNHdlTDEMovXAIDGAvYynPt5lutv8lZeI5w3MOlCybAZDpK3Dy1MKo+6aEtE9vti
-# TMzz/o2dYfdP0KWZwZIXbYsTIlg1YIetCpi5s14qiXOpRsKqFKqav9R1R5vj3Nge
-# vsAsvxsAnI8Oa5s2oy25qhsoBIGo/zi6GpxFj+mOdh35Xn91y72J4RGOJEoqzEIb
-# W3q0b2iPuWLA911cRxgY5SJYubvjay3nSMbBPPFsyl6mY4/WYucmyS9lo3l7jk27
-# MAe145GWxK4O3m3gEFEIkv7kRmefDR7Oe2T1HxAnICQvr9sCAwEAAaOCARYwggES
-# MB8GA1UdIwQYMBaAFFN5v1qqK0rPVIDh2JvAnfKyA2bLMB0GA1UdDgQWBBT2d2rd
-# P/0BE/8WoWyCAi/QCj0UJTAOBgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB
-# /zATBgNVHSUEDDAKBggrBgEFBQcDCDARBgNVHSAECjAIMAYGBFUdIAAwUAYDVR0f
-# BEkwRzBFoEOgQYY/aHR0cDovL2NybC51c2VydHJ1c3QuY29tL1VTRVJUcnVzdFJT
-# QUNlcnRpZmljYXRpb25BdXRob3JpdHkuY3JsMDUGCCsGAQUFBwEBBCkwJzAlBggr
-# BgEFBQcwAYYZaHR0cDovL29jc3AudXNlcnRydXN0LmNvbTANBgkqhkiG9w0BAQwF
-# AAOCAgEADr5lQe1oRLjlocXUEYfktzsljOt+2sgXke3Y8UPEooU5y39rAARaAdAx
-# UeiX1ktLJ3+lgxtoLQhn5cFb3GF2SSZRX8ptQ6IvuD3wz/LNHKpQ5nX8hjsDLRhs
-# yeIiJsms9yAWnvdYOdEMq1W61KE9JlBkB20XBee6JaXx4UBErc+YuoSb1SxVf7nk
-# NtUjPfcxuFtrQdRMRi/fInV/AobE8Gw/8yBMQKKaHt5eia8ybT8Y/Ffa6HAJyz9g
-# vEOcF1VWXG8OMeM7Vy7Bs6mSIkYeYtddU1ux1dQLbEGur18ut97wgGwDiGinCwKP
-# yFO7ApcmVJOtlw9FVJxw/mL1TbyBns4zOgkaXFnnfzg4qbSvnrwyj1NiurMp4pmA
-# WjR+Pb/SIduPnmFzbSN/G8reZCL4fvGlvPFk4Uab/JVCSmj59+/mB2Gn6G/UYOy8
-# k60mKcmaAZsEVkhOFuoj4we8CYyaR9vd9PGZKSinaZIkvVjbH/3nlLb0a7SBIkiR
-# zfPfS9T+JesylbHa1LtRV9U/7m0q7Ma2CQ/t392ioOssXW7oKLdOmMBl14suVFBm
-# bzrt5V5cQPnwtd3UOTpS9oCG+ZZheiIvPgkDmA8FzPsnfXW5qHELB43ET7HHFHeR
-# PRYrMBKjkb8/IN7Po0d0hQoF4TeMM+zYAJzoKQnVKOLg8pZVPT8wgganMIIEj6AD
-# AgECAhEAkKwIciD9xafEa1zHDfc9BjANBgkqhkiG9w0BAQwFADBXMQswCQYDVQQG
-# EwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMS4wLAYDVQQDEyVTZWN0aWdv
-# IFB1YmxpYyBUaW1lIFN0YW1waW5nIFJvb3QgUjQ2MB4XDTI2MDMyNTAwMDAwMFoX
-# DTQxMDMyNDIzNTk1OVowVTELMAkGA1UEBhMCR0IxGDAWBgNVBAoTD1NlY3RpZ28g
-# TGltaXRlZDEsMCoGA1UEAxMjU2VjdGlnbyBQdWJsaWMgVGltZSBTdGFtcGluZyBD
-# QSBSNDEwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQCu5EqiAa2CHGL5
-# Zi1bmgPM8NUXwYZJ+BtQqHps43GLTC+sjVLypsBh+8uv+TLkgtVGD//vSmA0qrzE
-# Lf9YRCh2MTAA/aGaQZKGg0BRCmziR3pbCnvgWjtGXBDUyn3j3K2lZAO8KxgFtlxw
-# OYEAkL+CCqK4v9zzTl8ZwzDpPMiDIFa5THk8an1ieF5I09cXNrPQw+1ER1liThaG
-# 0z6FrOpqwxZWmPRZQBw2E32878UB1bL0Zp91vuWZgsMpNNiPCoBj0/1F+LE8+NRo
-# kfqacFI0F2tftrRB2W7HQClLR9zjxFbWb5be2rceIfNyHUUfKGIvMI2NzoxSlxXn
-# FqUG887D8W1Cj8DFok688JKxWvHR/9aQykSbd+9Vutj36ij2sgq/125wTpUZ/AgC
-# 0ph50bRs7gFrUyaXE9wSsOqMvCCC+sEm7vd/BemSG0TSHNXSmyCba+FCzekeWX03
-# TRIcF3Laqd0Rw24OH7jpei4zaGhcI7nfdhBA4c8RScxNY6jeHLHHmSMMTk9Wqn7H
-# 4dLhUBP5YEwbgbN4uv1i9ltTnHli8t1xHV0StX9BFgrnmunTX19kUXY1H5ORJbRZ
-# yZDdvm1oZyteDj0SnMozr+YSmdIleDUTXdfoY7b2taz8s2+QbOxLxcahEIYGWzqu
-# 6h955tKwcANHcZ4gTmAhT3btuOiQsQIDAQABo4IBbjCCAWowHwYDVR0jBBgwFoAU
-# 9ndq3T/9ARP/FqFsggIv0Ao9FCUwHQYDVR0OBBYEFDp0pQxnxkJQwv21/Me7KTSC
-# 9Hq5MA4GA1UdDwEB/wQEAwIBhjASBgNVHRMBAf8ECDAGAQH/AgEAMBMGA1UdJQQM
-# MAoGCCsGAQUFBwMIMCMGA1UdIAQcMBowCAYGZ4EMAQQCMA4GDCsGAQQBsjEBAgED
-# CDBMBgNVHR8ERTBDMEGgP6A9hjtodHRwOi8vY3JsLnNlY3RpZ28uY29tL1NlY3Rp
-# Z29QdWJsaWNUaW1lU3RhbXBpbmdSb290UjQ2LmNybDB8BggrBgEFBQcBAQRwMG4w
-# RwYIKwYBBQUHMAKGO2h0dHA6Ly9jcnQuc2VjdGlnby5jb20vU2VjdGlnb1B1Ymxp
-# Y1RpbWVTdGFtcGluZ1Jvb3RSNDYucDdjMCMGCCsGAQUFBzABhhdodHRwOi8vb2Nz
-# cC5zZWN0aWdvLmNvbTANBgkqhkiG9w0BAQwFAAOCAgEAMt5SR2bxngNm+N8oc6Gq
-# 76Gx1c235fkX7jw8Ho9MAkJGADerHE7dhsBXttqmzgr/7ZZahZSykGRPhPY1crj0
-# 28kB8KzO0dKC2qQBAwtfgqMLKkkX/6bYq2uT33eD6ByAp2/XKD0LcmZh0kKecvSB
-# r6ln9ajX6u1dnx2fA7xEKy1M3qBhfQSUWLtjs2nFt0ELVLptzTlX9ID0cL+iOPfd
-# boZ3CelT+JXKVKR2Sge0d4YiFAtPZkfSo8z1Z1x7y/Z9mwMIlBAnyuWXs4YsNuxd
-# rYIt/QxE31PDOJ9DesS4Bc7H9OTORlEV/AvfiF/VepKZpira1MzLYuCw+uoLZn/p
-# kpvd+CvNTS+mEHjBJNa6WK1j8qXFu+jIq+sG9QILHiyB6p/xpHrkJu8zkw393+Vq
-# F9eKlTY2VjRxdycZLrVemZ4Yp3wi33b+W58CllH3HqjmowlZ7SOrgmx8YwYOkgrH
-# sXOQHyBp6O4FRb8In0+FzjT7ElGie9V7CfhL3IlVFZ4zjuKsZtH1iU3fGu4z/JnO
-# GT6sCb0BbTqe/uhvpFCQBdH5xPGIA/LrbQUXjU2tWJgHhTIqnN/HvHyOHi5tM4zP
-# 3nhgh2rJ6Kqq2xsHBeNYs/R18xQ8DeIg+c90Eoaeh0YlN1KU8AyYol3K9M+qY5ez
-# 8syd/7ZlrRnoVewgH3P1pcswggbiMIIEyqADAgECAhEA507yVbBQT/rbpt/3/Iuj
-# FTANBgkqhkiG9w0BAQwFADBVMQswCQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGln
-# byBMaW1pdGVkMSwwKgYDVQQDEyNTZWN0aWdvIFB1YmxpYyBUaW1lIFN0YW1waW5n
-# IENBIFI0MTAeFw0yNjAzMjUwMDAwMDBaFw0zNzA2MjQyMzU5NTlaMHIxCzAJBgNV
-# BAYTAkdCMRcwFQYDVQQIEw5HcmVhdGVyIExvbmRvbjEYMBYGA1UEChMPU2VjdGln
-# byBMaW1pdGVkMTAwLgYDVQQDEydTZWN0aWdvIFB1YmxpYyBUaW1lIFN0YW1waW5n
-# IFNpZ25lciBSMzcwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQCy/8Nt
-# S9xQ2UUtBRF32bj7VK3n4m50Uqjk/zTciSziYV40H1LKah0/oEklYG42E4VCP3Dv
-# sBUB6DmpCkDZ0jCnZBPIEevaH15ZJOQwFWP2ZXr5YjlJpb68Nlbs+ElNvKx32/1Y
-# Hde3qqUSLybjulxPLz6T85+HOIqK7M1Bep8LspyhEP/q6nw5kGxTSrGvufmeH+JF
-# 8CnVBcVMFA40FlIYh0cDJVFhhfTfdWgLy/vWuLMQoKkf3s/FvByf16r0rtbyHm/i
-# emwxSioJL9zyZDDKUNAbHXl0dhXo2VxUV2NcPXWXuoKsjL+6cfk6Vm2DHnxAlFdF
-# saBDIF1JOkSnC6PeLlBznZn2buF3vIIYJcq6N/zeFRCk4/HXDz7zgRsRRMdUB+rh
-# yk5FoZaBjw0nLq3GZ3fClLUx5es5pUAxzNODMBn7JkFYip2BAGBPER5eV0ROhk6t
-# GTG+fUiMiV+vgjg1YnP5FvnYWyEtWeQD/B2hp3vz0RvtdkM0p3igyadzrfpOBq5p
-# pVk/YsuhTQkP99ivneHAGfi5e7lmxJ+meoBPrRLuzMmb81rzzbESjJHMsn5RVtc6
-# Ucs7rcMqQC13PUIO7BbGBETV2ufCmV6lPTp3P7XJOvmnUCRTPbVvMTpxP/z+SOHg
-# 4/OCBhiqs4FA9+4oQvlkk9w32NGASli9GWrm5wIDAQABo4IBjjCCAYowHwYDVR0j
-# BBgwFoAUOnSlDGfGQlDC/bX8x7spNIL0erkwHQYDVR0OBBYEFGEQ6XoSr1HEhdTy
-# z6R0D1DNIK/4MA4GA1UdDwEB/wQEAwIGwDAMBgNVHRMBAf8EAjAAMBYGA1UdJQEB
-# /wQMMAoGCCsGAQUFBwMIMEoGA1UdIARDMEEwCAYGZ4EMAQQCMDUGDCsGAQQBsjEB
-# AgEDCDAlMCMGCCsGAQUFBwIBFhdodHRwczovL3NlY3RpZ28uY29tL0NQUzBKBgNV
-# HR8EQzBBMD+gPaA7hjlodHRwOi8vY3JsLnNlY3RpZ28uY29tL1NlY3RpZ29QdWJs
-# aWNUaW1lU3RhbXBpbmdDQVI0MS5jcmwwegYIKwYBBQUHAQEEbjBsMEUGCCsGAQUF
-# BzAChjlodHRwOi8vY3J0LnNlY3RpZ28uY29tL1NlY3RpZ29QdWJsaWNUaW1lU3Rh
-# bXBpbmdDQVI0MS5jcnQwIwYIKwYBBQUHMAGGF2h0dHA6Ly9vY3NwLnNlY3RpZ28u
-# Y29tMA0GCSqGSIb3DQEBDAUAA4ICAQAD6j2N0azN+hl6k6bKB5/U6VuSOs93ZBb3
-# Pczy9VtBIKu4947Z5GwL0aFngIxl+GSuLFrJgPruBCRvKJEJsm7kv+LQ1COVCEG9
-# tZ+IRtr4ocUoa53lgdFaENlS0N4wgkZkbQEPv+x+1lSjYh+T4JeL9mUznT7Erc6S
-# p5dWLka5sMP/m3GZi6oJPdPcsCKWagH7m2H2xDGIyHJC5PdH9phvi/KmhkktiSVT
-# NNqVeV5bWdX2zhRE6UTfz0IcMoCL996lFIydXxOCE4MNDHDM0as4lnTiT/KHMccO
-# 6l8c9TnUVgmpci9ar1IABZ2U1XUkYjGGSn9MC3EHDP9V39VuBVvZ33/BEV/EWSRr
-# f07T7jFplKX+gQr/UOqPGMlE7ZJ72UaUkNJy7bVl3bcLKzdpjIHzLkf/4MVa1V7w
-# 8wqCv5W4gOnRGTlud5UMARbRM8BPxR/CXYXoMmIOD8pmTk2axgRL4LG8XtuchISd
-# CHRmtacAmLGq5XSYSVTHTXADlO48iDKh3HM2r98LSF6f0sG12d8V9Jn7C3wDUieO
-# xuKj4MdWrW+hiJU2kF87v6eH00HgCFFc2V0+CvfOCMn7juzS41jLaINcBlKWQ/fK
-# b/uDLfWOW73z1I2lFY7Xj8tQ1XYtK5eREjWItM8jpl1cbQOc88btR+0XS2TmboE/
-# 141+va2PWzCCBvUwggTdoAMCAQICEAaH+JY14oSaZgqqrdpoQFswDQYJKoZIhvcN
-# AQELBQAweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgMBVRleGFzMRAwDgYDVQQHDAdI
-# b3VzdG9uMREwDwYDVQQKDAhTU0wgQ29ycDE0MDIGA1UEAwwrU1NMLmNvbSBDb2Rl
-# IFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBSMTAeFw0yNjEwMTMwMjQ4MDJa
-# Fw0yNzEwMTMwMjQ4MDJaMFwxCzAJBgNVBAYTAkZSMRswGQYDVQQHDBJDaGFudGVs
-# b3VwLUVuLUJyaWUxFzAVBgNVBAoMDk5pY29sYXMgRmFiZXJ0MRcwFQYDVQQDDA5O
-# aWNvbGFzIEZhYmVydDCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBALIO
-# gk9JhUOIwVdqZSEuLlhUqFakR3fNmO12GeAlE3v+5zwUVJV13Sk2TDB8xoIhvHRF
-# zRPCtV3vdA4JfxZ6K8wBZazVksH+rdu1AFMPcZKrUQ1VaVYKYsaVpAMI3EHixvmD
-# KgZBmxYt+Uxr0tt5TxVry6eA8QEa79eTLWfzYzUwgABlJTD9oRVQZJxJq52IxBsn
-# ifd7JdtEUll0ECzapXpwXZBgq0FuF4x7UYyQBKgAuvITep1nr6KUkPAi1FewNURX
-# xxWqw686y869PzYyHUsiHzPYUoZZ99TQ65LQelKbNlyMq7TwzQe345FuI6S5TqkB
-# n2CrFPRKxOEpxbIdMjjo4rXoModUb2fcB/vtwxeApiX05YuZf4BCJvMQgq8sSPiu
-# RKIFt8LtcrvDU9oXLx43YezqUcj8hQLi2fDH1+5DwCaZ7gnjrpLc2P9tHlQ/Gw4J
-# Y/uM4Ks7J3Ef7ek/+8Nfx8aUcq1aCrxMkcfpqYWIeYzHRGtAY8Ti9LwCaXRmUn1x
-# pj5v8j6kZ+Uk05DLc5FUFz23L4CjNJbsxXECjx5N6nRyxF2vIH/d5LWA2yxOVndl
-# B61890mcTVERz3SFwq9aoK6kL3u9ONZDKc65AyOQ5xtpb0RuNdPIKdNmxxtJrism
-# ZQ3Qjq2u4WaJ7tpzu/bBWpZa7s8zYtKPfeD6FpLFAgMBAAGjggGVMIIBkTAMBgNV
-# HRMBAf8EAjAAMB8GA1UdIwQYMBaAFFTC/hCVAJPNavXnwNfZsku4jwzjMHoGCCsG
-# AQUFBwEBBG4wbDBIBggrBgEFBQcwAoY8aHR0cDovL2NlcnQuc3NsLmNvbS9TU0xj
-# b20tU3ViQ0EtQ29kZVNpZ25pbmctUlNBLTQwOTYtUjEuY2VyMCAGCCsGAQUFBzAB
-# hhRodHRwOi8vb2NzcHMuc3NsLmNvbTBRBgNVHSAESjBIMAgGBmeBDAEEATA8Bgwr
-# BgEEAYKpMAEDAwEwLDAqBggrBgEFBQcCARYeaHR0cHM6Ly93d3cuc3NsLmNvbS9y
-# ZXBvc2l0b3J5MBMGA1UdJQQMMAoGCCsGAQUFBwMDME0GA1UdHwRGMEQwQqBAoD6G
-# PGh0dHA6Ly9jcmxzLnNzbC5jb20vU1NMY29tLVN1YkNBLUNvZGVTaWduaW5nLVJT
-# QS00MDk2LVIxLmNybDAdBgNVHQ4EFgQUaFMd+t9JfcANX1KZCpMNhlCMZf4wDgYD
-# VR0PAQH/BAQDAgeAMA0GCSqGSIb3DQEBCwUAA4ICAQBN6I+nDbsJQ06ItQcI4LAO
-# XY30TeAyIgWAxWSEWGiEXv6xHZyLc92qkEHRbsF5yQPzEBJotlgBnpPBnmRfkeNb
-# PBW3A8QVBAaErffE7gRPtMYMUFg4j4YV2l9QMPVdBheGZ5XwksNXrtiogEmip+wa
-# NDy2xAF33737UV6H/5MqrcPIiA+iOEYa3+QyN1lWUKHWpFFJlp2584lrxGTlmzTn
-# 88D/uwcBLe40ADX25hH2+Ke+a38uXUFcJ4kw0r3aOsZK23tQq/dxku3CbWtfCBuQ
-# qCFVJnSvrFt/AdbC7svDItDLLTF1d9NOMmkbsy3TWgDNH/VgBXq8XpokAtJHZgOO
-# P5Vld5VZDFiUsJBwZJEoPBIdIcXBs0x9sZrQ4SyRzTS0cJCPbtlK/h2ywredKAYE
-# lfAXArP9YqovPOIgv8rl/hyL/WIE1DWfHOJS2quFbpYiaVy7tm7hyLE5DtL9PuaA
-# jPdc401WZlC3h9/DdFa/N6bIiVbgUsUMreZ0Va6WM+xQAquYLVxC5MlYqv6xjpSS
-# mka4EOllqnqCF6ioVRQHT/4wBJtjPHs6FWLFID8imNjnLnnFfXKLpQHMVCFMnceq
-# mIjn7Bo+bg8u5eGmI7we+9cJFDM1EMMc3A2FybTDE2lkXup/RHpkeu43O97uQich
-# YNz3wOVkdcGYrJXHQmbkujGCBmYwggZiAgEBMIGMMHgxCzAJBgNVBAYTAlVTMQ4w
-# DAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENv
-# cnAxNDAyBgNVBAMMK1NTTC5jb20gQ29kZSBTaWduaW5nIEludGVybWVkaWF0ZSBD
-# QSBSU0EgUjECEAaH+JY14oSaZgqqrdpoQFswDQYJYIZIAWUDBAIBBQCggYQwGAYK
-# KwYBBAGCNwIBDDEKMAigAoAAoQKAADAZBgkqhkiG9w0BCQMxDAYKKwYBBAGCNwIB
-# BDAcBgorBgEEAYI3AgELMQ4wDAYKKwYBBAGCNwIBFTAvBgkqhkiG9w0BCQQxIgQg
-# nqV2yzADhqJ5UE1thYF7Lj+xR6wSWSRgiQUH7qYZzDUwDQYJKoZIhvcNAQEBBQAE
-# ggIALRSqiGGO8oNS1QMYnuGxfIE6G060U2Z1J8y5QVX1Dh3JYH8VN2g6Tw0dzf1Q
-# im26lgnOWItrftJQ2Qnz/ZBqVtRFvN0G02SbaGBNvr18mSkrHdx5D/qkAOcA/Y7S
-# Q3NmMfkhTUmNPHdmoXyVKE0AKqvqoOLfP+8ot4t6jUTZHj108MC9TJ/3TRVBwgai
-# aeCBkU8sXrcgL2ph6zdBmhb0nlUkG83mGId5haBvVPJae1av/re1bQrERGVxp3Cp
-# sSnoGAwypVCrUDZa6cEQeIOGj4SWyrUunPARPz5gOK4gGG4NGfgapflKOcGRuEx1
-# ZvP1UrcZq9es3z19z612NAg2RGOK4Zhslku6s+xzASEjOgnSr1OOGEGj59Q/HKG4
-# lZmURp9LjJ621oLlVhblNcGFi/ef9WeBLEdRkVJSD/ITub2WJMoBWdtfBljX7JJ2
-# LOqp8YpYhO4q6TH19LDI9BVT8Al2KA+qWSz/pX4Omd0sGwYIKaNebe4X5+zCF1sg
-# FwbdpjrFfXTbBEZTCkf2LqqS1H3ds25MQl07mlPiFD4Ov3fEE+uWKsuUtp5IrYVh
-# IPvbUxcyRTBapzgFlioHGFVFg7ZmIGXdqULexh3cjECWEwdj5kRCMfkdlkPyF2CY
-# xCpDGBYfUZ7xHxc7iNjxTwFEnyJmfmiD5sPPjie+crgjy7OhggMjMIIDHwYJKoZI
-# hvcNAQkGMYIDEDCCAwwCAQEwajBVMQswCQYDVQQGEwJHQjEYMBYGA1UEChMPU2Vj
-# dGlnbyBMaW1pdGVkMSwwKgYDVQQDEyNTZWN0aWdvIFB1YmxpYyBUaW1lIFN0YW1w
-# aW5nIENBIFI0MQIRAOdO8lWwUE/626bf9/yLoxUwDQYJYIZIAWUDBAICBQCgeTAY
-# BgkqhkiG9w0BCQMxCwYJKoZIhvcNAQcBMBwGCSqGSIb3DQEJBTEPFw0yNjExMzAw
-# NTA2MTRaMD8GCSqGSIb3DQEJBDEyBDBt95C7rQAmzPp/a35ZqGjtr/3PoP2Uthig
-# ukPbHWVgxc0jwxoYsXe4I3+0zEsB8F0wDQYJKoZIhvcNAQEBBQAEggIAsJeUzimq
-# nq1lyU1fCTHHGjxEIbIINowvMdmk64kEVSNzkDSmkeJd8IQaFP+ySznyi/G0oa3P
-# aa/+oQLs7V5ITGb/jxSg6B0P2sWmc+DfURTmVCjidNBjhzktb+8gK54bX6PUSLpN
-# u+cNCB3gwh0Vwb4KT63IefTvkjve3EQYXXv5MVkxgQ6FIvHeGc6bGTd46B+WiXjY
-# 5nHXYPv5IFGsSV71GIi6hFD3sqCFWafzGOUrf/6GIhcnKdrf6jI9ojo8G/0UcEIB
-# bCWQF9kE/MR1IY3IeENskN7XHUFkP+HmVKkvGA+3wsXnlq4ojDrCeiyM1hZ+vsgU
-# Je7UdOm7DM1r4YiUPfRUaz3ZenKyx1IBbLNkLwaF+W/lcDAcCSnWIYlx/3ODjP/K
-# lq7RSaIHT9tLmPUg3C6/fgm+dtfoKvFT7T5DnpBjcRusXlv+JmWwrl0dS1n2HzoV
-# P/taxjxzaSSkGfl1Qe/XG0dRtkoJWenKbN8Y1RdCd+6ZnAZUa9yJuKhkJFdd4keY
-# ADR2m5RrKT0PrHMD2HFIJjBEXEyGw1nhQMmtv8JZofFoGM79pbyHoi6ahuRjUMCo
-# mFGCQY0BJQb4PTCtgLRq4WX6NxA8yMsIK8O6Z35ZJ3YkwQfRbcWKMQQzof9bT0ZS
-# 7dALmPJMQ6D6iWOd9wA19LzZoubp7FF0Q4I=
+# MIIG9TCCBN2gAwIBAgIQBof4ljXihJpmCqqt2mhAWzANBgkqhkiG9w0BAQsFADB4
+# MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24x
+# ETAPBgNVBAoMCFNTTCBDb3JwMTQwMgYDVQQDDCtTU0wuY29tIENvZGUgU2lnbmlu
+# ZyBJbnRlcm1lZGlhdGUgQ0EgUlNBIFIxMB4XDTI2MTAxMzAyNDgwMloXDTI3MTAx
+# MzAyNDgwMlowXDELMAkGA1UEBhMCRlIxGzAZBgNVBAcMEkNoYW50ZWxvdXAtRW4t
+# QnJpZTEXMBUGA1UECgwOTmljb2xhcyBGYWJlcnQxFzAVBgNVBAMMDk5pY29sYXMg
+# RmFiZXJ0MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAsg6CT0mFQ4jB
+# V2plIS4uWFSoVqRHd82Y7XYZ4CUTe/7nPBRUlXXdKTZMMHzGgiG8dEXNE8K1Xe90
+# Dgl/FnorzAFlrNWSwf6t27UAUw9xkqtRDVVpVgpixpWkAwjcQeLG+YMqBkGbFi35
+# TGvS23lPFWvLp4DxARrv15MtZ/NjNTCAAGUlMP2hFVBknEmrnYjEGyeJ93sl20RS
+# WXQQLNqlenBdkGCrQW4XjHtRjJAEqAC68hN6nWevopSQ8CLUV7A1RFfHFarDrzrL
+# zr0/NjIdSyIfM9hShln31NDrktB6Ups2XIyrtPDNB7fjkW4jpLlOqQGfYKsU9ErE
+# 4SnFsh0yOOjitegyh1RvZ9wH++3DF4CmJfTli5l/gEIm8xCCryxI+K5EogW3wu1y
+# u8NT2hcvHjdh7OpRyPyFAuLZ8MfX7kPAJpnuCeOuktzY/20eVD8bDglj+4zgqzsn
+# cR/t6T/7w1/HxpRyrVoKvEyRx+mphYh5jMdEa0BjxOL0vAJpdGZSfXGmPm/yPqRn
+# 5STTkMtzkVQXPbcvgKM0luzFcQKPHk3qdHLEXa8gf93ktYDbLE5Wd2UHrXz3SZxN
+# URHPdIXCr1qgrqQve7041kMpzrkDI5DnG2lvRG4108gp02bHG0muKyZlDdCOra7h
+# Zonu2nO79sFallruzzNi0o994PoWksUCAwEAAaOCAZUwggGRMAwGA1UdEwEB/wQC
+# MAAwHwYDVR0jBBgwFoAUVML+EJUAk81q9efA19myS7iPDOMwegYIKwYBBQUHAQEE
+# bjBsMEgGCCsGAQUFBzAChjxodHRwOi8vY2VydC5zc2wuY29tL1NTTGNvbS1TdWJD
+# QS1Db2RlU2lnbmluZy1SU0EtNDA5Ni1SMS5jZXIwIAYIKwYBBQUHMAGGFGh0dHA6
+# Ly9vY3Nwcy5zc2wuY29tMFEGA1UdIARKMEgwCAYGZ4EMAQQBMDwGDCsGAQQBgqkw
+# AQMDATAsMCoGCCsGAQUFBwIBFh5odHRwczovL3d3dy5zc2wuY29tL3JlcG9zaXRv
+# cnkwEwYDVR0lBAwwCgYIKwYBBQUHAwMwTQYDVR0fBEYwRDBCoECgPoY8aHR0cDov
+# L2NybHMuc3NsLmNvbS9TU0xjb20tU3ViQ0EtQ29kZVNpZ25pbmctUlNBLTQwOTYt
+# UjEuY3JsMB0GA1UdDgQWBBRoUx3630l9wA1fUpkKkw2GUIxl/jAOBgNVHQ8BAf8E
+# BAMCB4AwDQYJKoZIhvcNAQELBQADggIBAE3oj6cNuwlDToi1BwjgsA5djfRN4DIi
+# BYDFZIRYaIRe/rEdnItz3aqQQdFuwXnJA/MQEmi2WAGek8GeZF+R41s8FbcDxBUE
+# BoSt98TuBE+0xgxQWDiPhhXaX1Aw9V0GF4ZnlfCSw1eu2KiASaKn7Bo0PLbEAXff
+# vftRXof/kyqtw8iID6I4Rhrf5DI3WVZQodakUUmWnbnziWvEZOWbNOfzwP+7BwEt
+# 7jQANfbmEfb4p75rfy5dQVwniTDSvdo6xkrbe1Cr93GS7cJta18IG5CoIVUmdK+s
+# W38B1sLuy8Mi0MstMXV3004yaRuzLdNaAM0f9WAFerxemiQC0kdmA44/lWV3lVkM
+# WJSwkHBkkSg8Eh0hxcGzTH2xmtDhLJHNNLRwkI9u2Ur+HbLCt50oBgSV8BcCs/1i
+# qi884iC/yuX+HIv9YgTUNZ8c4lLaq4VuliJpXLu2buHIsTkO0v0+5oCM91zjTVZm
+# ULeH38N0Vr83psiJVuBSxQyt5nRVrpYz7FACq5gtXELkyViq/rGOlJKaRrgQ6WWq
+# eoIXqKhVFAdP/jAEm2M8ezoVYsUgPyKY2OcuecV9coulAcxUIUydx6qYiOfsGj5u
+# Dy7l4aYjvB771wkUMzUQwxzcDYXJtMMTaWRe6n9EemR67jc73u5CJyFg3PfA5WR1
+# wZislcdCZuS6MYIYETCCGA0CAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
+# BVRleGFzMRAwDgYDVQQHDAdIb3VzdG9uMREwDwYDVQQKDAhTU0wgQ29ycDE0MDIG
+# A1UEAwwrU1NMLmNvbSBDb2RlIFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBS
+# MQIQBof4ljXihJpmCqqt2mhAWzANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3
+# AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisG
+# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCAVZjNH37L/
+# Gd6yIv9/SXTbfjbpi3hQWgYnhpacBzWILTANBgkqhkiG9w0BAQEFAASCAgBD0lSy
+# S6VKBeIfCDLaFV4w+2FWdmuVPIRe+UbnISmh02HXpRLBwEm8IjgOL7gQaSQuTzAh
+# H1GjIxQ07BXJcxcC7D2MepOsYLwQ1niAG70d7BcZvzfLDf04ntl+HxMN4SVKZr+S
+# hjrOSFH5eVj1J/Ob821duZsFHdj95M080pbbq5u3ROpkeYqH8Au6f0rVWbgTEosv
+# fhG3hmKosb3laaOSdGQijeUzq+4GNtksJOhueohO74VIOwrN6fAspw9s9/m2wau3
+# fFYiB3QNsrLW4ho1iyrnQdXizu42WWfRrNurlTtCLw/IRnKupac9UpfaEKN/etEk
+# VTo9JPmnkjobdi1fIWzEamDaMMyVNMsT7Yi/C4/MVAEROAME7SJ88M9Hp+Rn4fKd
+# 6SoLcUIU7gzYJq4PNNea+t+0EQzXQ3zo8kylhr8gJrCHueDWEinf3yt+nf5ubMhD
+# CupFUhPBaefwCDmF29f5qzJO/mvnvHX6e+gNIO46Nf2V/bEF+JWQS2DSW+UOxLiV
+# AaDGHAjcrxS4vTXw1rf3ZalPYp9x7LBxPNHL9oDg6UIehajJy1C7F+XmFS0ZoDJO
+# S7eh5/+WM6rLv4G9iBrhI/oaa0tpRngaDT+9GRLm8FeSzWQeZRagk3ljIbCr7yp6
+# 8KNYAxeBT7JL+j+1SHb6Yu/cn/SLE9jTujzN96GCFM4wghTKBgorBgEEAYI3AwMB
+# MYIUujCCFLYGCSqGSIb3DQEHAqCCFKcwghSjAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
+# BgsqhkiG9w0BCRABBKB6BHgwdgIBAQYMKwYBBAGCqTABAwYBMDEwDQYJYIZIAWUD
+# BAIBBQAEINvHwWPkM2y8GhdLcfnLq2UaNXXJauaHt6f3DTl8hZA6AggxJasWItej
+# hRgPMjAyNjEyMDQxMzM1MDRaMAMCAQECECfeIr6iTVx9o8EpWpA7DH6gghGnMIIE
+# 8zCCAtugAwIBAgIQVEP4N71a7hgBhHK4XNqO4zANBgkqhkiG9w0BAQsFADByMQsw
+# CQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24xETAP
+# BgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFtcGluZyBJ
+# c3N1aW5nIFJTQSBDQSAyMB4XDTI2MDYxMjE3MjI0NloXDTM2MDYwOTE3MjI0NVow
+# bjELMAkGA1UEBhMCVVMxDjAMBgNVBAgMBVRleGFzMRAwDgYDVQQHDAdIb3VzdG9u
+# MREwDwYDVQQKDAhTU0wgQ29ycDEqMCgGA1UEAwwhU1NMLmNvbSBUaW1lc3RhbXBp
+# bmcgVW5pdCAyMDI2IEUxMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6CWLuGYT
+# LkiSOPMLNskOBthXsIhRSA46feOQwvSLcDaNh6vxUzBKEx1KdFBRFs7OHrnH/K0V
+# A6MbDQIFpUg0PaOCAVIwggFOMB8GA1UdIwQYMBaAFHCaZcFDgKP86bFkiW7xMJwJ
+# Icl8ME0GCCsGAQUFBwEBBEEwPzA9BggrBgEFBQcwAoYxaHR0cDovL2NlcnQuc3Ns
+# LmNvbS9TU0wuY29tLXRpbWVTdGFtcGluZy1JLVIyLmNlcjBRBgNVHSAESjBIMDwG
+# DCsGAQQBgqkwAQMGATAsMCoGCCsGAQUFBwIBFh5odHRwczovL3d3dy5zc2wuY29t
+# L3JlcG9zaXRvcnkwCAYGZ4EMAQQCMBYGA1UdJQEB/wQMMAoGCCsGAQUFBwMIMEIG
+# A1UdHwQ7MDkwN6A1oDOGMWh0dHA6Ly9jcmxzLnNzbC5jb20vU1NMLmNvbS10aW1l
+# U3RhbXBpbmctSS1SMi5jcmwwHQYDVR0OBBYEFCesA1a6KGq6FzuDPUB/eagk7MM8
+# MA4GA1UdDwEB/wQEAwIHgDANBgkqhkiG9w0BAQsFAAOCAgEAT3ZuzvwDnsIZTXBn
+# +hjmuBXgzB12fbYxT9uYe6ZvhvpbZWKcyDQgacETkPw8k6yeqnYCYyFZ063lMPEq
+# AhAD2nMG614Zh7PtHW9DWqfsgivxbPYBeN+t7UxgkYT3expbWMdPEqBtWVyHOvLc
+# KvMxgJWfJjANwVkwVDfky/j7cf28+iimN8PKc7S/u8/LenRRnV2W2YfncRnkz9Cf
+# s5nRDzaZguiHrrp2GxwgnNQSH4GBjHOl3PzLsnVbGoZKi4ZEjgXups4mGGOK7+GB
+# 2HAlQn+OS944cHqlkH0gElt2WezoCNRpELph9qaxuBnjSEqXWWfgE6yGBwO0uxKN
+# qpWVTHmAwr6SvBPofxubXIuEn9ivR4CLOuAxUSrJ41ZBg/qqG0oJjF6GkRKbxq7c
+# yWSkEZYJhmKCg2Hg5fXHagOxiwbmn5JPZ1vhWCrbk3v/dTx2gvTK5+erC5H9/rTc
+# ljUI776yd2rfhjfkpvyAsbtXs4D7nrnw8i9wor5+fdtRSJBVxqzLmykFftoL0Up2
+# Q++tyKCUdribdcnrB4HKS3s+t3AjdcbA06DCL8GifQi9fL0yRBRNlA4o6BP+Sr75
+# 5MaCNjURYZDvDyxJHBBT7cqjZIwsiR8s+6860noFbBBtdge2Iw7CPC/1Q31I27hV
+# olS7B0yao3v8X2MtWy3msZlXTcEwggXdMIIDxaADAgECAgh7LJvTFoAymTANBgkq
+# hkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNV
+# BAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8GA1UEAwwo
+# U1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAeFw0xNjAy
+# MTIxNzM5MzlaFw00MTAyMTIxNzM5MzlaMHwxCzAJBgNVBAYTAlVTMQ4wDAYDVQQI
+# DAVUZXhhczEQMA4GA1UEBwwHSG91c3RvbjEYMBYGA1UECgwPU1NMIENvcnBvcmF0
+# aW9uMTEwLwYDVQQDDChTU0wuY29tIFJvb3QgQ2VydGlmaWNhdGlvbiBBdXRob3Jp
+# dHkgUlNBMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA+Q/doyt9y9Aq
+# /uxnhabnLhu6d+Hj9a+k7PpKXZHEV0drGHdrdvL9k+Q9D8IWngtmw1aUnheDhc5W
+# 7/IW/QBi9SIJVOhlF05BueBPRpeqG8i4bmJeabFf2yoCfvxsyvNB2O3Q6Pw/YUjt
+# sAMUHRAOSxngu07shmX/NvNeZwILnYZVYf16OO3+4hkAt2+hUGJ1dDyg+sglkrRu
+# eiLH+B6h47LdkTGrKx0E/6VKBDfphaQzK/3i1lU0fBmkSmjHsqjTt8qhk4jrwZe8
+# jPkd2SKEJHTHBD1qqSmTzOu4W+H+XyWqNFjIwSNUnRuYEcM4nH49hmylD0CGfAL0
+# XAJPKMuucZ8POsgz/hElNer8usVgPdl8GNWyqdN1eANyIso6wx/vLOUuqfqeLLZR
+# Rv2vA9bqYGjqhRY2a4XpHsCz3cQk3IAqgUFtlD7I4MmBQQCeXr9/xQiYohgsQkCz
+# +W84J0tOgPQ9gUfgiHzqHM61dVxRLhwrfxpyKOcAtdF0xtfkn60Hk7ZTNTX8N+TD
+# 9l0WviFz3pIK+KBjaryWkmo++LxlVZve9Q2JJgT8JRqmJWnLwm3KfOJZX5es6+8u
+# yLzXG1k8K8zyGciTaydjGc/86Sb4ynGbf5P+NGeETpnr/LN4CTNwumamdu0bc+sa
+# pQ3EIhMglFYKTixsTrH9z5wJuqIz7YcCAwEAAaNjMGEwHQYDVR0OBBYEFN0ECQei
+# 9Xp9UlMSkpXuOIAlDaZZMA8GA1UdEwEB/wQFMAMBAf8wHwYDVR0jBBgwFoAU3QQJ
+# B6L1en1SUxKSle44gCUNplkwDgYDVR0PAQH/BAQDAgGGMA0GCSqGSIb3DQEBCwUA
+# A4ICAQAgGBGUKfsmnRweHnBh8ZVyk3EkrWiTWI4yrxuzcAP8JSt0hZA9eGr0uYul
+# lzu1GJG7Hqf5QFuR+VWZrx4R0Fwdp2bjsZQHDDI5puobsHnYHZxwROOK3cT5lR+K
+# OEM/AYWlR6c9RrK85SJo93uc2Cw+CiHILTOsv8WBmTF0wXVxxb6x8CNF9J1r/Blj
+# naO8BMYYCyW7U4kPs4BQ3kXuRH+rlHhkmNP2KN2H2HBldPsOuRPrpw9hqTKWzN67
+# 7WNMGLupQPegVG4giHF1GOp6tDRy4CMnd1y2kOqGJUCr7zMPy5+CvqIg+/a1LRrm
+# woWxdA/7yGUCpFIBR91JIsG/2OtrrH7e7GMzFbcjCI/GD41BWt2OxbmP5UU/eNu6
+# 0htAsf5xTT/ggaK6XrTsFeCT3QgffuFVmQsh3pOeCvvmo0m9NjD+53eyoHWXtS2B
+# iBdlIPfakACfyVLMMso1fPU9D9gr1/UmbMkGNJYW6nBZGjJ5eQu2iH8PUkg9v2zY
+# okQu0U63cljTiROV/kSr+NeLG26cvCygW9VqAK9fN+HV+hALmJyG5yaPzvDsbopX
+# C4DjTrLAoGNhkLpVaDd0araS25+hhiK2ZScO7LafQmDkZ8K12kELxNOLYRu8+h+R
+# K9dEB166KazZxenvU0ha64DxKFghzbAGVfsnP1OQcKkEHlcnuTCCBsswggSzoAMC
+# AQICEFKdu8K4iYf1g4DgsOuiBjYwDQYJKoZIhvcNAQELBQAwfDELMAkGA1UEBhMC
+# VVMxDjAMBgNVBAgMBVRleGFzMRAwDgYDVQQHDAdIb3VzdG9uMRgwFgYDVQQKDA9T
+# U0wgQ29ycG9yYXRpb24xMTAvBgNVBAMMKFNTTC5jb20gUm9vdCBDZXJ0aWZpY2F0
+# aW9uIEF1dGhvcml0eSBSU0EwHhcNMjYwNjEyMTY0MjE1WhcNNDEwMjEyMTczOTM5
+# WjByMQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0
+# b24xETAPBgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFt
+# cGluZyBJc3N1aW5nIFJTQSBDQSAyMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIIC
+# CgKCAgEAny+r5nNNkLwxRps2B3laUGNU9y7vWiJ5013yf0iXz65bQdwa9bjj8l/S
+# keXqHGqfSh2Foae+80E8mDEf93oIwjsy2CX2cXmKxqtF8HJGYB4f6yRhKED50wkb
+# OysL02IXf+/EZna44jffhhVz4OU/k52xQ/PnIg/uFhc2Wk+Sc/CHqAr+lYVkPz7L
+# y5RqB9f1RKGr9JC37W1LgVdHC50dNIdsa3QXPhltYZubR3npE4Bbfi0joUW5n5O0
+# ayweN45R/YVLxA0YGlp1OHVfVnsqXq8bhnw1Lc4kjJ6XOgXlOlw/a8ze57TvbduZ
+# l3ehewTmvO0Aky/nqOWDS9IPPxdxdG6vprBbSuHlxNANBAbHTiFgkfZmf0dZYlT/
+# AnZIoFxAq0HILPolf4OgWgET76SiWSlm2XYRIXwVjpeqG0plvXwRIQBzSiEJj7Qe
+# QFnCvHx4gQMINvN3+yG/1rxhEbajGve0tTP3lX4PPOHVAE0QJp4ZzPI1YYJkhVRr
+# iVVxVRU4Fsg4BPwP6I+YLmHb1tZ4RLwOFNLh/gJYDgPlChCoxOogFxXgwPZZrDyE
+# RYB0aeOexW0OKacN4RRu9cqF2KKu/Ab5AL7eYDLVGUPrEEyYbIMApVKqpebc0/jD
+# QniC+3rkauRAjgVc8m1ip/CQgG1Dw4Z9ulVRAY9VR6Za26LsTbUCAwEAAaOCAVEw
+# ggFNMBIGA1UdEwEB/wQIMAYBAf8CAQAwHwYDVR0jBBgwFoAU3QQJB6L1en1SUxKS
+# le44gCUNplkwTQYIKwYBBQUHAQEEQTA/MD0GCCsGAQUFBzAChjFodHRwOi8vY2Vy
+# dC5zc2wuY29tL1NTTGNvbS1Sb290Q0EtUlNBLTQwOTYtUjEuY2VyMD8GA1UdIAQ4
+# MDYwNAYEVR0gADAsMCoGCCsGAQUFBwIBFh5odHRwczovL3d3dy5zc2wuY29tL3Jl
+# cG9zaXRvcnkwEwYDVR0lBAwwCgYIKwYBBQUHAwgwQgYDVR0fBDswOTA3oDWgM4Yx
+# aHR0cDovL2NybHMuc3NsLmNvbS9TU0xjb20tUm9vdENBLVJTQS00MDk2LVIxLmNy
+# bDAdBgNVHQ4EFgQUcJplwUOAo/zpsWSJbvEwnAkhyXwwDgYDVR0PAQH/BAQDAgGG
+# MA0GCSqGSIb3DQEBCwUAA4ICAQBlFFvNMemA6iBiBYo56IKQjWhWuQaYKuo4qpf0
+# KJNERAt1gz+HsA2SL3xA/V+EA8SRPNP9SvX0is+5mDsppYvpKyYGqYP36YFW0mbF
+# 1F0ZtXxumCUUO/ZV5mBNKDf5Q4PY7Qb0eWAepUc0rNJr/Mvn5ZiXfJPxDb2xmcg8
+# aRD652/nr+Ork2UBP0E43iJdI4LF7Vs29R3SGRLYZOxM15DI4QebsKRl0KDlf4Om
+# YGCKc7umTxibkZtN1C1KWgnf9jadU/JwnySaYEBgx6/v+FVC6SGONziY7TcvI9MV
+# +qYxHUPlOm6AaQP2dS4bjWXnm86ldCbUkxtOACumSfT97077JNiVa7PZ1IBkd/2P
+# E1AC8gs7U+/Yk1BN9XRPIi15k/uA1xF9oeee5KGjyiGKkqIT7W8QkgUT5zeCinFK
+# kcKafZMcROSVYpXtmtQqGGR2g4uPYqJ0K1hms6gJXrHt/34p8M9PrV8oNWe0Zl1E
+# rDMtXndUg3qhJL4pA3ZUlo7w5lM5ml+A7ijr/3Gk2v4QRoDeE2ShmTXdHgtqo8L/
+# fT119mYcETycE2NYGRXsBl3N0rzDsHRr8P3TrprqhRrX04iS0P7eQ+lDxgS3yhGn
+# 3OzWGhDt9Gf2x1qe0/qdhFAVOkXxzMZz4Uat6xsAfzX0+/m8GEKW5Ojw/HY+kLvV
+# wzSPOzGCAlYwggJSAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
+# czEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMM
+# JVNTTC5jb20gVGltZXN0YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4Y
+# AYRyuFzajuMwCwYJYIZIAWUDBAIBoIIBYDAaBgkqhkiG9w0BCQMxDQYLKoZIhvcN
+# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwNDEzMzUwNFowKAYJKoZIhvcNAQk0
+# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEIJr7
+# mcbmUQNvVQTp6+pUKgHI42RVkycIuJd1l9HLfVEnMIHIBgsqhkiG9w0BCRACLzGB
+# uDCBtTCBsjCBrwQgV0/qF6r6XnxqK5sIyZixc15FCzhzykTmokygkw5j87AwgYow
+# dqR0MHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91
+# c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMMJVNTTC5jb20gVGltZXN0
+# YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4YAYRyuFzajuMwCgYIKoZI
+# zj0EAwIERzBFAiEA3U5Zn4S6obAm+Kko22FHKq3EVvUTymPaXTZ3tE2ruRECIA0U
+# YsTtpEmG5STSbbbPQSXnkOvz4NBz4gkLG2ohOdRC
 # SIG # End signature block

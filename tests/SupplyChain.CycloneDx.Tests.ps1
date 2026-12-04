@@ -35,6 +35,14 @@ BeforeAll {
         foreach ($relative in 'powershell\pwsh.exe', 'powershell\System.Private.CoreLib.dll', 'sqlite-tools\sqlite3.exe') {
             $distribution.Add("        @{ Path = '$relative'; Sha256 = '$((Get-FileHash -LiteralPath (Join-Path $path $relative)).Hash)' }")
         }
+        # The engine assembly and its build record: stand-ins that carry what the generator reads (the record) and are listed as the signed manifest lists them.
+        [void][IO.Directory]::CreateDirectory((Join-Path $path 'engine'))
+        [IO.File]::WriteAllBytes((Join-Path $path 'engine\ExchangeLogReport.Engine.dll'), [byte[]](77, 90, 1, 2, 3, 4, 5, 6))
+        $unsignedImage = ('AB' * 32)
+        [IO.File]::WriteAllText((Join-Path $path 'engine\ExchangeLogReport.Engine.json'), (@{ version = [string]$script:Product.version; assemblyName = 'ExchangeLogReport.Engine'; unsignedSha256 = $unsignedImage; compiler = @{ version = '5.0.0-2.25567.12' } } | ConvertTo-Json -Depth 3))
+        foreach ($relative in 'engine\ExchangeLogReport.Engine.dll', 'engine\ExchangeLogReport.Engine.json') {
+            $files.Add("        @{ Path = '$relative'; Sha256 = '$((Get-FileHash -LiteralPath (Join-Path $path $relative)).Hash)' }")
+        }
         $manifest = @('@{', "    Version = '$($script:Product.version)'", '    Files = @(') + $files + @('    )', '    DistributionFiles = @(') + $distribution + @('    )', '}')
         [IO.File]::WriteAllText((Join-Path $path 'PackageIntegrity.psd1'), ($manifest -join "`r`n"))
         $zip = Join-Path $TestDrive ('ExchangeLogReport-cdx-fixture-{0}.zip' -f $script:FixtureNumber)
@@ -141,7 +149,7 @@ Describe 'CycloneDX SBOM' {
             foreach ($target in @($dependency.dependsOn)) { $references | Should -Contain $target }
         }
         $edges = foreach ($dependency in $script:Cdx.dependencies) { foreach ($target in @($dependency.dependsOn)) { '{0}>{1}' -f $dependency.ref, $target } }
-        $contains = foreach ($relationship in $script:Spdx.relationships | Where-Object relationshipType -EQ 'CONTAINS') { '{0}>{1}' -f $relationship.spdxElementId, $relationship.relatedSpdxElement }
+        $contains = foreach ($relationship in $script:Spdx.relationships | Where-Object relationshipType -In 'CONTAINS', 'DEPENDS_ON') { '{0}>{1}' -f $relationship.spdxElementId, $relationship.relatedSpdxElement }
         @($edges | Sort-Object) | Should -Be @($contains | Sort-Object)
         ($script:Cdx.dependencies | Where-Object ref -EQ $script:Cdx.metadata.component.'bom-ref').dependsOn.Count | Should -BeGreaterThan 3
     }

@@ -1,8 +1,8 @@
 #Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0.0' }
 
-# The data of the first-visit help: the help file (glossary, steps, texts), the summary sentences and the coverage that the engine writes to
-# ext.onboarding, and the guide section that renders the glossary.
+# The data of the first-visit help: the help file (glossary, steps, texts), the coverage and the options that the engine writes to ext.onboarding,
+# and the guide section that renders the glossary. The sentences of the summary are tested in Views.Summary.Tests.ps1.
 
 BeforeAll {
     $script:Root = Join-Path (Split-Path $PSScriptRoot -Parent) 'package'
@@ -40,7 +40,6 @@ BeforeAll {
             [pscustomobject]@{ Result = $result; Data = $result.Ext['onboarding']; Warnings = @($result.Warnings) }
         } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $previous }
     }
-    function Get-Sentence($Data, [string]$Id) { @($Data.summary | Where-Object { $_['id'] -eq $Id })[0] }
     $script:Demo = Get-Onboarding
 }
 
@@ -75,9 +74,9 @@ Describe 'The help file' {
         $script:Help.howToReadClosing | Should -Match 'user guide'
     }
 
-    It 'has four reading steps, each with a tab, and the empty states, coverage and chronology texts' {
+    It 'has four reading steps, each with a place to open, and the empty states, coverage and chronology texts' {
         @($script:Help.howToRead).Count | Should -Be 4
-        foreach ($s in $script:Help.howToRead) { $s.tab | Should -Not -BeNullOrEmpty; $s.title | Should -Not -BeNullOrEmpty; $s.text | Should -Not -BeNullOrEmpty }
+        foreach ($s in $script:Help.howToRead) { $s.nav.view | Should -Not -BeNullOrEmpty; $s.ContainsKey('tab') | Should -BeFalse; $s.title | Should -Not -BeNullOrEmpty; $s.text | Should -Not -BeNullOrEmpty }
         foreach ($k in 'filters', 'notCollected', 'noRealUsage', 'moduleNotAvailable', 'timelineCut') { $script:Help.emptyStates[$k] | Should -Not -BeNullOrEmpty -Because $k }
         foreach ($k in 'intro', 'legendData', 'legendNoData', 'requested', 'firstLast', 'gaps', 'sinceConnections', 'sinceTls', 'sinceCustomData') { $script:Help.coverage[$k] | Should -Not -BeNullOrEmpty -Because $k }
         foreach ($k in 'sessionStarted', 'longRunning', 'longRunningHelp') { $script:Help.chronology[$k] | Should -Not -BeNullOrEmpty -Because $k }
@@ -100,93 +99,42 @@ Describe 'The help file' {
     }
 }
 
-Describe 'The summary of a report' {
-    It 'is written to ext.onboarding with the periods, the options, the sentences and the coverage' {
+Describe 'The data of the help panels of a report' {
+    It 'is written to ext.onboarding with the period, the options and the coverage, and holds no sentence' {
         $d = $script:Demo.Data
         $script:Demo.Warnings.Count | Should -Be 0
         $d.available | Should -BeTrue
         $d.periodDays | Should -BeGreaterThan 1
         $d.options.summary | Should -BeTrue
         $d.options.howToRead | Should -Be 'FirstVisit'
-        ($d.summary.id) -join ',' | Should -Be 'read,who,clients,mail,problems'
         $d.coverage.Count | Should -Be 6
+        $d.ContainsKey('summary') | Should -BeFalse
+        $d.ContainsKey('caution') | Should -BeFalse
     }
 
-    It 'says what was read, with the real data period against the requested one' {
+    It 'keeps the days with data against the days requested' {
         $d = $script:Demo.Data
-        $s = Get-Sentence $d 'read'
-        $s.text | Should -Match '^What was read: the logs of 3 servers \(DEMO01, DEMO02, DEMO03\), from \d{4}-\d\d-\d\d \d\d:\d\d to \d{4}-\d\d-\d\d \d\d:\d\d\. Days with data: \d+ of the \d+ calendar days of the period \(the first and the last may be partial\)\. Days without data: \d+\.$'
         $d.daysWithoutData | Should -BeGreaterThan 0
         $d.daysWithoutData | Should -BeLessThan $d.periodDays
-        $s.links[0].text | Should -Be '3 servers'
-        $s.links[0].tab | Should -Be 'overview'
-        $s.text | Should -Not -Match '\*\*'
-    }
-
-    It 'names the servers that serve accounts and the one that serves nobody, and cautions about it' {
-        $d = $script:Demo.Data
-        (Get-Sentence $d 'who').text | Should -Match '^Who uses them: \d+ accounts made [\d,]+ requests\. DEMO01 serves \d+ of them, DEMO02 serves \d+ of them, DEMO03 serves nobody \(No real usage\)\.$'
-        $d.caution | Should -Match '^Before you decide anything about DEMO03: "No real usage" is evidence, not an authorisation\.'
-        $d.caution | Should -Match '\(user guide, chapter 4, step 6\)\.$'
-        (Get-Sentence $d 'who').links[0].tab | Should -Be 'users'
-    }
-
-    It 'leaves out the parts with a zero count and writes the clients, mail and problems sentences' {
-        $d = $script:Demo.Data
-        (Get-Sentence $d 'clients').text | Should -Match '^With what: .+\.$'
-        (Get-Sentence $d 'clients').text | Should -Match 'phones? or tablets? \(ActiveSync\)'
-        (Get-Sentence $d 'mail').text | Should -Match '^Mail: [\d,]+ messages; [\d,]+ received and [\d,]+ sent over SMTP; [\d,]+ refused\.$'
-        (Get-Sentence $d 'mail').links[0].tab | Should -Be 'messages'
-        (Get-Sentence $d 'problems').text | Should -Match '^Problems: \d+\.\d % of the client requests failed; \d+ failures? (were|was) not followed by a success: see Failed and slow requests\.$'
-        (Get-Sentence $d 'problems').links[0].tab | Should -Be 'issues'
-    }
-
-    It 'links only to tabs that exist: no issues link and no messages link in a Usage report' {
-        $usage = Get-Onboarding -Detailed $false
-        $p = Get-Sentence $usage.Data 'problems'
-        $p.text | Should -Match 'not followed by a success\.$'
-        @($p.links).Count | Should -Be 0
-        @((Get-Sentence $usage.Data 'mail').links).Count | Should -Be 0
-    }
-
-    It 'gives the Edge report its own sentence and leaves out the clients and the problems' {
-        $edge = Get-Onboarding -Edge $true -Servers @('DEMO01')
-        ($edge.Data.summary.id) -join ',' | Should -Be 'read,who,mail'
-        (Get-Sentence $edge.Data 'who').text | Should -Be 'Who uses them: This is an Edge server: it has mail logs only, no client access.'
-        $edge.Data.caution | Should -BeNullOrEmpty
-        @($edge.Data.coverage | Where-Object { $_.family -eq 'ClientAccess' }).Count | Should -Be 0
-    }
-
-    It 'says that no mail log was read, and that no account used the servers, on a store without files' {
-        $empty = [ExchangeLogReport.Store]::new((Join-Path $script:Work 'empty.sqlite'), $false, 'synthetic')
-        $path = $empty.FilePath; $empty.Dispose()
-        $r = Get-Onboarding -Database $path -Servers @('EX1')
-        (Get-Sentence $r.Data 'who').text | Should -Be 'Who uses them: No account used these servers in the logs that were read.'
-        (Get-Sentence $r.Data 'mail').text | Should -Be 'Mail: No mail log was read for these servers, so this report cannot say whether they carry mail.'
-        (Get-Sentence $r.Data 'problems').text | Should -Be 'Problems: No failed client request in the logs that were read.'
-        $r.Data.daysWithoutData | Should -Be $r.Data.periodDays
-        @($r.Data.coverage).Count | Should -Be 2
-        @($r.Data.coverage | Where-Object { $null -ne $_.first }).Count | Should -Be 0
-    }
-
-    It 'agrees the word with the number one and writes a before a vowel sound correctly' {
-        $agree = $script:Assembly.GetType('ExchangeLogReport.OnboardingData').GetMethod('Agree', $script:Internal)
-        $doc = [Text.Json.JsonDocument]::Parse(($script:Help.summary | ConvertTo-Json -Depth 10))
-        $one = $agree.Invoke($null, @('1 failures were not followed. 1 SMTP clients send mail without TLS; 1 still send a password; 11 accounts; 1 calendar days of data in a 8-day period.', $doc.RootElement))
-        $one | Should -Be '1 failure was not followed. 1 SMTP client sends mail without TLS; 1 still sends a password; 11 accounts; 1 calendar day of data in an 8-day period.'
-        $agree.Invoke($null, @('a 7-day, a 11-day, a 18-day, a 80-day, a 28-day', $doc.RootElement)) | Should -Be 'a 7-day, an 11-day, an 18-day, an 80-day, a 28-day'
-    }
-
-    It 'writes the same text under the French culture (decimal point, grouping)' {
-        $fr = Get-Onboarding -Culture 'fr-FR'
-        (Get-Sentence $fr.Data 'problems').text | Should -Match '^Problems: \d+\.\d % of the client requests failed'
-        (Get-Sentence $fr.Data 'who').text | Should -Match 'made [\d,]+ requests'
-        (Get-Sentence $fr.Data 'read').text | Should -Be (Get-Sentence $script:Demo.Data 'read').text
     }
 
     It 'matches the casing of the servers of the configuration whatever the case of the source files' {
         $lower = Get-Onboarding -Servers @('demo01', 'demo02', 'demo03')
         @($lower.Data.coverage | Where-Object { $_.server -eq 'demo01' -and $_.family -eq 'Mail' })[0].lines | Should -BeGreaterThan 0
+    }
+
+    It 'has no mail line of the Edge report in the client access family' {
+        $edge = Get-Onboarding -Edge $true -Servers @('DEMO01')
+        @($edge.Data.coverage | Where-Object { $_.family -eq 'ClientAccess' }).Count | Should -Be 0
+    }
+
+    It 'covers a store without files with no line and every day without data' {
+        $empty = [ExchangeLogReport.Store]::new((Join-Path $script:Work 'empty.sqlite'), $false, 'synthetic')
+        $path = $empty.FilePath; $empty.Dispose()
+        $r = Get-Onboarding -Database $path -Servers @('EX1')
+        $r.Data.daysWithoutData | Should -Be $r.Data.periodDays
+        @($r.Data.coverage).Count | Should -Be 2
+        @($r.Data.coverage | Where-Object { $null -ne $_.first }).Count | Should -Be 0
     }
 }
 
