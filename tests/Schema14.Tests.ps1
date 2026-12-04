@@ -101,7 +101,8 @@ INSERT INTO smtp_transaction(time_ms,end_ms,server,direction,session_id,message_
         ((Read-Raw $Path @"
 SELECT type,name,tbl_name,CASE WHEN type='table' AND name IN('message_rollup','message_rollup_dirty','message_rollup_value','source_fields','smtp_client_value','smtp_client','smtp_client_hour',
  'smtp_client_pending','smtp_client_dirty','mail_flow_hour','mail_flow_dirty','smtp_connection_hour','smtp_tls_hour','smtp_tls_dirty','mail_stat_hour','mail_stat_dirty','queue_metric',
- 'queue_stat_5m','queue_stat_hour','transport_episode','queue_nexthop_hour','discover_snapshot','discover_object') OR type<>'table' THEN COALESCE(sql,'') ELSE '' END
+ 'queue_stat_5m','queue_stat_hour','transport_episode','queue_nexthop_hour','discover_snapshot','discover_object','size_hour','database_size_day','perf_instance','perf_stat_hour','perf_stat_day',
+ 'perf_detail_hour','perf_minute','access_hour','server_profile') OR type<>'table' THEN COALESCE(sql,'') ELSE '' END
 FROM sqlite_master WHERE name NOT LIKE 'sqlite_stat%' ORDER BY type,name
 "@) | ForEach-Object { $_ -join '|' }) -join "`n"
     }
@@ -141,9 +142,9 @@ Describe 'Schema 14: a new database' {
     BeforeAll { $script:Fresh = New-Populated 'fresh'; $script:FreshPath = $script:Fresh.FilePath }
     AfterAll { $script:Fresh.Dispose() }
 
-    It 'is schema 14 and has every table of the contract with its columns, its key and its case-insensitive columns' {
-        [ExchangeLogReport.Store]::SchemaVersion | Should -Be '14'
-        Read-One $script:FreshPath "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'
+    It 'is the current schema and has every table of schema 14, the contract, with its columns, its key and its case-insensitive columns' {
+        [ExchangeLogReport.Store]::SchemaVersion | Should -Be '15'
+        Read-One $script:FreshPath "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15'
         foreach ($t in $script:Contract) {
             $columns = ((Read-Raw $script:FreshPath "SELECT name FROM pragma_table_info('$($t.Table)') ORDER BY cid") | ForEach-Object { $_[0] }) -join ','
             $columns | Should -Be $t.Columns -Because $t.Table
@@ -230,7 +231,7 @@ Describe 'Schema 14: a new database' {
     It 'refuses a database of a newer schema without changing it' {
         $path = Join-Path $script:Work 'newer.sqlite'
         $s = Open-Writable $path; $s.Dispose()
-        Run-Raw $path "UPDATE metadata SET value='15' WHERE key='schema_version'"
+        Run-Raw $path "UPDATE metadata SET value='16' WHERE key='schema_version'"
         $hash = (Get-FileHash -LiteralPath $path).Hash
         { Open-Writable $path } | Should -Throw '*newer schema; no changes were made*'
         { [ExchangeLogReport.Store]::PendingUpgrade($path) } | Should -Throw '*newer schema; no changes were made*'
@@ -309,7 +310,7 @@ Describe 'Schema 14: the upgrade of a schema-13 database' {
                 $plan = [ExchangeLogReport.Store]::PendingUpgrade($script:Path13)
                 $plan | Should -Not -BeNullOrEmpty
                 $plan.From | Should -Be 13
-                $plan.To | Should -Be 14
+                $plan.To | Should -Be 15
                 $plan.Messages | Should -Be (Read-One $script:Path13 'SELECT count(*) FROM message_rollup')
                 $plan.Messages | Should -BeGreaterThan 1500
                 $plan.DatabaseBytes | Should -BeGreaterOrEqual (Get-Item -LiteralPath $script:Path13).Length
@@ -333,7 +334,7 @@ Describe 'Schema 14: the upgrade of a schema-13 database' {
             [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::new('fr-FR')
             $s = Open-Writable $path; $s.Dispose()
         } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture }
-        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'
+        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15'
         Read-One $path "SELECT value FROM metadata WHERE key='schema14_recompute'" | Should -Be 'done'
         Read-One $path 'SELECT count(*) FROM message_rollup_dirty' | Should -Be 0
         Get-Objects $path | Should -BeExactly (Get-Objects $script:Expected)
@@ -358,7 +359,7 @@ Describe 'Schema 14: the upgrade of a schema-13 database' {
         $path = Join-Path $script:Work 'report.sqlite'
         Copy-Item -LiteralPath $script:Path13 -Destination $path
         $read = [ExchangeLogReport.Store]::new($path, $true, 'synthetic'); $read.Dispose()
-        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'
+        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15'
         $other = Join-Path $script:Work 'portal.sqlite'
         Copy-Item -LiteralPath $script:Path13 -Destination $other
         [void][ExchangeLogReport.Store]::RequiresUpgrade($other)
@@ -376,7 +377,7 @@ Describe 'Schema 14: the upgrade of a schema-13 database' {
                 $plan.From | Should -Be $version
                 $plan.Changes[0] | Should -Match "from schema $version to schema 13 first" -Because "from $version"
                 $old = Open-Writable $path; $old.Dispose()
-                Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14' -Because "from $version"
+                Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15' -Because "from $version"
                 Read-One $path "SELECT value FROM metadata WHERE key='schema14_recompute'" | Should -Be 'done'
                 Get-Objects $path | Should -BeExactly (Get-Objects $script:Expected) -Because "from $version"
                 Read-One $path 'SELECT count(*) FROM message_rollup WHERE family IS NULL' | Should -Be 0 -Because "from $version"
@@ -395,7 +396,7 @@ Describe 'Schema 14: the upgrade of a schema-13 database' {
             $total = Read-One $path 'SELECT count(*) FROM message_rollup'
             Read-One $path 'SELECT count(*) FROM message_rollup_dirty' | Should -Be $total
             $plan = [ExchangeLogReport.Store]::PendingUpgrade($path)
-            $plan.From | Should -Be 14; $plan.To | Should -Be 14
+            $plan.From | Should -Be 15; $plan.To | Should -Be 15
             $plan.Messages | Should -Be $total
             $plan.Changes[0] | Should -Match 'Finishes the recomputation'
             $drained = $s.DrainMessageRollups(500, [Threading.CancellationToken]::None)
@@ -416,7 +417,7 @@ Describe 'Schema 14: the upgrade of a schema-13 database' {
         Read-One $path "SELECT count(*) FROM sqlite_master WHERE name IN('mail_stat_hour','mail_stat_dirty','smtp_connection_hour','tr_message_rollup_stat_insert')" | Should -Be 0
         Read-One $path "SELECT count(*) FROM pragma_table_info('message_rollup') WHERE name='family'" | Should -Be 0
         $s = Open-Writable $path; $s.Dispose()
-        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'
+        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15'
         Get-Objects $path | Should -BeExactly (Get-Objects $script:Expected)
     }
 
@@ -443,7 +444,7 @@ Describe 'Schema 14: the upgrade of a schema-13 database' {
         $plan = [ExchangeLogReport.Store]::PendingUpgrade($path)
         $plan | Should -Not -BeNullOrEmpty -Because 'an interrupted upgrade is announced again'
         $s = Open-Writable $path; $s.Dispose()
-        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'
+        Read-One $path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15'
         Read-One $path "SELECT value FROM metadata WHERE key='schema14_recompute'" | Should -Be 'done'
         Read-One $path 'SELECT count(*) FROM message_rollup_dirty' | Should -Be 0
         Get-Objects $path | Should -BeExactly (Get-Objects $script:Expected)
@@ -474,6 +475,7 @@ DROP TRIGGER tr_message_rollup_stat_insert;
 CREATE TRIGGER tr_message_rollup_stat_insert AFTER INSERT ON message_rollup BEGIN SELECT 1; END;
 ALTER TABLE smtp_transaction DROP COLUMN tls_detail;
 ALTER TABLE message_event DROP COLUMN custom_data;
+ALTER TABLE message_rollup DROP COLUMN defers;
 ALTER TABLE message_rollup DROP COLUMN marks;
 ALTER TABLE message_rollup DROP COLUMN sendings;
 UPDATE metadata SET value='done' WHERE key='schema14_recompute';
@@ -658,7 +660,7 @@ try {
         Read-One $released "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '13'
         $fresh = & $script:Collect $script:Root "fresh-$Release"
         $s = Open-Writable $released; $s.Dispose()
-        Read-One $released "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'
+        Read-One $released "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15'
         Read-One $released "SELECT value FROM metadata WHERE key='schema14_recompute'" | Should -Be 'done'
         # The same objects, and the same derived rows (identity, status, family, counts).
         $names = { param($p) ((Read-Raw $p "SELECT type,name,tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_stat%' ORDER BY type,name") | ForEach-Object { $_ -join '|' }) -join "`n" }

@@ -18,9 +18,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Read-only job, no secret and no signing or attestation right. It is the only job that runs repository code: the comparison script of this
-  # workflow's own commit, which reads the tag (checked out as data) and the downloaded ZIPs. The attest job needs it and re-checks the bytes
-  # and the commit that it compared.
+  # Read-only job, no secret and no signing or attestation right. The only repository code that runs in it is the comparison script of this
+  # workflow's own commit, which reads the tag (checked out as data) and the downloaded ZIPs and executes none of them. The attest job needs it and
+  # re-checks the bytes and the commit that it compared. The only other job that runs repository code is `rebuild`, which runs the code of the tag: see there.
   compare:
     if: >-
       github.repository_owner == 'Nico77600' &&
@@ -37,6 +37,7 @@ jobs:
     outputs:
       commit: ${{ steps.compare.outputs.commit }}
       zips: ${{ steps.compare.outputs.zips }}
+      engine_digest: ${{ steps.compare.outputs.engine_digest }}
     steps:
       - name: Check the release tag
         shell: bash
@@ -134,10 +135,13 @@ jobs:
         run: |
           set -euo pipefail
           for archive in dist/*.zip; do
-            python3 workflow-source/.github/scripts/compare_release_source.py --zip "$archive" --source tagged-source --tag "$RELEASE_TAG"
+            python3 workflow-source/.github/scripts/compare_release_source.py --zip "$archive" --source tagged-source --tag "$RELEASE_TAG" --output "report-$(basename "$archive" .zip).json"
           done
+          # The engine library of a release is one: every ZIP of the release must carry the one that the rebuild reproduces.
+          engine_digest="$(python3 -c 'import glob, json, re; found = {json.load(open(path))["engine"]["engine_digest"] for path in glob.glob("report-*.json")}; assert len(found) == 1 and re.fullmatch(r"[0-9a-f]{64}", next(iter(found))), "The ZIPs of a release must carry one engine library"; print(next(iter(found)))')"
           echo "commit=$(git -C tagged-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "zips=$(python3 -c 'import json; print(json.dumps(json.load(open("compared-zips.json")), sort_keys=True))')" >> "$GITHUB_OUTPUT"
+          echo "engine_digest=$engine_digest" >> "$GITHUB_OUTPUT"
 
       - name: Say what a failure means
         if: ${{ failure() }}
@@ -151,8 +155,137 @@ jobs:
             echo 'If the comparison names a difference, treat the release as suspect: do not announce it, investigate, and publish a corrected version (published assets cannot change).'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The rebuild job: it can only compute a hash. It rebuilds the engine library from the tag with the pinned PowerShell and hands one value to the attest job, the SHA-256 of
+  # the unsigned image and of the build record. It has `contents: read`, no secret, no identity token and no attestation right, and its actions are pinned by commit.
+  #
+  # Why it is separate. The build tool of this workflow's commit takes the four functions of the recipe from the module of the tagged package and runs them: the code of the
+  # tag runs in this job, and only here. No other job runs code of the tag: the comparison job runs this workflow's own script on the tag as data, and the attest job runs
+  # nothing of the repository. So code of the tag never runs where a token that can sign or attest exists. A tag whose recipe lied could make this job print any hash, which
+  # is why the digest is only half of the evidence: the comparison job (no tag code) has already required that the record of the ZIP names exactly the tagged sources, the
+  # pinned compiler and the pinned references, and that the shipped library is that record's image plus a signature; the attest job requires this job's digest to be
+  # the comparison job's digest. This job protects against a library built somewhere else from the same sources; it does not make a malicious repository honest.
+  #
+  # How it is contained. The tool runs in a child process with an empty environment (no GITHUB_* variable, no token, a scratch profile and temporary folder), under a
+  # time limit; the step that started it, which is this workflow's own code, then reads the two files that the tool wrote, hashes them and writes the only output.
+  # The checkouts hold no credential. What the tool cannot be stopped from doing is writing to the file that carries the output of the step, which a process of the
+  # runner account could find; the output is one hash that the attest job compares with another, and nothing else flows from this job.
+  rebuild:
+    if: >-
+      github.repository_owner == 'Nico77600' &&
+      github.repository == 'Nico77600/ExchangeLogReport' &&
+      github.event.repository.private == false &&
+      (
+        (github.event_name == 'release' && github.event.action == 'published' && github.event.release.draft == false) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+      )
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      engine_digest: ${{ steps.rebuild.outputs.engine_digest }}
+    steps:
+      - name: Check the release tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
+            Write-Error 'An explicit v-prefixed semantic version release tag is required'
+            exit 1
+          }
+
+      - name: Check out the build tool of this workflow's commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: workflow-source
+          sparse-checkout: |
+            tools/Build-Engine.ps1
+            tools/RuntimeConfiguration.ps1
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check out the release tag as data
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+          path: tagged-source
+          persist-credentials: false
+
+      - name: Rebuild the engine library with the pinned PowerShell
+        id: rebuild
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $tag = $env:RELEASE_TAG
+          $workspace = $env:GITHUB_WORKSPACE
+          # The pins of the tag are read as data and checked before anything is downloaded or run.
+          $product = Get-Content -LiteralPath (Join-Path $workspace 'tagged-source/product.json') -Raw | ConvertFrom-Json
+          if ([string]$product.version -cne $tag.Substring(1)) { throw 'product.json at the tag does not carry the tag version' }
+          $pin = $product.powerShell
+          if ([string]$pin.url -cnotmatch '^https://github\.com/PowerShell/PowerShell/releases/download/v[0-9]+\.[0-9]+\.[0-9]+/PowerShell-[0-9]+\.[0-9]+\.[0-9]+-win-x64\.zip$' -or [string]$pin.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'The PowerShell pin of the tag is not an official archive with a SHA-256'
+          }
+          $work = Join-Path $env:RUNNER_TEMP 'engine-rebuild'
+          $scratch = Join-Path $work 'scratch'
+          $output = Join-Path $work 'engine'
+          [void](New-Item -ItemType Directory -Path $work, $scratch)
+          $archive = Join-Path $work 'PowerShell.zip'
+          Invoke-WebRequest -Uri ([string]$pin.url) -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$pin.sha256) { throw 'The downloaded PowerShell archive is not the pinned one' }
+          $powerShell = Join-Path $work 'powershell'
+          Expand-Archive -LiteralPath $archive -DestinationPath $powerShell
+          # The build tool runs in a process of its own with an empty environment: nothing of this job's token or file commands is handed to it.
+          $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $powerShell 'pwsh.exe'))
+          foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', (Join-Path $workspace 'workflow-source/tools/Build-Engine.ps1'),
+              '-PackageRoot', (Join-Path $workspace 'tagged-source/package'), '-OutputFolder', $output, '-PowerShellArchive', $archive,
+              '-ProductFile', (Join-Path $workspace 'tagged-source/product.json'))) { $start.ArgumentList.Add($argument) }
+          $start.UseShellExecute = $false
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
+          $start.WorkingDirectory = $scratch
+          $start.Environment.Clear()
+          $clean = @{
+            SystemRoot = $env:SystemRoot; windir = $env:SystemRoot; ComSpec = $env:ComSpec; PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+            TEMP = $scratch; TMP = $scratch; USERPROFILE = $scratch; APPDATA = $scratch; LOCALAPPDATA = $scratch
+            DOTNET_CLI_TELEMETRY_OPTOUT = '1'; POWERSHELL_TELEMETRY_OPTOUT = '1'; POWERSHELL_UPDATECHECK = 'Off'
+          }
+          foreach ($name in $clean.Keys) { $start.Environment[$name] = $clean[$name] }
+          $process = [Diagnostics.Process]::Start($start)
+          $standardOutput = $process.StandardOutput.ReadToEndAsync()
+          $standardError = $process.StandardError.ReadToEndAsync()
+          if (-not $process.WaitForExit(20 * 60 * 1000)) { $process.Kill($true); throw 'The build tool did not finish in 20 minutes' }
+          $process.WaitForExit()
+          Write-Host $standardOutput.Result
+          Write-Host $standardError.Result
+          if ($process.ExitCode -ne 0) { throw "The build tool failed with exit code $($process.ExitCode)" }
+          # This step's own code reads what the tool wrote: two files, hashed here.
+          $written = @(Get-ChildItem -LiteralPath $output -Force | ForEach-Object Name | Sort-Object { $_ } -CaseSensitive)
+          if (($written -join '|') -cne 'ExchangeLogReport.Engine.dll|ExchangeLogReport.Engine.json') { throw "The build tool wrote $($written -join ', ')" }
+          $image = (Get-FileHash -LiteralPath (Join-Path $output 'ExchangeLogReport.Engine.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $record = (Get-FileHash -LiteralPath (Join-Path $output 'ExchangeLogReport.Engine.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes("$image`n$record`n"))).ToLowerInvariant()
+          "Rebuilt from the tag: image $image, record $record, digest $digest" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "engine_digest=$digest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Say what a failure means
+        if: ${{ failure() }}
+        shell: pwsh
+        run: |
+          @(
+            '### The release is published but NOT attested',
+            '',
+            'The engine library could not be rebuilt from the tag with the pinned PowerShell, so nothing was attested.',
+            'If a step could not reach GitHub, re-run this workflow, or run it manually from the default branch with the exact tag.',
+            'If the rebuild ran and failed, treat the release as suspect: do not announce it, investigate, and publish a corrected version (published assets cannot change).'
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
   attest:
-    needs: compare
+    needs: [compare, rebuild]
     if: >-
       github.repository_owner == 'Nico77600' &&
       github.repository == 'Nico77600/ExchangeLogReport' &&
@@ -180,6 +313,8 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           COMPARED_COMMIT: ${{ needs.compare.outputs.commit }}
           COMPARED_ZIPS: ${{ needs.compare.outputs.zips }}
+          COMPARED_ENGINE: ${{ needs.compare.outputs.engine_digest }}
+          REBUILT_ENGINE: ${{ needs.rebuild.outputs.engine_digest }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -214,6 +349,21 @@ jobs:
               if value != normalized.replace("/", "\\"):
                   fail("Inventory paths must use canonical relative Windows backslashes")
               return normalized
+
+          def has_certificate_table(image):
+              # The signature is validated on Windows at launch. Here the library must carry one certificate table, alone at the very end of the file.
+              if len(image) < 512 or image[:2] != b"MZ":
+                  return False
+              pe = int.from_bytes(image[0x3C:0x40], "little")
+              if pe < 0x40 or pe + 24 + 112 + 40 > len(image) or image[pe:pe + 4] != b"PE\0\0":
+                  return False
+              magic = int.from_bytes(image[pe + 24:pe + 26], "little")
+              if magic not in (0x10B, 0x20B):
+                  return False
+              entry = pe + 24 + (96 if magic == 0x10B else 112) + 32
+              offset = int.from_bytes(image[entry:entry + 4], "little")
+              size = int.from_bytes(image[entry + 4:entry + 8], "little")
+              return size >= 8 and offset > entry + 8 and offset % 8 == 0 and offset + size == len(image)
 
           def verify_bundle(source, expected_version=None):
               with zipfile.ZipFile(source) as archive:
@@ -321,13 +471,17 @@ jobs:
                       "src/Test-PackageIntegrity.ps1", "Invoke-ExchangeLogReport.ps1", "Database-Storage.ps1",
                       "ExchangeLogReport.psm1", "templates/Report.template.html", "templates/Report.template.js",
                       "powershell/pwsh.exe", "sqlite-tools/sqlite3.exe",
+                      "engine/ExchangeLogReport.Engine.dll", "engine/ExchangeLogReport.Engine.json",
                   }
                   if not required.issubset(immutable):
                       fail("Required runtime files are not protected by the integrity manifest")
                   for script in ("Invoke-ExchangeLogReport.ps1", "Database-Storage.ps1", "ExchangeLogReport.psm1", "ExchangeLogReport.psd1",
-                                 "src/Test-PackageIntegrity.ps1", "src/Get-ExlExchangeSettings.ps1"):
+                                 "src/Test-PackageIntegrity.ps1", "src/Get-ExlExchangeSettings.ps1",
+                                 "Start-Setup.ps1", "src/Setup.Config.ps1", "src/Setup.Model.ps1", "src/Setup.Gui.ps1"):
                       if "# SIG # Begin signature block" not in archive.read(files[prefix + script]).decode("utf-8-sig"):
                           fail("A PowerShell file of the package carries no Authenticode signature block")
+                  if not has_certificate_table(archive.read(files[prefix + "engine/ExchangeLogReport.Engine.dll"])):
+                      fail("The engine library carries no certificate table")
                   if "config/ExchangeLogReport.config.psd1" not in actual:
                       fail("The initial mutable configuration is missing from the release ZIP")
                   # The portal and the static reports are the report page: its template and its main script, inlined or served as report.js.
@@ -585,12 +739,17 @@ jobs:
               fail("The commit of the release tag is not the commit that was compared with the ZIPs")
           if json.loads(os.environ["COMPARED_ZIPS"]) != zip_digests:
               fail("The ZIP bytes to attest are not the bytes that were compared with the tagged source")
+          # The engine library of those bytes, as the comparison read it, must be the one that the independent rebuild produced from the tag.
+          compared_engine = os.environ["COMPARED_ENGINE"]
+          if not re.fullmatch(r"[0-9a-f]{64}", compared_engine) or compared_engine != os.environ["REBUILT_ENGINE"]:
+              fail("The engine library that was rebuilt from the tag is not the engine library of the ZIP that was compared")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"sbom_count={len(sbom_assets)}\n")
               output.write(f"cdx_count={len(cdx_assets)}\n")
           PY
 
-      # The subject is the actual ZIP bytes; not proof of its original build. The Authenticode signatures are validated on Windows at launch.
+      # The subject is the actual ZIP bytes. The engine library in them is the one that the tagged sources compile to (the rebuild above); the rest of the
+      # ZIP is the tag and the pins (the comparison). The Authenticode signatures are validated on Windows at launch.
       - name: Generate attestation for the verified distributed ZIP bytes
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:

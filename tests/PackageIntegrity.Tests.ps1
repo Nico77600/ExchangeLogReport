@@ -42,6 +42,10 @@ BeforeAll {
             [void][IO.Directory]::CreateDirectory((Split-Path $path -Parent))
             Set-Content -LiteralPath $path -Value "synthetic $relative"
         }
+        # The engine assembly and its record are built before the manifest: what the verifier needs of them is that they exist, hash as listed and, for the assembly, are signed.
+        [void][IO.Directory]::CreateDirectory((Join-Path $template 'engine'))
+        [IO.File]::WriteAllBytes((Join-Path $template 'engine\ExchangeLogReport.Engine.dll'), [byte[]](77, 90, 1, 2, 3, 4, 5, 6))
+        [IO.File]::WriteAllText((Join-Path $template 'engine\ExchangeLogReport.Engine.json'), "{}`n")
         [void][IO.Directory]::CreateDirectory((Join-Path $template 'powershell'))
         Copy-Item -LiteralPath $script:Pwsh -Destination (Join-Path $template 'powershell\pwsh.exe')
         Copy-Item -LiteralPath (Join-Path $script:RepoRoot 'lib\sqlite-tools\sqlite3.exe') -Destination (Join-Path $template 'sqlite-tools\sqlite3.exe')
@@ -61,7 +65,7 @@ BeforeAll {
         Copy-Item -LiteralPath $script:Template -Destination $script:Fixture -Recurse
         if ($Source) {
             # A source checkout: no built folders, no files copied at build time.
-            foreach ($folder in 'powershell', 'sqlite-tools') { Remove-Item -LiteralPath (Join-Path $script:Fixture $folder) -Recurse -Force }
+            foreach ($folder in 'powershell', 'sqlite-tools', 'engine') { Remove-Item -LiteralPath (Join-Path $script:Fixture $folder) -Recurse -Force }
             foreach ($name in 'CHANGELOG.md', 'LICENSE', 'SECURITY.md', 'product.json') { Remove-Item -LiteralPath (Join-Path $script:Fixture $name) }
         }
     }
@@ -106,21 +110,22 @@ Describe 'Signed manifest and verifier' {
         { Invoke-Guard @('Distribution', 'DevelopmentMode') } | Should -Throw -ExpectedMessage '*cannot be combined*'
     }
     It 'inventories exactly the protected files in two lists' {
-        $script:Entries.Count | Should -Be 90
-        @($script:Entries.Path | Select-Object -Unique).Count | Should -Be 90
+        $script:Entries.Count | Should -Be 121
+        @($script:Entries.Path | Select-Object -Unique).Count | Should -Be 121
         foreach ($path in 'Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1',
-            'src\Get-ExlExchangeSettings.ps1', 'Run-Collector.cmd', 'Start-Portal.cmd', 'Database-Storage.cmd', 'README.md', 'THIRD-PARTY-NOTICES.md', 'CHANGELOG.md',
+            'src\Get-ExlExchangeSettings.ps1', 'Start-Setup.ps1', 'src\Setup.Config.ps1', 'src\Setup.Model.ps1', 'src\Setup.Gui.ps1', 'Run-Collector.cmd', 'Start-Portal.cmd', 'Database-Storage.cmd', 'Start-Setup.cmd', 'templates\Setup.Gui.xaml', 'README.md', 'THIRD-PARTY-NOTICES.md', 'CHANGELOG.md',
             'LICENSE', 'SECURITY.md', 'product.json', 'templates\Report.template.html', 'templates\Report.template.js', 'templates\Report.module.devices.js',
-            'templates\Report.module.onboarding.js', 'templates\Report.module.mailstats.js', 'templates\Report.module.chronology.js', 'templates\Report.module.messages.js', 'templates\Report.module.queues.js',
+            'templates\Report.module.onboarding.js', 'templates\Report.module.mailstats.js', 'templates\Report.module.chronology.js', 'templates\Report.module.messages.js', 'templates\Report.module.queues.js', 'templates\Report.module.views.js', 'templates\Report.module.mailflow.js', 'templates\Report.module.clientaccess.js',
+            'templates\Report.module.usage.js', 'templates\Report.module.decommission.js', 'templates\Report.module.health.js',
             'templates\Report.help.json', 'templates\Report.reasons.json', 'docs\ExchangeLogReport-Guide.html', 'docs\ExchangeLogReport-UserGuide.html',
-            'sqlite-tools\NOTICE.txt') {
+            'sqlite-tools\NOTICE.txt', 'engine\ExchangeLogReport.Engine.dll', 'engine\ExchangeLogReport.Engine.json') {
             $script:Entries.Path | Should -Contain $path
         }
         $script:Entries.Path | Should -Not -Contain 'Angular-THIRD-PARTY-LICENSES.txt'
         $sources = @(Get-ChildItem (Join-Path $script:Source 'src') -Filter '*.cs' -File -Recurse)
         $libraries = @(Get-ChildItem (Join-Path $script:Source 'lib\sqlite') -Filter '*.dll' -File -Recurse)
-        @($sources | Where-Object Name -Like 'Engine.*').Count | Should -Be 47
-        @($sources | Where-Object Name -Like 'Storage.*').Count | Should -Be 9
+        @($sources | Where-Object Name -Like 'Engine.*').Count | Should -Be 63
+        @($sources | Where-Object Name -Like 'Storage.*').Count | Should -Be 10
         $libraries.Count | Should -Be 6
         foreach ($file in @($sources) + @($libraries)) {
             $script:Entries.Path | Should -Contain ([IO.Path]::GetRelativePath($script:Source, $file.FullName))
@@ -182,7 +187,7 @@ Describe 'Signed manifest and verifier' {
         }
     }
     It 'rejects a tampered launcher, entry script or storage entry script even though the launchers cannot be signed' {
-        foreach ($relative in 'Run-Collector.cmd', 'Start-Portal.cmd', 'Database-Storage.cmd', 'Database-Storage.ps1', 'Invoke-ExchangeLogReport.ps1') {
+        foreach ($relative in 'Run-Collector.cmd', 'Start-Portal.cmd', 'Database-Storage.cmd', 'Start-Setup.cmd', 'Database-Storage.ps1', 'Invoke-ExchangeLogReport.ps1') {
             Reset-Fixture
             Edit-Protected (Join-Path $script:Fixture $relative)
             { Invoke-Guard } | Should -Throw -ExpectedMessage "*SHA256 mismatch: $relative*"
@@ -216,7 +221,7 @@ Describe 'Signed manifest and verifier' {
                 { Invoke-Guard $mode } | Should -Throw -ExpectedMessage "*unexpected stable file: $relative*" -Because "$relative $mode"
             }
         }
-        foreach ($relative in 'lib\sqlite\extra.dll', 'src\extra.cs', 'src\Engine.Extra.cs', 'src\Storage.Extra.cs', 'src\extra.ps1', 'templates\extra.html', 'docs\extra.ps1',
+        foreach ($relative in 'engine\extra.dll', 'engine\ExchangeLogReport.Engine.pdb', 'lib\sqlite\extra.dll', 'src\extra.cs', 'src\Engine.Extra.cs', 'src\Storage.Extra.cs', 'src\extra.ps1', 'templates\extra.html', 'docs\extra.ps1',
             'docs\extra.html', 'docs\images\extra.png', 'config\extra.psd1', 'extra.ps1', 'extra.dll', 'extra.cmd', 'tools\Test-PackageIntegrity.ps1') {
             Reset-Fixture
             [void][IO.Directory]::CreateDirectory((Split-Path (Join-Path $script:Fixture $relative) -Parent))
@@ -224,10 +229,54 @@ Describe 'Signed manifest and verifier' {
             { Invoke-Guard } | Should -Throw -ExpectedMessage '*unexpected stable file*'
         }
     }
+    It 'requires the engine assembly and its record in a distribution only, hashes them whenever they are there, and asks the owner signature for the assembly alone' {
+        $library = 'engine\ExchangeLogReport.Engine.dll'
+        $record = 'engine\ExchangeLogReport.Engine.json'
+        Reset-Fixture -Source
+        $source = Invoke-Guard
+        $source.Status | Should -Be 'Valid (files only)'
+        $source.Hashed | Should -Not -Contain $library -Because 'the verifier says what it hashed: the assembly is not there'
+        $source.Hashed | Should -Contain 'ExchangeLogReport.psm1'
+        { Invoke-Guard @('Distribution') } | Should -Throw
+        Reset-Fixture
+        (Invoke-Guard).Hashed | Should -Contain $library
+        (Invoke-Guard).Hashed | Should -Contain $record
+        foreach ($relative in $library, $record) {
+            Reset-Fixture
+            Remove-Item -LiteralPath (Join-Path $script:Fixture $relative)
+            { Invoke-Guard @('Distribution') } | Should -Throw -ExpectedMessage "*$($relative.Replace('\', '\'))*" -Because $relative
+            (Invoke-Guard).Status | Should -Be 'Valid (files only)' -Because "$relative is optional outside a distribution"
+            Reset-Fixture
+            Edit-Protected (Join-Path $script:Fixture $relative)
+            { Invoke-Guard } | Should -Throw -ExpectedMessage "*SHA256 mismatch: $($relative.Replace('\', '\'))*" -Because "$relative is verified whenever it is there"
+        }
+        Reset-Fixture
+        $log = Join-Path $TestDrive 'signature-checks.txt'
+        $verifier = Join-Path $script:Fixture 'src\Test-PackageIntegrity.ps1'
+        $text = [IO.File]::ReadAllText($verifier)
+        $recording = $text.Replace('function Assert-OwnerSignature([string]$Path) { }', "function Assert-OwnerSignature([string]`$Path) { Add-Content -LiteralPath '$log' -Value `$Path }")
+        $recording | Should -Not -BeExactly $text
+        [IO.File]::WriteAllText($verifier, $recording, [Text.UTF8Encoding]::new($false))
+        $signer = $script:Signer; $product = $script:Product; $binaryFolders = @('powershell', 'sqlite-tools')
+        [void](Write-Manifest $script:Fixture)
+        foreach ($mode in @(@('Distribution'), @(), @('DevelopmentMode'))) {
+            Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+            [void](Invoke-Guard $mode)
+            @(Get-Content -LiteralPath $log | ForEach-Object { [IO.Path]::GetRelativePath($script:Fixture, $_) }) | Should -Contain $library -Because "the assembly is judged in the mode '$mode' too, whenever it is there"
+        }
+        Remove-Item -LiteralPath $log
+        [void](Invoke-Guard @('Distribution'))
+        $judged = @(Get-Content -LiteralPath $log | ForEach-Object { [IO.Path]::GetRelativePath($script:Fixture, $_) })
+        $judged | Should -Contain $library
+        $judged | Should -Not -Contain $record
+        $distinct = @($judged | Select-Object -Unique)
+        @($distinct | Where-Object { $_ -cmatch '\.ps(m1|d1|1)$' }).Count | Should -Be 11 -Because 'the ten PowerShell files and the manifest'
+        $distinct.Count | Should -Be 12 -Because 'those eleven and the assembly'
+    }
     It 'rejects a junction in a protected, built or source-document subtree' {
         $outside = Join-Path $TestDrive 'junction-target'
         [void][IO.Directory]::CreateDirectory($outside)
-        foreach ($relative in 'src', 'lib\sqlite', 'templates', 'docs', 'config', 'powershell', 'sqlite-tools') {
+        foreach ($relative in 'src', 'lib\sqlite', 'templates', 'docs', 'config', 'powershell', 'sqlite-tools', 'engine') {
             Reset-Fixture
             $link = Join-Path $script:Fixture $relative
             Remove-Item -LiteralPath $link -Recurse -Force
@@ -312,6 +361,18 @@ Describe 'Integrity at the entry points' {
         $development.Text | Should -Match 'DevelopmentMode: no package manifest'
         # One warning per process: the module does not repeat it at import, engine initialization or a later check.
         ([regex]::Matches($development.Text, 'no package manifest|no PackageIntegrity\.psd1')).Count | Should -Be 1
+    }
+    AfterAll {
+        $held = [AppDomain]::CurrentDomain.GetData('ExchangeLogReport.HeldFiles')
+        if ($null -ne $held) {
+            $prefix = [IO.Path]::GetFullPath($TestDrive)
+            foreach ($key in @($held.Keys)) {
+                if ($key.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    $stream = $null
+                    if ($held.TryRemove($key, [ref]$stream) -and $null -ne $stream) { $stream.Dispose() }
+                }
+            }
+        }
     }
 }
 
@@ -513,6 +574,75 @@ function Get-TestSignature($Path) {
         [IO.File]::WriteAllText((Join-Path $script:Fixture 'src\ExchangeLogReport.directory.20261129T211201Z.json'), '{}')
         { Invoke-Guard } | Should -Throw '*unexpected stable file*'
     }
+
+    It 'lets the verifier ignore the backups of the configuration and the work file of a save, in a bounded number, and nothing else under config' {
+        Reset-Fixture
+        $config = Join-Path $script:Fixture 'config'
+        $backup = Join-Path $config 'backup'
+        [void][IO.Directory]::CreateDirectory($backup)
+        $backupName = { param([int]$Day) 'ExchangeLogReport.config.202612{0:D2}T101500Z.psd1' -f $Day }
+        foreach ($day in 1..20) { [IO.File]::WriteAllText((Join-Path $backup (& $backupName $day)), '@{ Servers = @() }') }
+        (Invoke-Guard).Status | Should -Be 'Valid (files only)'
+        (Invoke-Guard @('DevelopmentMode')).Status | Should -BeLike 'Valid*'
+        [IO.File]::WriteAllText((Join-Path $backup (& $backupName 21)), '@{ Servers = @() }')
+        { Invoke-Guard } | Should -Throw '*more than 20 backups of the configuration*'
+        Remove-Item -LiteralPath $backup -Recurse -Force
+        [void][IO.Directory]::CreateDirectory($backup)
+        [IO.File]::WriteAllText((Join-Path $backup 'ExchangeLogReport.config.20261202T101500Z-01.psd1'), '@{ Servers = @() }')
+        (Invoke-Guard).Status | Should -Be 'Valid (files only)'
+        foreach ($bad in 'ExchangeLogReport.config.20261202T101500Z.ps1', 'ExchangeLogReport.config.psd1', 'other.psd1', 'ExchangeLogReport.config.2026120T101500Z.psd1', 'ExchangeLogReport.config.20261202T101500z.psd1',
+            'ExchangeLogReport.config.20261202T101500Z-1.psd1', 'ExchangeLogReport.config.20261202T101500Z.psd1.ps1', 'run.ps1') {
+            [IO.File]::WriteAllText((Join-Path $backup $bad), 'work')
+            { Invoke-Guard } | Should -Throw '*unexpected stable file*'
+            [IO.File]::Delete((Join-Path $backup $bad))
+        }
+        # A backup is only a file of config\backup: not beside the configuration, not in a sub-folder, not under another folder.
+        [IO.File]::WriteAllText((Join-Path $config 'ExchangeLogReport.config.20261202T101500Z.psd1'), 'work')
+        { Invoke-Guard } | Should -Throw '*unexpected stable file*'
+        [IO.File]::Delete((Join-Path $config 'ExchangeLogReport.config.20261202T101500Z.psd1'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $backup 'sub'))
+        [IO.File]::WriteAllText((Join-Path $backup 'sub\ExchangeLogReport.config.20261202T101500Z.psd1'), 'work')
+        { Invoke-Guard } | Should -Throw '*unexpected stable file*'
+        Remove-Item -LiteralPath (Join-Path $backup 'sub') -Recurse -Force
+        [IO.File]::WriteAllText((Join-Path $script:Fixture 'src\ExchangeLogReport.config.20261202T101500Z.psd1'), 'work')
+        { Invoke-Guard } | Should -Throw '*unexpected stable file*'
+        [IO.File]::Delete((Join-Path $script:Fixture 'src\ExchangeLogReport.config.20261202T101500Z.psd1'))
+        # A backup is a copy of a file of at most 1 MB.
+        $big = Join-Path $backup 'ExchangeLogReport.config.20261203T101500Z.psd1'
+        [IO.File]::WriteAllBytes($big, [byte[]]::new(1MB))
+        (Invoke-Guard).Status | Should -Be 'Valid (files only)'
+        [IO.File]::WriteAllBytes($big, [byte[]]::new(1MB + 1))
+        { Invoke-Guard } | Should -Throw '*larger than 1 MB*'
+        [IO.File]::Delete($big)
+
+        $work = { param([string]$Hex) ".ExchangeLogReport.config.psd1.$Hex.tmp" }
+        foreach ($number in 1..8) { [IO.File]::WriteAllText((Join-Path $config (& $work ($number.ToString('x32')))), 'work') }
+        (Invoke-Guard).Status | Should -Be 'Valid (files only)'
+        [IO.File]::WriteAllText((Join-Path $config (& $work (9).ToString('x32'))), 'work')
+        { Invoke-Guard } | Should -Throw '*more than 8 work files of the configuration*'
+        Get-ChildItem -LiteralPath $config -Force -File -Filter '.ExchangeLogReport.config.psd1.*.tmp' | Remove-Item
+        foreach ($bad in (& $work ('A' * 32)), (& $work ('a' * 31)), '.ExchangeLogReport.config.psd1.0123456789abcdef0123456789abcdef.tmp.ps1', 'ExchangeLogReport.config.psd1.0123456789abcdef0123456789abcdef.tmp') {
+            [IO.File]::WriteAllText((Join-Path $config $bad), 'work')
+            { Invoke-Guard } | Should -Throw '*unexpected stable file*'
+            [IO.File]::Delete((Join-Path $config $bad))
+        }
+        (Invoke-Guard).Status | Should -Be 'Valid (files only)'
+    }
+
+    It 'refuses a backup folder or a work file of the configuration that is a reparse point' {
+        Reset-Fixture
+        $config = Join-Path $script:Fixture 'config'
+        $outside = Join-Path $TestDrive 'backup-target'
+        [void][IO.Directory]::CreateDirectory($outside)
+        [IO.File]::WriteAllText((Join-Path $outside 'ExchangeLogReport.config.20261202T101500Z.psd1'), '@{ Servers = @() }')
+        [void](New-Item -ItemType Junction -Path (Join-Path $config 'backup') -Target $outside)
+        { Invoke-Guard } | Should -Throw '*reparse point*'
+        [IO.Directory]::Delete((Join-Path $config 'backup'))
+        $target = Join-Path $outside 'ExchangeLogReport.config.20261202T101500Z.psd1'
+        $link = Join-Path $config '.ExchangeLogReport.config.psd1.0123456789abcdef0123456789abcdef.tmp'
+        try { [void](New-Item -ItemType SymbolicLink -Path $link -Target $target -ErrorAction Stop) } catch { Set-ItResult -Skipped -Because 'a symbolic link cannot be created by this account'; return }
+        { Invoke-Guard } | Should -Throw '*reparse point*'
+    }
 }
 
 Describe 'Refusal of the package in the Windows event log' {
@@ -567,10 +697,10 @@ Describe 'Refusal of the package in the Windows event log' {
     }
 }
 Describe 'Owner signatures' -Tag 'RealSignature' {
-    It 'requires valid timestamped owner signatures on the six PowerShell files and the manifest' {
+    It 'requires valid timestamped owner signatures on the ten PowerShell files and the manifest' {
         if ($script:UnsignedReason) { Set-ItResult -Skipped -Because $script:UnsignedReason; return }
         foreach ($name in 'Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1',
-            'src\Get-ExlExchangeSettings.ps1', 'PackageIntegrity.psd1') {
+            'src\Get-ExlExchangeSettings.ps1', 'Start-Setup.ps1', 'src\Setup.Config.ps1', 'src\Setup.Model.ps1', 'src\Setup.Gui.ps1', 'PackageIntegrity.psd1') {
             $path = Join-Path $script:Source $name
             Test-Path -LiteralPath $path | Should -BeTrue -Because "$name is committed"
             $signature = Get-AuthenticodeSignature -LiteralPath $path
@@ -728,11 +858,12 @@ Describe 'Launchers and builder' {
             $marked.Text | Should -Match ([regex]::Escape('Get-ChildItem -LiteralPath "' + $folder + '\." -Recurse -File -Force | Unblock-File'))
         } finally { [IO.Directory]::Delete((Join-Path $folder 'powershell')) }
     }
-    It 'builds a three-step release without dotnet, key material or the retired host' {
+    It 'builds a release in separate phases without dotnet, key material or the retired host' {
         $builder = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools\Build-Standalone.ps1'))
         $builder | Should -Not -Match 'dotnet|signtool|\.pfx|Cert:\\'
         $builder | Should -Match "Join-Path \`$root 'package'"
         $builder | Should -Match '\[switch\]\$Unsigned'
+        $builder | Should -Match "ParameterSetName = 'SignEngine'"
         $builder | Should -Match "ParameterSetName = 'Manifest'"
         $builder | Should -Match "ParameterSetName = 'Seal'"
         $builder | Should -Match "'Database-Storage\.ps1'"
@@ -741,7 +872,7 @@ Describe 'Launchers and builder' {
     }
     It 'writes a manifest that the verifier parses, with both lists in a stable order' {
         $text = [IO.File]::ReadAllText((Join-Path $script:Template 'PackageIntegrity.psd1'))
-        $text | Should -Match "(?s)^@\{\r\n    SchemaVersion = 1\r\n    Algorithm = 'SHA256'\r\n    SignerThumbprint = '$($script:Signer)'\r\n    Version = '3\.2\.0'\r\n    Files = @\(.*\r\n    \)\r\n    DistributionFiles = @\(.*\r\n    \)\r\n\}\r\n$"
+        $text | Should -Match "(?s)^@\{\r\n    SchemaVersion = 1\r\n    Algorithm = 'SHA256'\r\n    SignerThumbprint = '$($script:Signer)'\r\n    Version = '3\.3\.0'\r\n    Files = @\(.*\r\n    \)\r\n    DistributionFiles = @\(.*\r\n    \)\r\n\}\r\n$"
         $paths = @($script:Entries.Path)
         $paths | Should -Be @($paths | Sort-Object { $_ } -CaseSensitive)
     }
@@ -756,7 +887,7 @@ Describe 'Documentation standard' {
         $steps = @([regex]::Matches($text, '(?m)^### ([^\n]+)$') | ForEach-Object { $_.Groups[1].Value })
         $steps | Should -Be @('Set up once · 1 to 4', 'A · Recurring reporting · 5 to 7', 'B · Troubleshooting · 5 to 7', 'C · Investigate in the browser · 5 to 7')
         $text | Should -Match 'Nicolas Fabert'
-        $text | Should -Match '\*\*Version:\*\* 3\.2\.0'
+        $text | Should -Match '\*\*Version:\*\* 3\.3\.0'
         $text | Should -Not -Match 'unreleased|experimental|pilot'
         $text.TrimEnd().EndsWith($script:Disclaimer, [StringComparison]::Ordinal) | Should -BeTrue
         $text | Should -Match '(?s)^<p align="center">\s*<picture>.*?prefers-color-scheme: dark.*?</picture>'
@@ -773,7 +904,7 @@ Describe 'Documentation standard' {
         }
         $security = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'SECURITY.md')).TrimStart([char]0xFEFF).Replace("`r`n", "`n").TrimEnd()
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($security))) |
-            Should -BeExactly '39BE96855A2F58818E662B98629421FBE912454FE4A08A599295D4B76365A609'
+            Should -BeExactly '6D7A75F7C1DA04BE8BF2AEA89912BF26ABB41C54E207C5325BC56CEA22A5885D'
     }
     It 'documents launcher lists without a space after the comma and keeps the disclaimer in both entry scripts' {
         # Run-Collector.cmd passes its arguments to pwsh -File: "-Server EXCH01, EXCH02" would bind EXCH02 to another parameter.
@@ -791,7 +922,7 @@ Describe 'Documentation standard' {
         $headings = @([regex]::Matches($text, '(?m)^## ([^\n]+)$') | ForEach-Object { $_.Groups[1].Value })
         $headings | Should -Be @('Requirements', 'Quick start', 'Content', 'Documentation', 'Data handling', 'Disclaimer')
         $text | Should -Match 'Nicolas Fabert'
-        $text | Should -Match '\*\*Version:\*\* 3\.2\.0'
+        $text | Should -Match '\*\*Version:\*\* 3\.3\.0'
         $text.TrimEnd().EndsWith($script:Disclaimer, [StringComparison]::Ordinal) | Should -BeTrue
         $text | Should -Not -Match 'unsigned|experimental|pilot|collector\\|host\\|README\.txt'
         foreach ($match in [regex]::Matches($text, '\[[^\]\n]+\]\(([^)#]+)')) {

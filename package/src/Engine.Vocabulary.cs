@@ -10,9 +10,12 @@
 //    ColumnClass, ColumnClasses               what a column of a dataset holds, for the report description and the
 //                                             anonymised export.
 //    StatClasses                              the upper bounds of the classes of the mail statistics.
+//    MessageEventOrder                        the order of the tracking events of one message (rank of the event, then its content), in SQL and in memory.
 // =============================================================================
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 
 namespace ExchangeLogReport
 {
@@ -129,6 +132,113 @@ namespace ExchangeLogReport
         {
             string cls;
             return dataset != null && column != null && Table.TryGetValue(dataset + "|" + column, out cls) ? cls : ColumnClass.None;
+        }
+    }
+
+    /// <summary>
+    /// The order of the tracking events of one message, the same for everyone who reads them: the rollup rows, the result of a message, the verification, the
+    /// detail of a message, the route and the chronology. It depends on the content of the events only, never on the row id, which follows the order in which
+    /// the files were applied: two collections of the same logs give the same order.
+    ///   1. time_ms
+    ///   2. the rank of the event, the natural order of the steps of one instant: the receipt, the routing, the failures, the hand-over, the delivery, the reports
+    ///   3. the event id, the server, then every other column the readers read from the event row, in the order of Columns
+    ///   4. the row id, only for events identical in every column above (no reader can tell them apart)
+    /// SqlOrder and Compare are the two forms of this one definition; the held rows of a collection use Compare, every statement SqlOrder.
+    /// </summary>
+    internal static class MessageEventOrder
+    {
+        /// <summary>The rank of an event that is not in the table: with the failures, after the routing and before the hand-over.</summary>
+        internal const double UnknownRank = 5;
+
+        // The order of the steps of one instant, as the route reads it: the receipt, the routing, the hand-over, the delivery.
+        static readonly KeyValuePair<string, double>[] RankTable = {
+            new KeyValuePair<string, double>("RECEIVE", 0), new KeyValuePair<string, double>("SUBMIT", 1), new KeyValuePair<string, double>("INITMESSAGECREATED", 1),
+            new KeyValuePair<string, double>("RESUBMIT", 1.5), new KeyValuePair<string, double>("RESOLVE", 2), new KeyValuePair<string, double>("REDIRECT", 2),
+            new KeyValuePair<string, double>("EXPAND", 2), new KeyValuePair<string, double>("DUPLICATEEXPAND", 2), new KeyValuePair<string, double>("DUPLICATEREDIRECT", 2),
+            new KeyValuePair<string, double>("AGENTINFO", 3), new KeyValuePair<string, double>("TRANSFER", 4), new KeyValuePair<string, double>("DROP", 5),
+            new KeyValuePair<string, double>("FAIL", 5), new KeyValuePair<string, double>("DEFER", 5), new KeyValuePair<string, double>("POISONMESSAGE", 5),
+            new KeyValuePair<string, double>("DELIVERFAIL", 5.5), new KeyValuePair<string, double>("SEND", 6), new KeyValuePair<string, double>("SENDEXTERNAL", 6),
+            new KeyValuePair<string, double>("DELIVER", 7), new KeyValuePair<string, double>("DUPLICATEDELIVER", 7), new KeyValuePair<string, double>("PROCESSMEETINGMESSAGE", 7.5),
+            new KeyValuePair<string, double>("DSN", 8), new KeyValuePair<string, double>("BADMAIL", 8), new KeyValuePair<string, double>("MODERATIONEXPIRE", 8) };
+
+        static readonly Dictionary<string, double> Ranks = Build();
+
+        static Dictionary<string, double> Build()
+        {
+            var ranks = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var entry in RankTable) ranks.Add(entry.Key, entry.Value);
+            return ranks;
+        }
+
+        /// <summary>The rank of an event id (upper case; null and the ids that are not in the table have the UnknownRank).</summary>
+        internal static double RankOf(string eventId)
+        {
+            double rank;
+            return eventId != null && Ranks.TryGetValue(eventId, out rank) ? rank : UnknownRank;
+        }
+
+        /// <summary>The columns of the event row after the rank and up to the row id, in the order they are compared: all the columns a reader reads from an event.</summary>
+        internal static readonly string[] Columns = {
+            "event_id", "server", "source", "internal_id", "sender", "recipients", "recipient_status", "recipient_count", "total_bytes", "subject", "client_ip", "client_host",
+            "server_host", "connector", "source_context", "directionality", "related_recipient", "reference", "server_ip", "network_id", "custom_data" };
+
+        /// <summary>The rank of the event as an SQL expression on the column given (NULL and the unknown ids have the UnknownRank).</summary>
+        internal static string RankSql(string eventIdColumn)
+        {
+            var text = new StringBuilder("CASE ").Append(eventIdColumn);
+            foreach (var entry in RankTable) text.Append(" WHEN '").Append(entry.Key).Append("' THEN ").Append(entry.Value.ToString(CultureInfo.InvariantCulture));
+            return text.Append(" ELSE ").Append(UnknownRank.ToString(CultureInfo.InvariantCulture)).Append(" END").ToString();
+        }
+
+        /// <summary>The terms of an ORDER BY over message_event (the columns of the table, qualified by alias when one is given), without the leading ORDER BY. customData false: the table of a schema before 14, which has no custom_data.</summary>
+        internal static string SqlOrderOf(string alias, bool customData = true)
+        {
+            string prefix = string.IsNullOrEmpty(alias) ? "" : alias + ".";
+            var text = new StringBuilder(prefix).Append("time_ms,").Append(RankSql(prefix + "event_id"));
+            foreach (var column in Columns) if (customData || column != "custom_data") text.Append(',').Append(prefix).Append(column);
+            return text.Append(',').Append(prefix).Append("id").ToString();
+        }
+
+        /// <summary>The terms of ORDER BY for the columns of message_event with no alias.</summary>
+        internal static readonly string SqlOrder = SqlOrderOf(null);
+
+        /// <summary>An ORDER BY over one message identity: the same as the one of the index (msg_hash, time_ms) gives, ties settled by content.</summary>
+        internal static readonly string OrderBy = " ORDER BY " + SqlOrder + ";";
+
+        /// <summary>The same for the table of a schema before 14, which has no custom_data column (the steps of an upgrade that reconcile the message rollups before schema 14).</summary>
+        internal static readonly string OrderByBefore14 = " ORDER BY " + SqlOrderOf(null, false) + ";";
+
+        /// <summary>The ORDER BY over one message identity for the table of the shape given (customData false: before schema 14).</summary>
+        internal static string OrderByOf(bool customData) { return customData ? OrderBy : OrderByBefore14; }
+
+        /// <summary>The order the events were read in by a database written before their order was settled by content (before schema 15): time, then the row id.</summary>
+        internal const string StoredOrderBy = " ORDER BY time_ms,id;";
+
+        static int Text(string a, string b)
+        {
+            if (ReferenceEquals(a, b)) return 0;
+            if (a == null) return -1;
+            if (b == null) return 1;
+            return Store.CompareUtf8Binary(a, b);
+        }
+
+        static int Number(long a, long b) { return a < b ? -1 : a > b ? 1 : 0; }
+
+        /// <summary>The order of two held events: the same as SqlOrder gives the same rows once stored (BINARY text, NULL first).</summary>
+        internal static int Compare(HeldRollupRows.HeldEvent a, HeldRollupRows.HeldEvent b)
+        {
+            int c = Number(a.TimeMs, b.TimeMs);
+            if (c != 0) return c;
+            c = a.Rank < b.Rank ? -1 : a.Rank > b.Rank ? 1 : 0;
+            if (c != 0) return c;
+            if ((c = Text(a.EventId, b.EventId)) != 0 || (c = Text(a.Server, b.Server)) != 0 || (c = Text(a.Source, b.Source)) != 0 || (c = Text(a.InternalId, b.InternalId)) != 0 ||
+                (c = Text(a.Sender, b.Sender)) != 0 || (c = Text(a.Recipients, b.Recipients)) != 0 || (c = Text(a.RecipientStatus, b.RecipientStatus)) != 0 ||
+                (c = Number(a.RecipientCount, b.RecipientCount)) != 0 || (c = Number(a.TotalBytes, b.TotalBytes)) != 0 || (c = Text(a.Subject, b.Subject)) != 0 ||
+                (c = Text(a.ClientIp, b.ClientIp)) != 0 || (c = Text(a.ClientHost, b.ClientHost)) != 0 || (c = Text(a.ServerHost, b.ServerHost)) != 0 ||
+                (c = Text(a.Connector, b.Connector)) != 0 || (c = Text(a.SourceContext, b.SourceContext)) != 0 || (c = Text(a.Directionality, b.Directionality)) != 0 ||
+                (c = Text(a.Related, b.Related)) != 0 || (c = Text(a.Reference, b.Reference)) != 0 || (c = Text(a.ServerIp, b.ServerIp)) != 0 ||
+                (c = Text(a.NetworkId, b.NetworkId)) != 0 || (c = Text(a.CustomData, b.CustomData)) != 0) return c;
+            return Number(a.RowId, b.RowId);
         }
     }
 }

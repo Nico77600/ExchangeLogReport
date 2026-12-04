@@ -151,7 +151,8 @@ namespace ExchangeLogReport
             if (query["day"] != null && !System.Text.RegularExpressions.Regex.IsMatch(query["day"], @"^\d{4}-\d{2}-\d{2}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
                 throw new ServeError(400, "InvalidDay", "day must be a date YYYY-MM-DD.");
             foreach (string key in query.AllKeys)
-                if (key == "q" || key == "w" || (view != null && view.FilterParameter(key))) Text(query[key]);
+                if (key == "q") Text(query[key], 1024);
+                else if (key == "w" || (view != null && view.FilterParameter(key))) Text(query[key]);
             if (query["budgetMs"] != null) f.BudgetMs = Bounded(query["budgetMs"], "budgetMs", 100, 120000);
             if (query["bucketMs"] != null) f.BucketMs = Bounded(query["bucketMs"], "bucketMs", 1000, 86400000);
             if (query["cap"] != null) f.Cap = Bounded(query["cap"], "cap", 1, 300);
@@ -181,7 +182,7 @@ namespace ExchangeLogReport
                 throw new ServeError(400, "InvalidPage", "Invalid page or size.");
             return n;
         }
-        static long Time(string s)
+        internal static long Time(string s)
         {
             DateTimeOffset value;
             if (s.Length > 64 || !System.Text.RegularExpressions.Regex.IsMatch(s, @"T.*(?:Z|[+-]\d{2}:\d{2})$",
@@ -190,9 +191,10 @@ namespace ExchangeLogReport
                 throw new ServeError(400, "InvalidTime", "Use ISO 8601 with T and an explicit offset or Z.");
             return value.ToUnixTimeMilliseconds();
         }
-        static string Text(string s)
+        /// <summary>A filter text: at most 256 characters, 1024 for the search (q), which also carries the filters that a link sets, and no control character.</summary>
+        static string Text(string s, int max = 256)
         {
-            if (s != null && (s.Length > 256 || s.Any(char.IsControl))) throw new ServeError(400, "InvalidFilter", "Filter is too long or contains control characters.");
+            if (s != null && (s.Length > max || s.Any(char.IsControl))) throw new ServeError(400, "InvalidFilter", "Filter is too long or contains control characters.");
             return string.IsNullOrEmpty(s) ? null : s;
         }
     }
@@ -322,6 +324,9 @@ namespace ExchangeLogReport
                     throw new ServeError(422, "IncompatibleHash", "Unknown message hash algorithm.");
             using (var c = Command("SELECT 1 FROM message_rollup_dirty LIMIT 1;"))
                 if (c.ExecuteScalar() != null) throw new ServeError(503, "RollupPending", "A writable client committed unreconciled changes; finish collection reconciliation first.");
+            // Schema 15: the deferrals of the messages stored before the upgrade are counted, and the events of the messages whose events of one instant were stored in another order are put in order, by the next writable open; until then some rows say 0 or hold the old order.
+            using (var c = Command("SELECT 1 FROM metadata WHERE key='" + Store.DefersKey + "' AND value<>'done';"))
+                if (c.ExecuteScalar() != null) throw new ServeError(503, "RollupPending", "The deferrals of the stored messages are not all counted, or their events not all put in order, yet; finish the upgrade with a collection first.");
             // Schema 11: SMTP transactions written, changed or removed by a connection that did not maintain the client structures wait in these queues.
             using (var c = Command("SELECT EXISTS(SELECT 1 FROM smtp_client_pending) OR EXISTS(SELECT 1 FROM smtp_client_dirty);"))
                 if (Long(c.ExecuteScalar()) != 0) throw new ServeError(503, "SmtpClientsPending", "A writable client committed unreconciled SMTP transactions; finish collection reconciliation first.");
@@ -396,7 +401,7 @@ namespace ExchangeLogReport
             supportedSchemaVersion = SupportedSchema, requiresMigration = true, databaseBytes = 0L, coveredFrom = (string)null, coveredTo = (string)null,
             servers = new string[0], readOnly = true, mode = "Serve" }; }
         /// <summary>The version of the product, as the portal answers it.</summary>
-        internal const string ProductVersion = "3.2.0";
+        internal const string ProductVersion = "3.3.0";
         /// <summary>The IANA name of a time zone (the page does its day arithmetic with Intl), null when it has none.</summary>
         internal static string IanaZone(TimeZoneInfo zone)
         {
@@ -555,15 +560,15 @@ namespace ExchangeLogReport
             return "e.time_ms>=@f AND e.time_ms<@t" + OrderWindow(f, "e.time_ms") + SourceFilter(f, "e", true) +
                 (f.Status == null ? "" : " AND e.status=@status COLLATE NOCASE");
         }
-        internal static readonly string MessageSelect = "SELECT r.id,COALESCE(r.first_ms,r.member_first_ms),COALESCE(r.last_ms,r.member_last_ms),r.status,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,r.direction,r.servers,r.events,r.smtp_count,r.identity,r.kind,r.events_count,r.family,r.result,r.sendings,r.marks FROM message_rollup r WHERE ";
+        internal static readonly string MessageSelect = "SELECT r.id,COALESCE(r.first_ms,r.member_first_ms),COALESCE(r.last_ms,r.member_last_ms),r.status,r.sender,r.recipients,r.recipient_count,r.delivered,r.failed,r.subject,r.size_kb,r.direction,r.servers,r.events,r.smtp_count,r.identity,r.kind,r.events_count,r.family,r.result,r.sendings,r.marks,r.defers FROM message_rollup r WHERE ";
         // The session list reads client_session alone (ReportBuilder.SessionSummaryRow): one index range plus the rows of the page. Its Outcome is the
         // SQL outcome of the counters (the last column), the expression the status filter compares with.
         internal static readonly string SessionSelect = "SELECT " + ReportBuilder.SessionFields("c") + "," + ReportBuilder.SessionOutcomeSql("c") + " FROM client_session c WHERE ";
         internal static readonly string SmtpSelect = "SELECT e.id,e.time_ms,e.end_ms,e.server,e.direction,e.role,e.connector,e.remote_ep,e.mail_from,e.rcpt_count,e.rcpts,e.message_id,e.status," + SmtpAuthView.Columns + " FROM smtp_transaction e WHERE ";
         // The stored result of the message follows the cells of the earlier rules: its family (the label), its code, its sendings and its marks (the names of
-        // the flags), under the names the report gives its columns, then its result: the word of the pill, a function of the code. Status stays the word of
-        // the earlier rules.
-        internal static readonly string[] ResultColumnNames = { "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Result:text" };
+        // the flags), under the names the report gives its columns, then its result: the word of the pill, a function of the code, and the count of its
+        // deferrals. Status stays the word of the earlier rules.
+        internal static readonly string[] ResultColumnNames = { "Family:text", "Result code:num", "Sendings:num", "Marks:text", "Result:text", "Deferrals:num" };
         /// <summary>The result cell of a message: the word of the pill of its stored result (null when the family has none).</summary>
         internal static string ResultCell(object family, object code)
         {
@@ -621,7 +626,7 @@ namespace ExchangeLogReport
             {
                 string kind = KindName(row[16]);
                 return new ServeRow { id = Long(row[0]), cells = new object[] { Iso(Long(row[1])),Iso(Long(row[2])),
-                    TimeUtil.Duration((Long(row[2])-Long(row[1]))/1000.0),RollupText(row[3]),row[4],JsonSerializer.Deserialize<string[]>(Text(row[5])),row[6],row[7],row[8],row[9],row[10],RollupText(row[11]),RollupText(row[12]),RollupText(row[13]),row[14],kind=="message"?row[15]:null,kind,row[17],FamilyCell(row[18]),row[19],row[20],MarksCell(row[21]),ResultCell(row[18],row[19]) } };
+                    TimeUtil.Duration((Long(row[2])-Long(row[1]))/1000.0),RollupText(row[3]),row[4],JsonSerializer.Deserialize<string[]>(Text(row[5])),row[6],row[7],row[8],row[9],row[10],RollupText(row[11]),RollupText(row[12]),RollupText(row[13]),row[14],kind=="message"?row[15]:null,kind,row[17],FamilyCell(row[18]),row[19],row[20],MarksCell(row[21]),ResultCell(row[18],row[19]),row[22] } };
             }
             if (view == "sessions")
             {
@@ -735,7 +740,7 @@ namespace ExchangeLogReport
             string projection = smtp ? "id,time_ms,end_ms,server,direction,role,connector,session_id,local_ep,remote_ep,helo,tls,auth,mail_from,rcpt_count,rcpts,message_id,internal_id,status,response,auth_user,auth_mechanism,auth_result,auth_attempt_result,auth_source,auth_fragment_id,auth_sequence,auth_evidence_id" : "*";
             string where = smtpId.HasValue ? "id=@sid" : "msg_hash=@h AND message_id=@m COLLATE BINARY";
             var rows = new List<object[]>();
-            using (var c = Command("SELECT " + projection + " FROM " + (smtp ? "smtp_transaction" : "message_event") + " WHERE " + where + " ORDER BY time_ms,id;"))
+            using (var c = Command("SELECT " + projection + " FROM " + (smtp ? "smtp_transaction" : "message_event") + " WHERE " + where + (smtp ? " ORDER BY time_ms,id;" : MessageEventOrder.OrderBy)))
             {
                 c.Parameters.AddWithValue("@h",hash); c.Parameters.AddWithValue("@m",(object)identity??DBNull.Value);
                 c.Parameters.AddWithValue("@sid",smtpId.HasValue?(object)smtpId.Value:DBNull.Value);
@@ -798,7 +803,7 @@ namespace ExchangeLogReport
             eventCount = 0;
             Journey journey = null;
             if (kind == "message")
-            foreach (var r in ServeRows(command, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY ORDER BY time_ms,id;"))
+            foreach (var r in ServeRows(command, "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY" + MessageEventOrder.OrderBy))
             {
                 if (journey == null) journey = new Journey { MessageId = identity, First = L(r[1]) };
                 journey.Last = L(r[1]); eventCount++;

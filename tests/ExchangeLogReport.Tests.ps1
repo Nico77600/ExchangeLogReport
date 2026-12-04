@@ -759,7 +759,11 @@ $custom      <site name="Intranet" id="4">
                     MessageTrackingPath = $Tracking; MessageTrackingEnabled = $true; LoggingOff = @($Off); Warnings = @() }
             }
             [pscustomobject]@{ Method = 'Exchange remote PowerShell (Kerberos)'; Via = 'EXCH01'; Account = 'CONTOSO\svc-elr'; ExchangeCount = 3
-                Servers = @((& $entry 'EXCH01' 'D:\Exchange' 'L:\Logs\Hub\Receive' 'L:\Logs\Tracking' $null),
+                Servers = @(((& $entry 'EXCH01' 'D:\Exchange' 'L:\Logs\Hub\Receive' 'L:\Logs\Tracking' $null) | Add-Member -NotePropertyName Databases -PassThru -NotePropertyValue @(
+                            [pscustomobject]@{ Name = 'DB02'; EdbFilePath = 'D:\Databases\DB02\DB02.edb'; LogFolderPath = 'D:\Databases\DB02' }
+                            [pscustomobject]@{ Name = 'DB01'; EdbFilePath = 'd:\Databases\DB01\DB01.EDB'; LogFolderPath = 'D:\Databases\DB01\' }
+                            [pscustomobject]@{ Name = 'Archive'; EdbFilePath = 'D:\Databases\Archive\Archive.dat'; LogFolderPath = 'D:\Databases\Archive' }
+                            [pscustomobject]@{ Name = 'Remote'; EdbFilePath = '\\EXCH09\D$\Databases\Remote.edb'; LogFolderPath = 'D:\Databases\Remote' })),
                     (& $entry 'EXCH02' $default "$default\TransportRoles\Logs\Hub\ProtocolLog\SmtpReceive" "$default\TransportRoles\Logs\MessageTracking" "receive connector 'Internet'")) }
         }
         Mock -ModuleName ExchangeLogReport Get-ExlIisSiteMap {
@@ -768,11 +772,16 @@ $custom      <site name="Intranet" id="4">
             [pscustomobject]@{ Central = 'Site'; IisFrontEndPath = "\\$Server\E`$\IISLogs\W3SVC1"; IisBackEndPath = "\\$Server\C`$\inetpub\logs\LogFiles\W3SVC2"; Custom = $custom; Problems = [Collections.Generic.List[string]]::new() }
         }
         Mock -ModuleName ExchangeLogReport Test-Path { if ($LiteralPath -like '\\EXCH0*') { $false } else { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters } }
+        Mock -ModuleName ExchangeLogReport Get-ExlQueueDatabasePath {
+            if ($Server -eq 'EXCH01') { [pscustomobject]@{ Path = 'D:\ExchangeQueue'; Origin = 'Configuration'; Problem = $null } }
+            else { [pscustomobject]@{ Path = $null; Origin = $null; Problem = 'NotFound' } }
+        }
         $r = Invoke-ExlDiscovery -Settings $before 6>$null
         $r.Found | Should -Be @('EXCH01', 'EXCH02')
         $r.NotInConfig | Should -Be @('EXCH02')
         $r.NotFound | Should -Be @('EXCH03')
         ($r.Warnings -join "`n") | Should -Match "EXCH02: SMTP protocol logging is off on receive connector 'Internet'"
+        ($r.Warnings -join "`n") | Should -Match 'EXCH02: the folder of the queue database cannot be determined \(NotFound\)'
         $after = Import-ExlConfiguration -Path $config -Root $script:Root
         $after.Discovery.By | Should -Be ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
         $one = $after.Servers[0]
@@ -785,6 +794,19 @@ $custom      <site name="Intranet" id="4">
         $one.IisCustomSites.Name | Should -Be 'OWA External'
         $one.ImapProtocolLog | Should -BeFalse
         (Import-PowerShellDataFile -LiteralPath $after.PathsFile).Servers['EXCH02'].Keys | Should -Not -Contain 'IisCustomSites'
+        $one.QueueDatabasePath | Should -BeExactly 'D:\ExchangeQueue'
+        $after.Servers[1].QueueDatabasePath | Should -BeExactly ''
+        # The databases of the first server: the two that are a local path to a .edb file, by name, as the canonical paths; the other two are said to be refused.
+        @($one.Databases | ForEach-Object Name) | Should -Be @('DB01', 'DB02')
+        $one.Databases[0].Edb | Should -BeExactly 'D:\Databases\DB01\DB01.EDB'
+        $one.Databases[0].Logs | Should -BeExactly 'D:\Databases\DB01'
+        @($after.Servers[1].Databases).Count | Should -Be 0
+        ($r.Warnings -join "`n") | Should -Match 'EXCH01: 2 database\(s\) not recorded, their file is not a local path to a \.edb file: Archive \(NotDatabaseFile\), Remote \(Unc\)'
+        $recorded = (Import-PowerShellDataFile -LiteralPath $after.PathsFile).Servers['EXCH01'].Databases
+        @($recorded).Count | Should -Be 2
+        $recorded[0].Keys | Sort-Object | Should -Be @('Edb', 'Logs', 'Name')
+        (Import-PowerShellDataFile -LiteralPath $after.PathsFile).Servers['EXCH02'].Keys | Should -Not -Contain 'Databases'
+        (Import-PowerShellDataFile -LiteralPath $after.PathsFile).Servers['EXCH02'].Keys | Should -Not -Contain 'QueueDatabasePath'
     }
     It 'flags a source that Exchange writes all the time when its newest file is too old' {
         & (Get-Module ExchangeLogReport) {
@@ -1079,6 +1101,33 @@ Describe 'Application log paths' {
         } $settings.Sources $raw.Servers['APPTEST']
         $loaded.MapiHttpPath | Should -Be $script:AppMoved
         $loaded.ApplicationLogSources | Should -HaveCount 3
+    }
+    It 'writes the paths file of Discover when a scanner holds its work file for a moment' {
+        if (-not ('ElrTest.TimedHold' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FileHold.cs'))) }
+        & $script:WriteAppConfig $script:AppMapi "<add key=`"RequestDetailsLogger.MapiHttpMailboxLogFolder`" value=`"$script:AppMoved`" />"
+        $config = New-TestConfig (Join-Path $script:AppDir 'discovery-held')
+        $settings = Import-ExlConfiguration -Path $config -Root $script:Root
+        $settings.Servers = @(& $script:NewAppServer)
+        $script:DiscoveryAppMap = & (Get-Module ExchangeLogReport) {
+            param($f) Get-ExlIisSiteMap -Server 'APPTEST' -File $f -Local
+        } $script:AppXml
+        Mock -ModuleName ExchangeLogReport Get-ExlExchangeSettings {
+            [pscustomobject]@{ Method = 'test'; Via = 'APPTEST'; Account = 'test'; ExchangeCount = 1
+                Servers = @([pscustomobject]@{ Name = 'APPTEST'; Version = '15.2'; Site = 'LAB'; DataPath = "$script:AppExchange\Mailbox"
+                        ImapLogPath = $null; PopLogPath = $null; FrontEndReceivePath = $null; FrontEndSendPath = $null
+                        HubReceivePath = $null; HubSendPath = $null; MailboxReceivePath = $null; MailboxSendPath = $null
+                        MessageTrackingPath = $null; MessageTrackingEnabled = $true; ImapProtocolLog = $false; PopProtocolLog = $false; LoggingOff = @(); Warnings = @() }) }
+        }
+        Mock -ModuleName ExchangeLogReport Get-ExlIisSiteMap { $script:DiscoveryAppMap }
+        Mock -ModuleName ExchangeLogReport ConvertTo-ExlRemotePath { return $Path }
+        [IO.File]::WriteAllText($settings.PathsFile + '.tmp', '')
+        $hold = [ElrTest.TimedHold]::new($settings.PathsFile + '.tmp', 300)
+        try {
+            $result = Invoke-ExlDiscovery -Settings $settings 6>$null
+            $hold.Released | Should -BeTrue
+        } finally { $hold.Dispose() }
+        (Import-PowerShellDataFile -LiteralPath $result.File).Servers['APPTEST'].MapiHttpPath | Should -Be $script:AppMoved
+        Test-Path -LiteralPath ($settings.PathsFile + '.tmp') | Should -BeFalse
     }
     It 'collects a moved MAPI file once, correlates the back-end detail and resumes incrementally' {
         $config = New-TestConfig (Join-Path $script:AppDir 'collection-runtime')
@@ -1625,7 +1674,7 @@ FROM message_rollup r JOIN message_rollup_value s ON s.id=r.status LEFT JOIN mes
         } finally { & $module { param($w) $script:UpgradeLockWaitSeconds = $w } $wait; & $module { param($l) Exit-ExlLock $l } $lock }
         [ExchangeLogReport.Store]::RequiresUpgrade($s.Storage.DatabasePath) | Should -BeTrue
         $store = & $module { param($se) Open-ExlStore -Settings $se -ReadOnly } $s
-        try { $store.Query("SELECT value FROM metadata WHERE key='schema_version'", $null).Rows[0][0] | Should -Be '14' } finally { $store.Dispose() }
+        try { $store.Query("SELECT value FROM metadata WHERE key='schema_version'", $null).Rows[0][0] | Should -Be '15' } finally { $store.Dispose() }
         [ExchangeLogReport.Store]::RequiresUpgrade($s.Storage.DatabasePath) | Should -BeFalse
     }
     It 'refuses a configured internal domain that is not a domain name' {
@@ -2528,10 +2577,8 @@ Describe 'Reports' {
         $meta = [regex]::Match($html, '<script id="report-meta" type="application/json">(.*?)</script>', 'Singleline').Groups[1].Value | ConvertFrom-Json -Depth 50
         @($meta.datasets.authentication.detailColumns) -join ',' | Should -Be '12'
         $meta.datasets.authentication.columns[12].name | Should -BeExactly 'Clients detail'
-        $html | Should -Match 'id="metric-auth"'
-        $html | Should -Match 'id="metric-auth-note"'
-        $script:Usage.Counts['usersOnOAuth'] | Should -Be 2
-        $script:Usage.Counts['usersOnBasic'] | Should -Be 1
+        $html | Should -Not -Match 'id="metric-auth'
+        $meta.ext.views.usage.authentication.basic | Should -Be 1
     }
     It 'shows the authentication types of the client sessions and the users on Basic in a Detailed report' {
         $names = @((Csv $script:Detailed 'ClientSessions')[0].PSObject.Properties.Name)
@@ -2551,11 +2598,14 @@ Describe 'Reports' {
         ((Csv $script:Detailed 'ClientAccess-Requests') | Where-Object Status -eq 503).Authentication | Should -BeExactly 'Negotiate'
         $html = Get-Content -LiteralPath $script:Detailed.HtmlPath -Raw
         $html | Should -Match '"authentication":\{'
-        $html | Should -Match 'id="metric-auth"'
     }
-    It 'gives the share of the users on OAuth in the e-mail' {
+    It 'gives the users on legacy authentication, out of the real users, in the e-mail: the figures of the Usage tile' {
         $mail = [ExchangeLogReport.ReportMail]::Build($script:Usage, 's', 'Exchange Log Report', 'p', 'Usage', 'PC1', 'None', 1MB)
-        $mail.Text | Should -Match 'Authentication: \d+ % of users on OAuth, 1 on Basic, \d+ on Negotiate/NTLM/Kerberos'
+        $usage = $script:Usage.Ext['views']['usage']
+        $usage['available'] | Should -BeTrue
+        $a = $usage['authentication']
+        $mail.Text | Should -Match ([regex]::Escape("Authentication: $($a['legacy']) / $($usage['users']) users on legacy authentication (Basic $($a['basic']), Negotiate or NTLM $($a['ntlm']), Kerberos $($a['kerberos']))"))
+        $mail.Text | Should -Not -Match 'users on OAuth'
         $none = [ExchangeLogReport.ReportMail]::Build([ExchangeLogReport.ReportResult]@{ Folder = $TestDrive; Title = 't' }, 's', 't', 'p', 'Usage', 'PC1', 'None', 1MB)
         $none.Text | Should -Not -Match 'Authentication:'
     }
@@ -2914,7 +2964,7 @@ INSERT INTO smtp_transaction(time_ms,server,direction,session_id,message_id,stat
         $rows = HtmlRows $report.HtmlPath
         $shown = $rows.messages | Where-Object { $_[15] -ceq '<Case-ID@Test>' }
         $shown[17].Count | Should -Be 1
-        # The data of the chronology of the message is the last cell of the page row and is not written to the CSV; the page composes it.
+        # The data of the chronology of the message is cell 27 of the page row (the count of the deferrals follows it) and is not written to the CSV; the page composes it.
         $data = $shown[27] | ConvertFrom-Json
         $data.v | Should -Be 1
         @($data.e).Count | Should -BeGreaterThan 0
@@ -2951,6 +3001,43 @@ INSERT INTO smtp_transaction(time_ms,server,direction,session_id,message_id,stat
         $report.SpilledRows | Should -BeGreaterThan 0
         $report.ScratchPeakBytes | Should -BeGreaterThan 0
         @(Get-ChildItem -LiteralPath $report.Folder -Force -Filter '.report-*').Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $s.Report.ScratchFolder -Force).Count | Should -Be 0
+    }
+    It 'deletes the work file after a wait when a scanner holds it for a moment, and says nothing' {
+        if (-not ('ElrTest.ScratchHold' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FileHold.cs'))) }
+        $s = Import-ExlConfiguration -Path $script:MemoryConfig -Root $script:Root
+        $s.Report.ScratchFolder = Join-Path $TestDrive 'scratch-held-short'
+        [void][IO.Directory]::CreateDirectory($s.Report.ScratchFolder)
+        $hold = [ElrTest.ScratchHold]::new($s.Report.ScratchFolder, $s.Report.OutputPath, 300)
+        try {
+            $report = MemoryReport $s
+            $returned = [DateTime]::UtcNow
+            $hold.Opened | Should -BeTrue
+            $hold.Released | Should -BeTrue
+            ($returned - $hold.PageAt).TotalMilliseconds | Should -BeGreaterThan 250 -Because 'the delete waited for the scanner'
+        } finally { $hold.Dispose() }
+        @($report.Warnings | Where-Object { $_ -like '*work file of the report*' }).Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $s.Report.ScratchFolder -Force).Count | Should -Be 0
+    }
+    It 'finishes the report and warns once when a scanner holds the work file longer than the wait, and the sweep of the stale work files removes it' {
+        if (-not ('ElrTest.ScratchHold' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FileHold.cs'))) }
+        $s = Import-ExlConfiguration -Path $script:MemoryConfig -Root $script:Root
+        $s.Report.ScratchFolder = Join-Path $TestDrive 'scratch-held-long'
+        [void][IO.Directory]::CreateDirectory($s.Report.ScratchFolder)
+        $hold = [ElrTest.ScratchHold]::new($s.Report.ScratchFolder, $s.Report.OutputPath, 8000)
+        try {
+            $report = MemoryReport $s
+            $hold.Released | Should -BeFalse
+            $left = @(Get-ChildItem -LiteralPath $s.Report.ScratchFolder -Force)
+            $left.Count | Should -Be 1
+            $warnings = @($report.Warnings | Where-Object { $_ -like 'The work file of the report could not be removed*' })
+            $warnings.Count | Should -Be 1
+            $warnings[0] | Should -BeLike "*$($left[0].FullName)*"
+            Test-Path -LiteralPath $report.HtmlPath | Should -BeTrue
+        } finally { $hold.Dispose() }
+        $left[0].Name | Should -Match '^\.report-[0-9a-f]{32}\.tmp$'
+        [IO.File]::SetLastWriteTimeUtc($left[0].FullName, [DateTime]::UtcNow.AddHours(-3))
+        (& (Get-Module ExchangeLogReport) { param($x) Remove-ExlStaleWorkFile -Settings $x } $s) | Should -Be 1
         @(Get-ChildItem -LiteralPath $s.Report.ScratchFolder -Force).Count | Should -Be 0
     }
     It 'puts the work file in the report folder when Report.ScratchFolder is empty, and logs where it is' {
@@ -2995,6 +3082,54 @@ namespace ElrTest {
         static readonly uint[] Table = Make();
         static uint[] Make() { var t = new uint[256]; for (uint n = 0; n < 256; n++) { uint c = n; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[n] = c; } return t; }
         public static uint Of(byte[] bytes) { uint c = 0xFFFFFFFFu; foreach (var b in bytes) c = Table[(c ^ b) & 0xFF] ^ (c >> 8); return ~c; }
+    }
+}
+'@
+        }
+        if (-not ('ElrTest.PartialHold' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading;
+namespace ElrTest {
+    // A scanner: keeps one file open without delete sharing, from the moment the first data file of a folder being written
+    // appears (or from now, for a file that exists), until holdMs after the page's work file appears.
+    public sealed class PartialHold : IDisposable {
+        readonly FileSystemWatcher _watch;
+        readonly int _holdMs;
+        readonly object _gate = new object();
+        FileStream _held;
+        Timer _timer;
+        public bool Opened { get; private set; }
+        public bool Released { get; private set; }
+        public PartialHold(string reports, int holdMs) : this(reports, holdMs, null) { }
+        public PartialHold(string reports, int holdMs, string existing) {
+            _holdMs = holdMs;
+            if (existing != null) { _held = new FileStream(existing, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); Opened = true; }
+            _watch = new FileSystemWatcher(reports) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName };
+            _watch.Created += OnCreated;
+            _watch.EnableRaisingEvents = true;
+        }
+        void OnCreated(object sender, FileSystemEventArgs e) {
+            lock (_gate) {
+                string name = Path.GetFileName(e.FullPath);
+                if (_held == null && !Opened && name.EndsWith(".js", StringComparison.Ordinal) && Path.GetFileName(Path.GetDirectoryName(e.FullPath)).EndsWith("_data.partial", StringComparison.Ordinal)) {
+                    try { _held = new FileStream(e.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); Opened = true; } catch (IOException) { }
+                } else if (Opened && _timer == null && name.EndsWith(".html.partial", StringComparison.Ordinal)) {
+                    _timer = new Timer(delegate { Release(); }, null, _holdMs, Timeout.Infinite);
+                }
+            }
+        }
+        void Release() {
+            lock (_gate) {
+                if (_held != null) { _held.Dispose(); _held = null; Released = true; }
+            }
+        }
+        public void Dispose() {
+            _watch.Dispose();
+            lock (_gate) { if (_timer != null) { _timer.Dispose(); _timer = null; } }
+            lock (_gate) { if (_held != null) { _held.Dispose(); _held = null; } }
+        }
     }
 }
 '@
@@ -3110,7 +3245,8 @@ SELECT id,start_ms,json_array(json_array(start_ms,0,'EXCH01','EXCH01','Execute',
     }
     It 'writes the page and a data folder when forced, with files that match the manifest' {
         $r = LayoutReport @{ HtmlLayout = 'Folder' }
-        (Get-Item -LiteralPath $r.HtmlPath).Length | Should -BeLessThan 550KB
+        $templateBytes = (Get-ChildItem -LiteralPath (Join-Path $script:Root 'templates') -File | Measure-Object -Property Length -Sum).Sum
+        (Get-Item -LiteralPath $r.HtmlPath).Length | Should -BeLessThan ($templateBytes + 128KB)
         $folder = Join-Path $r.Folder 'ExchangeLogs_data'
         $r.HtmlDataFolder | Should -Be $folder
         $h = Read-TestHtml $r.HtmlPath -Summary
@@ -3270,6 +3406,71 @@ SELECT id,start_ms,json_array(json_array(start_ms,0,'EXCH01','EXCH01','Execute',
         (Get-Content -LiteralPath (Join-Path $folder '.exl-data'))[0] | Should -Be $id
         @(Get-ChildItem -LiteralPath $folder -Force | Sort-Object Name | ForEach-Object { '{0} {1}' -f $_.Name, (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) | Should -Be $before
         AssertManifest $first (Read-TestHtml $first.HtmlPath -Summary)
+        @(Get-ChildItem -LiteralPath (Split-Path $first.HtmlPath) -Recurse -Force | Where-Object { $_.Name -like '*.partial' -or $_.Name -like '*.previous' }).Count | Should -Be 0
+    }
+    It 'waits for a scanner that holds a file of the folder it renames for a moment, and writes the report' {
+        $s = LayoutSettings @{}
+        $q = LayoutRequest $s 'scan'; $q.HtmlLayout = 'Folder'
+        $first = BuildRequest $s $q
+        $id = (Read-TestHtml $first.HtmlPath -Summary).Meta.data.id
+        $reports = Split-Path $first.HtmlPath
+        # One file of the folder being written is open without delete sharing until 300 ms after the page's work file appears.
+        $hold = [ElrTest.PartialHold]::new($reports, 300)
+        try {
+            $q = LayoutRequest $s 'scan'; $q.HtmlLayout = 'Folder'
+            $second = BuildRequest $s $q
+            $hold.Released | Should -BeTrue
+        } finally { $hold.Dispose() }
+        $hold.Opened | Should -BeTrue
+        $meta = (Read-TestHtml $second.HtmlPath -Summary).Meta
+        $meta.data.id | Should -Not -Be $id
+        (Get-Content -LiteralPath (Join-Path $second.HtmlDataFolder '.exl-data'))[0] | Should -Be $meta.data.id
+        AssertManifest $second (Read-TestHtml $second.HtmlPath -Summary)
+        @(Get-ChildItem -LiteralPath $reports -Recurse -Force | Where-Object { $_.Name -like '*.partial' -or $_.Name -like '*.previous' }).Count | Should -Be 0
+    }
+    It 'waits for a scanner that holds a file of the earlier data folder for a moment, and writes the report' {
+        $s = LayoutSettings @{}
+        $q = LayoutRequest $s 'scanold'; $q.HtmlLayout = 'Folder'
+        $first = BuildRequest $s $q
+        $id = (Read-TestHtml $first.HtmlPath -Summary).Meta.data.id
+        $js = @(Get-ChildItem -LiteralPath $first.HtmlDataFolder -Filter '*.js' | Sort-Object Name)[-1].FullName
+        $hold = [ElrTest.PartialHold]::new((Split-Path $first.HtmlPath), 300, $js)
+        try {
+            $q = LayoutRequest $s 'scanold'; $q.HtmlLayout = 'Folder'
+            $second = BuildRequest $s $q
+            $hold.Released | Should -BeTrue
+        } finally { $hold.Dispose() }
+        (Read-TestHtml $second.HtmlPath -Summary).Meta.data.id | Should -Not -Be $id
+        AssertManifest $second (Read-TestHtml $second.HtmlPath -Summary)
+        @(Get-ChildItem -LiteralPath (Split-Path $first.HtmlPath) -Recurse -Force | Where-Object { $_.Name -like '*.partial' -or $_.Name -like '*.previous' }).Count | Should -Be 0
+    }
+    It 'keeps the earlier report whole and raises the error of the system when a scanner holds the new folder longer than the wait' {
+        $s = LayoutSettings @{}
+        $q = LayoutRequest $s 'scanlong'; $q.HtmlLayout = 'Folder'
+        $first = BuildRequest $s $q
+        $folder = $first.HtmlDataFolder
+        $id = (Read-TestHtml $first.HtmlPath -Summary).Meta.data.id
+        $before = @(Get-ChildItem -LiteralPath $folder -Force | Sort-Object Name | ForEach-Object { '{0} {1}' -f $_.Name, (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+        $pageBefore = (Get-FileHash -LiteralPath $first.HtmlPath -Algorithm SHA256).Hash
+        $hold = [ElrTest.PartialHold]::new((Split-Path $first.HtmlPath), 6000)
+        $failure = $null
+        try {
+            $q = LayoutRequest $s 'scanlong'; $q.HtmlLayout = 'Folder'
+            try { [void](BuildRequest $s $q) } catch { $failure = $_.Exception }
+            $hold.Released | Should -BeFalse
+        } finally { $hold.Dispose() }
+        $failure | Should -Not -BeNullOrEmpty
+        $cause = $failure; while ($cause.InnerException) { $cause = $cause.InnerException }
+        $cause | Should -BeOfType ([IO.IOException])
+        ($cause.HResult -band 0xFFFF) | Should -BeIn @(5, 32)
+        (Get-Content -LiteralPath (Join-Path $folder '.exl-data'))[0] | Should -Be $id
+        @(Get-ChildItem -LiteralPath $folder -Force | Sort-Object Name | ForEach-Object { '{0} {1}' -f $_.Name, (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) | Should -Be $before
+        (Get-FileHash -LiteralPath $first.HtmlPath -Algorithm SHA256).Hash | Should -Be $pageBefore
+        AssertManifest $first (Read-TestHtml $first.HtmlPath -Summary)
+        # Once the scanner lets go, the next report replaces it and removes what the failed one left.
+        $q = LayoutRequest $s 'scanlong'; $q.HtmlLayout = 'Folder'
+        $again = BuildRequest $s $q
+        (Read-TestHtml $again.HtmlPath -Summary).Meta.data.id | Should -Not -Be $id
         @(Get-ChildItem -LiteralPath (Split-Path $first.HtmlPath) -Recurse -Force | Where-Object { $_.Name -like '*.partial' -or $_.Name -like '*.previous' }).Count | Should -Be 0
     }
     It 'puts the earlier data folder back when the page cannot be replaced after the swap' {
@@ -4354,7 +4555,7 @@ Describe 'SMTP authenticated identity' {
         } finally { $store.Dispose() }
         (Invoke-TestCollection $s).Lines | Should -Be 0
         (Query $s "SELECT value FROM metadata WHERE key = 'schema_version'")[0][0] | Should -Be ([ExchangeLogReport.Store]::SchemaVersion)
-        [ExchangeLogReport.Store]::SchemaVersion | Should -Be '14'
+        [ExchangeLogReport.Store]::SchemaVersion | Should -Be '15'
         @((Query $s "SELECT name FROM pragma_table_info('smtp_transaction') WHERE name LIKE 'auth_%' ORDER BY name") | ForEach-Object { $_[0] }) |
             Should -Be @('auth_attempt_result', 'auth_evidence_id', 'auth_fragment_id', 'auth_mechanism', 'auth_result', 'auth_sequence', 'auth_source', 'auth_user')
         @((Query $s "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'ix_%auth%' ORDER BY name") | ForEach-Object { $_[0] }) |
@@ -5728,6 +5929,27 @@ Describe 'Report and age of the data' {
         $output | Should -Not -Match 'Reading the new log lines'
         $output | Should -Match 'Report ready'
     }
+    It 'tells before the engine is compiled whether the report reads the data as it is' {
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $store = Open-ExlStore -Settings $script:AgeSettings
+        try { $store.Exec("UPDATE run SET ended_ms = $now - 600000, started_ms = MIN(started_ms, $now - 600000);") } finally { $store.Dispose() }
+        Test-ExlReportUsesDataAsCollected -Settings $script:AgeSettings -NowMs $now | Should -BeTrue
+        Test-ExlReportUsesDataAsCollected -Settings $script:AgeSettings -NowMs ($now + 3 * 3600000) | Should -BeFalse
+        Test-ExlReportUsesDataAsCollected -Settings $script:AgeSettings -NoCollect -NowMs ($now + 3 * 3600000) | Should -BeTrue
+        Test-ExlReportUsesDataAsCollected -Settings $script:AgeSettings -Collect -NowMs $now | Should -BeFalse
+        $other = Import-ExlConfiguration -Path (New-TestConfig (Join-Path $TestDrive 'age-none')) -Root $script:Root
+        Test-ExlReportUsesDataAsCollected -Settings $other -NowMs $now | Should -BeTrue
+        $store = Open-ExlStore -Settings $script:AgeSettings
+        try { $store.Exec("UPDATE metadata SET value = '13' WHERE key = 'schema_version';") } finally { $store.Dispose() }
+        Test-ExlReportUsesDataAsCollected -Settings $script:AgeSettings -NowMs $now | Should -BeFalse -Because 'a database of another schema is read by the whole engine, which upgrades it'
+        $store = Open-ExlStore -Settings $script:AgeSettings
+        $store.Dispose()
+        Test-ExlReportUsesDataAsCollected -Settings $script:AgeSettings -NowMs $now | Should -BeTrue
+    }
+    It 'accepts before the compilation the schema of the engine and no other' {
+        $precheck = & (Get-Module ExchangeLogReport) { $script:EngineSchemaVersion }
+        $precheck | Should -BeExactly ([ExchangeLogReport.Store]::SchemaVersion) -Because 'the report check that runs before the engine is compiled must follow the schema of the engine'
+    }
     It 'reads the new log lines first when the last collection is older than MaxDataAgeMinutes' {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Set-LastCollection ($now - 3 * 3600000)
@@ -5768,6 +5990,256 @@ Describe 'Report and age of the data' {
         $output | Should -Match 'a collection is running .*: the report uses the data already collected'
         $output | Should -Not -Match 'Reading the new log lines'
         $output | Should -Match 'Report ready'
+    }
+}
+Describe 'Summary box by view' {
+    BeforeAll {
+        $script:Dot = [string][char]0x00B7
+        $script:Esc = [char]27
+        function New-SummaryReport {
+            param([hashtable]$Counts, $Ext = @{}, [object[]]$Rows = @(), [switch]$WithoutServers)
+            $list = [Collections.Generic.List[object[]]]::new()
+            foreach ($row in $Rows) { $list.Add([object[]]$row) }
+            [pscustomobject]@{
+                Counts = $Counts; Ext = $Ext; ServerRows = $list
+                Schema = $(if ($WithoutServers) { @{} } else { @{ servers = @('Server', 'Verdict', 'Requests', 'Messages' | ForEach-Object { [pscustomobject]@{ Name = $_ } }) } })
+            }
+        }
+        function Get-Summary($Report, [string]$Type = 'Detailed', [string[]]$Listed = @()) {
+            & (Get-Module ExchangeLogReport) { param($r, $t, $l) Get-ExlReportSummaryValue -Report $r -ReportType $t -DecommissionServers $l } $Report $Type $Listed
+        }
+        $script:Rows = @(
+            @('EXCH01', 'In use', 1500, 60), @('EXCH02', 'In use', 693, 51), @('EXCH03', 'Client access only', 0, 0), @('EXCH04', 'No real usage', 0, 0))
+        $script:Views = @{
+            mail = @{ available = $true; lateMs = 300000; tiles = @{
+                    late = @{ count = 5; limitMs = 300000 }; unresolved = @{ count = 3; refused = 1; notDelivered = 1; pending = 1 }
+                    deferred = @{ count = 6; servers = 1; server = 'EXCH01' }; backPressure = @{ ms = 7500000; episodes = 2; servers = 1; source = 'estimate'; server = 'EXCH01' }
+                    highestQueue = @{ value = 412; server = 'EXCH01'; hour = 1 } } }
+            client = @{ available = $true; tiles = @{ requests = 2193; sessions = 100; sessionsWithFailures = 6; slowSessions = 11 } }
+            usage = @{ available = $true; users = 44; authentication = @{ recorded = 40; modern = 20; legacy = 19; kerberos = 5; ntlm = 10; basic = 6; other = 0 }; old = @{ users = 3; protocols = @{ RpcHttp = 2; Imap4 = 1 } } }
+        }
+        $script:Judged = @{ available = $true; servers = @(
+                @{ server = 'EXCH03'; state = 'notReady'; used = @('clientAccess', 'smtp'); collected = $true }
+                @{ server = 'EXCH04'; state = 'ready'; used = @(); collected = $true }
+                @{ server = 'EXCH05'; state = 'notProven'; used = @(); collected = $true }
+                @{ server = 'EXCH06'; state = 'notProven'; used = @(); collected = $false }) }
+        $script:Counts = @{ servers = 4; users = 44; sessions = 100; sessionsWithFailures = 6; issues = 12; messages = 113; messagesRefusedSmtp = 2; smtp = 193; smtpclients = 8 }
+    }
+
+    It 'groups a Detailed report by view, keeping every line of 3.2' {
+        $r = Get-Summary (New-SummaryReport $script:Counts @{ views = $script:Views } $script:Rows)
+        @($r.Keys) | Should -Be @('Servers', 'Mail flow', 'Client access', 'Usage')
+        $r['Servers'] | Should -Be @('Server', "4 in the report $script:Dot 3 really used")
+        $r['Mail flow'] | Should -Be @('Mail',
+            "111 messages $script:Dot 2 refused during SMTP $script:Dot 193 SMTP transactions from 8 SMTP clients",
+            "5 slower than 5 min $script:Dot 3 refused, not delivered or pending $script:Dot 6 deferrals",
+            "back pressure 2 h 05 min (EXCH01, estimate) $script:Dot highest queue 412 (EXCH01)")
+        $r['Client access'] | Should -Be @('People', "2,193 requests $script:Dot 44 real user(s)", "100 client session(s) $script:Dot 6 with failures $script:Dot 11 slow", '12 failed or slow request(s) kept')
+        $r['Usage'] | Should -Be @('Chart', "19 of 44 user(s) on legacy authentication (Basic 6 $script:Dot NTLM or Negotiate 10 $script:Dot Kerberos 5)", '3 user(s) on old protocols (Imap4, RpcHttp)')
+    }
+
+    It 'says what a Usage report holds: the messages of the header tile, and no line that needs the Detailed datasets' {
+        $counts = @{ servers = 4; users = 44 }
+        $r = Get-Summary (New-SummaryReport $counts @{ views = $script:Views } $script:Rows) 'Usage'
+        $r['Mail flow'][1] | Should -Be '111 messages'
+        $r['Client access'] | Should -Be @('People', "2,193 requests $script:Dot 44 real user(s)", "100 client session(s) $script:Dot 6 with failures $script:Dot 11 slow")
+    }
+
+    It 'leaves out a figure or a view that the report does not hold' {
+        $none = Get-Summary (New-SummaryReport @{ servers = 2 } @{} @() -WithoutServers) 'Usage'
+        @($none.Keys) | Should -Be @('Servers')
+        $none['Servers'] | Should -Be @('Server', '2 in the report')
+        $failed = @{ views = @{ mail = @{ available = $false; reason = 'Failed' }; client = @{ available = $false }; usage = @{ available = $false } } }
+        $r = Get-Summary (New-SummaryReport @{ servers = 4; users = 44 } $failed $script:Rows) 'Usage'
+        @($r.Keys) | Should -Be @('Servers', 'Mail flow', 'Client access')
+        $r['Mail flow'] | Should -Be @('Mail', '111 messages')
+        $r['Client access'] | Should -Be @('People', "2,193 requests $script:Dot 44 real user(s)")
+        $partial = $script:Views.Clone(); $partial.mail = @{ available = $true; lateMs = 300000; tiles = @{ late = @{ available = $false; reason = 'NotUpgraded' }; deferred = @{ count = 0; servers = 0; server = $null }
+                backPressure = @{ ms = 0; episodes = 0; servers = 0; source = 'estimate'; server = $null }; highestQueue = $null } }
+        $r = Get-Summary (New-SummaryReport @{ servers = 4 } @{ views = $partial } $script:Rows) 'Usage'
+        $r['Mail flow'] | Should -Be @('Mail', '111 messages', '0 deferrals', 'no back pressure')
+        $none = $script:Views.Clone(); $none.usage = @{ available = $true; users = 9; authentication = @{ recorded = 0; legacy = 0 }; old = @{ users = 0; protocols = @{} } }
+        (Get-Summary (New-SummaryReport @{ servers = 4 } @{ views = $none } $script:Rows) 'Usage')['Usage'] | Should -Be @('Chart', 'no authentication type recorded in this period')
+    }
+
+    It 'names the servers that back pressure touched, and a measured figure as measured' {
+        $views = $script:Views.Clone()
+        $views.mail = @{ available = $true; lateMs = 300000; tiles = @{ backPressure = @{ ms = 90000; episodes = 3; servers = 2; source = 'counter'; server = 'EXCH01' } } }
+        (Get-Summary (New-SummaryReport @{ servers = 4 } @{ views = $views } $script:Rows) 'Usage')['Mail flow'][2] | Should -Be 'back pressure 1 min 30 s (2 servers, measured)'
+    }
+
+    It 'prints the decommission rows only when the configuration lists servers, whatever the letter case of the names' {
+        $report = New-SummaryReport $script:Counts @{ views = $script:Views; decommission = $script:Judged } $script:Rows
+        @((Get-Summary $report).Keys) | Should -Not -Contain 'Decommission'
+        @((Get-Summary $report 'Detailed' @()).Keys) | Should -Not -Contain 'Decommission'
+        $r = Get-Summary $report 'Detailed' @('EXCH03', 'EXCH04', 'EXCH05', 'EXCH06')
+        @($r.Keys)[-1] | Should -Be 'Decommission'
+        $r['Decommission'] | Should -Be @('Broom', "4 server(s) listed $script:Dot 1 ready to remove", 'EXCH03  not ready: client access and SMTP still used', 'EXCH04  ready',
+            'EXCH05  not proven: the logs do not cover the period', 'EXCH06  not proven: nothing collected from this server')
+        $one = @{ available = $true; servers = @(@{ server = 'EXCH03'; state = 'notReady'; used = @('smtp'); collected = $true }) }
+        (Get-Summary (New-SummaryReport $script:Counts @{ views = $script:Views; decommission = $one } $script:Rows) 'Detailed' @('exch03'))['Decommission'] | Should -Be @('Broom', "1 server(s) listed $script:Dot 0 ready to remove", 'EXCH03  not ready: SMTP still used')
+    }
+
+    It 'says when a report does not judge the listed servers, with the reason the engine gives' {
+        $none = Get-Summary (New-SummaryReport $script:Counts @{ views = $script:Views } $script:Rows) 'Detailed' @('EXCH03', 'EXCH04')
+        $none['Decommission'] | Should -Be @('Broom', "2 server(s) listed $script:Dot not judged in this report")
+        $why = @{ views = $script:Views; decommission = @{ available = $false; reason = 'A report filtered on users does not judge servers.' } }
+        (Get-Summary (New-SummaryReport $script:Counts $why $script:Rows) 'Detailed' @('EXCH03'))['Decommission'] | Should -Be @('Broom', "1 server(s) listed $script:Dot not judged in this report: A report filtered on users does not judge servers")
+    }
+
+    It 'gives an Edge Transport report its mail flow and no view of client access, usage or health' {
+        $counts = @{ servers = 1; smtpclients = 4; smtpdestinations = 2; messages = 7; messagesRefusedSmtp = 0; smtp = 12 }
+        $r = Get-Summary (New-SummaryReport $counts @{} @() -WithoutServers) 'Detailed' @('EDGE01')
+        @($r.Keys) | Should -Be @('Servers', 'Mail flow', 'Decommission')
+        $r['Servers'] | Should -Be @('Server', "1 in the report $script:Dot Edge Transport")
+        $r['Mail flow'] | Should -Be @('Mail', "4 SMTP client(s) $script:Dot 2 SMTP destination(s)", "7 messages $script:Dot 12 SMTP transactions")
+        (Get-Summary (New-SummaryReport $counts @{} @() -WithoutServers) 'Usage')['Mail flow'] | Should -Be @('Mail', "4 SMTP client(s) $script:Dot 2 SMTP destination(s)", "7 messages $script:Dot 12 SMTP transactions")
+    }
+
+    It 'says what an Edge Transport report found at its perimeter: what came in, what went out, what was refused, slow or deferred, the back pressure' {
+        $counts = @{ servers = 2; smtpclients = 4; smtpdestinations = 2; messages = 7; messagesRefusedSmtp = 0; smtp = 12 }
+        $edgeMail = @{ available = $true; edge = $true; lateMs = 300000; tiles = @{
+                received = @{ count = 32 }; sent = @{ count = 16 }; refused = @{ count = 52 }; late = @{ count = 12; limitMs = 300000 }
+                deferred = @{ count = 8; servers = 2; server = 'EDGE01' }; backPressure = @{ ms = 480000; episodes = 1; servers = 1; source = 'estimate'; server = 'EDGE01' } } }
+        $report = New-SummaryReport $counts @{ views = @{ mail = $edgeMail } } @() -WithoutServers
+        $report | Add-Member -NotePropertyName Edge -NotePropertyValue $true
+        $r = Get-Summary $report 'Detailed'
+        $r['Mail flow'] | Should -Be @('Mail', "4 SMTP client(s) $script:Dot 2 SMTP destination(s)", "7 messages $script:Dot 12 SMTP transactions",
+            "32 received from the Internet $script:Dot 16 sent to the Internet $script:Dot 52 refused during SMTP",
+            "12 slower than 5 min $script:Dot 8 deferrals", "back pressure 8 min (EDGE01, estimate)")
+        @($r.Keys) | Should -Not -Contain 'Client access'
+        @($r.Keys) | Should -Not -Contain 'Usage'
+    }
+
+    It 'keeps a report of Mailbox and Edge servers a Mailbox report, whatever SMTP destinations it holds' {
+        $counts = @{ servers = 2; smtpclients = 4; smtpdestinations = 2; messages = 7; messagesRefusedSmtp = 0; smtp = 12; sessions = 10 }
+        $report = New-SummaryReport $counts @{ views = $script:Views } $script:Rows
+        $report | Add-Member -NotePropertyName Edge -NotePropertyValue $false
+        $r = Get-Summary $report 'Detailed'
+        @($r.Keys) | Should -Contain 'Client access'
+        @($r.Keys) | Should -Contain 'Usage'
+        $r['Servers'][1] | Should -Not -Match 'Edge Transport'
+    }
+
+    It 'draws a value that goes on under its label, widens the label column on request, and prints every text safe' {
+        $log = Start-ExlLog -Directory (Join-Path $TestDrive 'summary-goes-on')
+        try {
+            $values = [ordered]@{}
+            $values['Mail flow'] = @('Mail', 'first', "second${script:Esc}[2Jline", 'third')
+            $values['Duration'] = @('Clock', '1.0 s')
+            $wide = & { Write-ExlSummary -Title 'Wide' -Values $values -LabelWidth 13 } 6>&1 | Out-String
+            $narrow = & { Write-ExlSummary -Title 'Narrow' -Values ([ordered]@{ Duration = @('Clock', '1.0 s'); Stop = 'plain' }) } 6>&1 | Out-String
+        } finally { Stop-ExlLog }
+        $plain = { param($t) [regex]::Replace($t, "$script:Esc\[[0-9;]*m", '') }
+        $lines = @((& $plain $wide) -split "\r?\n" | Where-Object { $_ -match 'first|second|third|Duration' })
+        $lines.Count | Should -Be 4
+        $lines[0] | Should -Match '^\s+\S+\s+Mail flow\s{5}first$'
+        $lines[1] | Should -Match '^\s{21}second\?\[2Jline$'
+        $lines[2] | Should -Match '^\s{21}third$'
+        $lines[3] | Should -Match 'Duration\s{6}1\.0 s$'
+        (& $plain $narrow) | Should -Match '(?m)Duration\s{3}1\.0 s\r?$'
+        (& $plain $narrow) | Should -Match '(?m)Stop\s{7}plain\r?$'
+        $text = Get-Content -LiteralPath $log -Raw
+        $text | Should -Match '\[INFO \] Summary - Mail flow: first'
+        $text | Should -Match '\[INFO \] Summary - Mail flow: third'
+        $text | Should -Not -Match '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]'
+    }
+
+    It 'closes a run of the entry script with the box by view, and names a server of the list that is not collected once' {
+        $dir = Join-Path $TestDrive 'summary-run'
+        $cfg = New-TestConfig $dir @{ 'DecommissionServers   = @()' = "DecommissionServers   = @('exch01', 'NOSUCH')" }
+        [void](Invoke-TestCollection (Import-ExlConfiguration -Path $cfg -Root $script:Root))
+        $entry = Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1'
+        $plain = { param($text) [regex]::Replace($text, "$script:Esc\[[0-9;]*m", '') }
+        $out = & $plain (& pwsh -NoProfile -File $entry -DevelopmentMode -Mode Report -ReportType Detailed -Range Last7Days -NoCollect -ConfigPath $cfg 2>&1 | Out-String)
+        $LASTEXITCODE | Should -Be 0 -Because $out
+        $box = $out.Substring($out.IndexOf('Report ready'))
+        $box | Should -Match '(?m)^\s+\S+\s+Servers\s+\d+ in the report'
+        $box | Should -Match '(?m)^\s+\S+\s+Mail flow\s+[\d,]+ messages?'
+        $box | Should -Match '(?m)^\s+\S+\s+Client access\s+[\d,]+ requests?'
+        $box | Should -Match '(?m)^\s+\S+\s+Decommission\s+1 server\(s\) listed'
+        $box | Should -Not -Match '(?m)^\s+\S+\s+(Users|Sessions|Issues|Messages)\s'
+        ([regex]::Matches($out, 'NOSUCH')).Count | Should -Be 1
+        $out | Should -Match 'Report\.DecommissionServers: "NOSUCH" is not one of the collected servers \(Servers\)\. It is ignored\.'
+        # No server listed: nothing about decommission anywhere on the screen.
+        $none = Join-Path $dir 'none.config.psd1'
+        [IO.File]::WriteAllText($none, [IO.File]::ReadAllText($cfg).Replace("DecommissionServers   = @('exch01', 'NOSUCH')", 'DecommissionServers   = @()'), [Text.UTF8Encoding]::new($true))
+        $out = & $plain (& pwsh -NoProfile -File $entry -DevelopmentMode -Mode Report -ReportType Usage -Range Last7Days -NoCollect -ConfigPath $none 2>&1 | Out-String)
+        $LASTEXITCODE | Should -Be 0 -Because $out
+        $out | Should -Match 'Report ready'
+        $out | Should -Not -Match 'Decommission'
+    }
+}
+Describe 'Status by view' {
+    BeforeAll {
+        $script:Esc = [char]27
+        function Get-StatusScreen($Settings) {
+            $log = Start-ExlLog -Directory (Join-Path $TestDrive ('status-log-' + [guid]::NewGuid().ToString('N').Substring(0, 6)))
+            try {
+                $screen = & { $store = Open-ExlStore -Settings $Settings -ReadOnly; try { Show-ExlStatus -Store $store -Settings $Settings } finally { $store.Dispose() } } 6>&1 | Out-String
+            } finally { Stop-ExlLog }
+            [pscustomobject]@{ Screen = [regex]::Replace($screen, "$script:Esc\[[0-9;]*m", ''); Log = (Get-Content -LiteralPath $log -Raw) }
+        }
+        $script:Sources = Query $script:Settings 'SELECT server, kind FROM source_file GROUP BY server, kind ORDER BY server, kind'
+    }
+
+    It 'groups the table of the sources by view and prints each source once' {
+        $s = Get-StatusScreen $script:Settings
+        $lines = @($s.Screen -split "\r?\n")
+        $mail = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match '^\s+Mail flow\s+\S' })
+        $client = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match '^\s+Client access\s+\S' })
+        $mail | Should -BeGreaterThan 0
+        $client | Should -BeGreaterThan $mail
+        $lines[$mail] | Should -Match 'SmtpReceive'
+        $lines[$mail] | Should -Match 'Tracking'
+        $lines[$client] | Should -Match 'HttpProxy'
+        $lines[$client] | Should -Not -Match 'Tracking|SmtpReceive'
+        $mailKinds = 'SmtpReceive', 'SmtpSend', 'Tracking', 'QueueLog', 'Connectivity', 'PerfLog'
+        $rows = foreach ($row in $script:Sources) { [pscustomobject]@{ Server = $row[0]; Kind = $row[1]; Mail = $row[1] -in $mailKinds } }
+        $rows.Count | Should -BeGreaterThan 3
+        foreach ($row in $rows) {
+            $at = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match ('^\s+\S+\s+{0}\s+{1}\s+\d' -f [regex]::Escape($row.Server), [regex]::Escape($row.Kind)) })
+            $at.Count | Should -Be 1 -Because "$($row.Server) $($row.Kind)"
+            if ($row.Mail) { $at[0] | Should -BeGreaterThan $mail; $at[0] | Should -BeLessThan $client }
+            else { $at[0] | Should -BeGreaterThan $client }
+        }
+    }
+
+    It 'keeps the log lines of the sources as they were, in the order of the database' {
+        $s = Get-StatusScreen $script:Settings
+        $logged = @([regex]::Matches($s.Log, '\[INFO \] Status (\S+) (\S+): (\d+) files, (\d+) lines, (\d+) kept, noise (\S+), (.+)') | ForEach-Object { '{0} {1}' -f $_.Groups[1].Value, $_.Groups[2].Value })
+        $logged | Should -Be @($script:Sources | ForEach-Object { '{0} {1}' -f $_[0], $_[1] })
+        $s.Log | Should -Match '\[INFO \] Status EXCH01 HttpProxy: \d+ files, \d+ lines, \d+ kept, noise \d+%, \d{4}-\d\d-\d\d \d\d:\d\d \S \d\d-\d\d \d\d:\d\d'
+    }
+
+    It 'says the figures of the database by view' {
+        $s = Get-StatusScreen $script:Settings
+        $s.Screen | Should -Match '(?m)Client access: [\d,]+ real users? \S [\d,]+ daily usage rows? \S [\d,]+ failed requests? kept\r?$'
+        $s.Screen | Should -Match '(?m)Mail flow: [\d,]+ SMTP transactions? \S [\d,]+ tracking events? \([\d,]+ messages?\)\r?$'
+    }
+
+    It 'names the servers to decommission only when the configuration lists some' {
+        (Get-StatusScreen $script:Settings).Screen | Should -Not -Match 'decommission'
+        $was = $script:Settings.Report['DecommissionServers']
+        try {
+            $script:Settings.Report['DecommissionServers'] = [string[]]@('EXCH01', 'EXCH02')
+            $s = Get-StatusScreen $script:Settings
+        } finally { $script:Settings.Report['DecommissionServers'] = $was }
+        $s.Screen | Should -Match '(?m)To decommission \(Report\.DecommissionServers\): EXCH01, EXCH02\r?$'
+        $s.Log | Should -Match '\[INFO \] To decommission \(Report\.DecommissionServers\): EXCH01, EXCH02'
+    }
+
+    It 'runs from the entry script with the exit code 0, and tells a name of the list that is not collected once' {
+        $dir = Join-Path $TestDrive 'status-run'
+        $cfg = New-TestConfig $dir @{ 'DecommissionServers   = @()' = "DecommissionServers   = @('exch02', 'NOSUCH')" }
+        [void](Invoke-TestCollection (Import-ExlConfiguration -Path $cfg -Root $script:Root))
+        $out = & pwsh -NoProfile -File (Join-Path $script:Root 'Invoke-ExchangeLogReport.ps1') -DevelopmentMode -Mode Status -ConfigPath $cfg 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0 -Because $out
+        $out = [regex]::Replace($out, "$script:Esc\[[0-9;]*m", '')
+        $out | Should -Match '(?m)^\s+Mail flow\s+\S'
+        $out | Should -Match '(?m)^\s+Client access\s+\S'
+        $out | Should -Match '(?m)To decommission \(Report\.DecommissionServers\): EXCH02\r?$'
+        ([regex]::Matches($out, 'NOSUCH')).Count | Should -Be 1
     }
 }
 Describe 'Parallel collection' {
@@ -7053,8 +7525,11 @@ Describe 'Discovery helper execution policy' {
         & $state $true 'SRC\get-exlexchangesettings.PS1' $hash | Should -Be 'Accepted'
         & $state $true 'src\Get-ExlExchangeSettings.ps1' ('0' * 64) | Should -Be 'Mismatch'
         & $state $true 'src\Other.ps1' $hash | Should -Be 'Mismatch'
+        # What this process holds decides, never the file on disk: a package that was verified here and whose manifest is gone is still compared with the hashes held.
         Remove-Item -LiteralPath (Join-Path $root 'PackageIntegrity.psd1')
-        & $state $true 'src\Get-ExlExchangeSettings.ps1' $hash | Should -Be 'None'
+        & $state $true 'src\Get-ExlExchangeSettings.ps1' $hash | Should -Be 'Accepted'
+        & $state $true 'src\Get-ExlExchangeSettings.ps1' ('0' * 64) | Should -Be 'Mismatch'
+        & $state $false 'src\Get-ExlExchangeSettings.ps1' $hash | Should -Be 'None'
     }
 
     It 'never trusts a manifest read again from disk: a verified package without its verified hashes refuses' {
@@ -7699,9 +8174,9 @@ Describe 'Windows event log' {
     It 'documents every event id that the code writes, once, with its level' {
         $table = [regex]::Matches((Get-Content -LiteralPath (Join-Path $script:Root 'ExchangeLogReport.psm1') -Raw), '(?m)^#\s+(\d{4}) (Information|Warning|Error)')
         $documented = @($table | ForEach-Object { $_.Groups[1].Value })
-        $expected = @('1000', '1001', '2000', '2001', '2002', '2003', '2004', '2006', '3000', '3001', '3002', '3004', '4000', '4001', '5000', '5001')
+        $expected = @('1000', '1001', '2000', '2001', '2002', '2003', '2004', '2006', '2007', '3000', '3001', '3002', '3004', '3005', '4000', '4001', '5000', '5001')
         @($documented | Sort-Object) | Should -Be $expected
-        $used = foreach ($relative in 'ExchangeLogReport.psm1', 'Invoke-ExchangeLogReport.ps1', 'src\Test-PackageIntegrity.ps1') {
+        $used = foreach ($relative in 'ExchangeLogReport.psm1', 'Invoke-ExchangeLogReport.ps1', 'src\Test-PackageIntegrity.ps1', 'src\Setup.Config.ps1') {
             $text = Get-Content -LiteralPath (Join-Path $script:Root $relative) -Raw
             [regex]::Matches($text, 'Write-ExlEvent (\d{4}) ') | ForEach-Object { $_.Groups[1].Value }
             [regex]::Matches($text, 'EventLogEntryType\]::Error, (\d{4})') | ForEach-Object { $_.Groups[1].Value }
@@ -8202,6 +8677,6 @@ Describe 'Update check of the bundled PowerShell' {
         $guided = 'ExchangeLogReport.psm1', 'Invoke-ExchangeLogReport.ps1'
         @($code | Where-Object { $_.Name -notin $guided -and $_.Text -match 'Register-ScheduledTask|New-ScheduledTask|schtasks' }).Count | Should -Be 0
         @($code | Where-Object { $_.Text -match 'Register-ScheduledTask|New-ScheduledTask' }).Count | Should -Be 0 -Because 'the guided creation uses the task scheduler objects of the module'
-        @($code | Where-Object { $_.Text -match 'Start-Process|ProcessStartInfo' } | ForEach-Object Name | Sort-Object) | Should -Be @('src\Engine.CollectPerfLog.cs', 'src\Engine.Serve.cs', 'src\Storage.Audit.cs')
+        @($code | Where-Object { $_.Text -match 'Start-Process|ProcessStartInfo' } | ForEach-Object Name | Sort-Object) | Should -Be @('src\Engine.CollectPerfLog.cs', 'src\Engine.Serve.cs', 'src\Setup.Model.ps1', 'src\Storage.Audit.cs') -Because 'the setup console starts its commands in one function of its model'
     }
 }

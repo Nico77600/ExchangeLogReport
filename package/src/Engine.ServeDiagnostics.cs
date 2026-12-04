@@ -155,7 +155,7 @@ namespace ExchangeLogReport
                 string identity = hash ? "(msg_hash,message_id)" : "message_id";
                 string sql = "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference FROM message_event WHERE " +
                     identity + " IN (SELECT " + (hash ? "msg_hash,message_id" : "message_id") +
-                    " FROM message_event WHERE time_ms>=@f AND time_ms<@t AND message_id IS NOT NULL) ORDER BY message_id,time_ms,id;";
+                    " FROM message_event WHERE time_ms>=@f AND time_ms<@t AND message_id IS NOT NULL) ORDER BY message_id," + MessageEventOrder.SqlOrder + ";";
                 var plan = new List<string>();
                 var samples = new List<object>();
                 for (int n = -1; n < repetitions; n++)

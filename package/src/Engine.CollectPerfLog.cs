@@ -267,6 +267,11 @@ namespace ExchangeLogReport
         internal const long ToleranceMs = 10 * 60000L;
         /// <summary>Two samples more than this apart are not one continuous series.</summary>
         internal const long MaxGapMs = 15 * 60000L;
+        /// <summary>
+        /// The clock of a server is at most 12 hours behind UTC and its first sample is taken within one interval of the creation of the file: a first sample whose clock is
+        /// further behind the creation time than this was taken before the file was created, so the creation time was moved forward.
+        /// </summary>
+        internal const long ZoneBehindMs = 12 * 3600000L + MaxGapMs;
         const long EpochTicks = 621355968000000000L;
         // A change of hour of the clock of the source moves the local time of the samples by one hour: tried after no shift.
         static readonly long[] HourShifts = { 0L, 3600000L, -3600000L };
@@ -286,6 +291,7 @@ namespace ExchangeLogReport
         internal static PerfCsvResult Read(string path, long createdMs, long lastWriteMs, long cutoffMs, TransportAcc acc)
         {
             var result = new PerfCsvResult();
+            if (createdMs > lastWriteMs) { result.Problem = "the creation time of the segment is after its last write"; return result; }
             var split = new FieldSplitter();
             int[] metricAt = null;
             long previousLocal = 0, previousUtc = 0;
@@ -322,6 +328,7 @@ namespace ExchangeLogReport
                 long utc;
                 if (first)
                 {
+                    if (local - createdMs < -ZoneBehindMs) { result.Problem = "the creation time of the segment is after its first sample"; return result; }
                     utc = createdMs;
                     first = false;
                     result.FirstMs = utc;
@@ -516,11 +523,6 @@ namespace ExchangeLogReport
             if (folder == null) return;
             SweepPerfWork(folder);
             long cap = Math.Max(1, _o.PerfLogWorkFileBytes);
-            if (!EnoughFreeSpace(folder, cap * 2))
-            {
-                PerfNoteOnce(run, "WARN", "perf-space", "The performance logs are not read: the volume of the work folder has less than " + (cap * 2 / 1048576).ToString(CultureInfo.InvariantCulture) + " MB free.");
-                return;
-            }
             long cutoff = OptionalLong("QueueCutoffMs");
             int left = work2.Count;
             foreach (var segment in work2)
@@ -529,6 +531,12 @@ namespace ExchangeLogReport
                 if (clock.Elapsed.TotalSeconds >= _o.PerfLogRunSeconds)
                 {
                     PerfNote(run, "INFO", "The time allowance of the performance logs is used up: " + left.ToString(CultureInfo.InvariantCulture) + " segment(s) wait for the next collection.");
+                    return;
+                }
+                if (!EnoughFreeSpace(folder, cap * 2))
+                {
+                    PerfNoteOnce(run, "WARN", "perf-space", "The performance logs are not read: the volume of the work folder has less than " + (cap * 2 / 1048576).ToString(CultureInfo.InvariantCulture)
+                        + " MB free. That is twice the limit of the work file, which is watched every 200 ms and can be passed by what relog writes in that time: the free space of the volume is what bounds it, and it is checked before every segment.");
                     return;
                 }
                 left--;
@@ -572,6 +580,7 @@ namespace ExchangeLogReport
             segment.Attempts = created == segment.CreatedMs ? attempts : 0;
             if (segment.Length == 0) return null;
             if (segment.Length > Math.Max(1, _o.PerfLogMaxSegmentBytes)) segment.Skip = "larger than the size limit";
+            else if (segment.CreatedMs > segment.LastWriteMs) segment.Skip = "created after its last write";
             return segment;
         }
 
@@ -610,10 +619,27 @@ namespace ExchangeLogReport
             {
                 if (string.IsNullOrWhiteSpace(folder)) folder = Path.GetDirectoryName(Path.GetFullPath(_store.FilePath));
                 folder = Path.GetFullPath(folder);
+                string link = RefusedParent(folder);
+                if (link != null)
+                {
+                    PerfNoteOnce(run, "WARN", "perf-folder", "The performance logs are not read: a folder above the work folder is a link that is not accepted (" + link + ").");
+                    return null;
+                }
+                if (EntryGuard.Stat(folder).Refused)
+                {
+                    PerfNoteOnce(run, "WARN", "perf-folder", "The performance logs are not read: the work folder is a reparse point (" + folder + ").");
+                    return null;
+                }
                 Directory.CreateDirectory(folder);
                 if ((new DirectoryInfo(folder).Attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     PerfNoteOnce(run, "WARN", "perf-folder", "The performance logs are not read: the work folder is a reparse point (" + folder + ").");
+                    return null;
+                }
+                link = RefusedParent(folder);
+                if (link != null)
+                {
+                    PerfNoteOnce(run, "WARN", "perf-folder", "The performance logs are not read: a folder above the work folder is a link that is not accepted (" + link + ").");
                     return null;
                 }
                 return folder;
@@ -623,6 +649,14 @@ namespace ExchangeLogReport
                 PerfNoteOnce(run, "WARN", "perf-folder", "The performance logs are not read: the work folder cannot be used (" + error.GetType().Name + ").");
                 return null;
             }
+        }
+
+        /// <summary>The first folder above a folder, up to the root of its volume, that is a reparse point which the rule of the package refuses (EntryGuard); null when there is none.</summary>
+        internal static string RefusedParent(string folder)
+        {
+            for (string cursor = Path.GetDirectoryName(folder); !string.IsNullOrEmpty(cursor); cursor = Path.GetDirectoryName(cursor))
+                if (EntryGuard.Stat(cursor).Refused) return cursor;
+            return null;
         }
 
         static void SweepPerfWork(string folder)

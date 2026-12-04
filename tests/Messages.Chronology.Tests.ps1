@@ -188,7 +188,9 @@ BeforeAll {
         }
     }
     function Get-Steps { param($Chronology) @($Chronology.sendings | ForEach-Object { $_.blocks } | ForEach-Object { $_.steps }) }
-    function Get-VisibleSteps { param($Chronology) @(Get-Steps $Chronology | Where-Object { -not $_.fold }) }
+    # The page writes fold on a folded step only.
+    function Test-Folded { param($Step) $null -ne $Step.PSObject.Properties['fold'] -and $Step.fold -eq $true }
+    function Get-VisibleSteps { param($Chronology) @(Get-Steps $Chronology | Where-Object { -not (Test-Folded $_) }) }
 
     function Read-Set {
         param([string]$Id)
@@ -272,7 +274,7 @@ Describe 'Message chronology: the sentences' -Tag 'Browser' -Skip:$script:NoEdge
     It 'folds the rule agent when it changed nothing, and says a rule in test mode changed nothing' {
         $steps = Get-Steps (Get-Chronology 's-rule-applied' 1)
         @($steps | Where-Object { $_.id -eq 'RuleApplied' }).Count | Should -Be 0
-        @($steps | Where-Object { $_.fold }).Count | Should -Be 1
+        @($steps | Where-Object { Test-Folded $_ }).Count | Should -Be 1
         $rows = @(
             (New-EventRow -Event RECEIVE -Source SMTP -ClientHost mx1.fabrikam.example -Time ([datetime]'2026-11-19T10:00:00Z')),
             (New-EventRow -Event AGENTINFO -Source AGENT -Time ([datetime]'2026-11-19T10:00:01Z') -Context 'Transport Rule Agent' -CustomData 'S:TRA=ETR|ruleId=8acdd950-e02b-747b-17a0-1d46d3c6ad2a|st=2026-11-19T09:00:00.000Z|action=AppendDisclaimer|sev=0|mode=Audit'),
@@ -290,7 +292,7 @@ Describe 'Message chronology: the sentences' -Tag 'Browser' -Skip:$script:NoEdge
         $blocks[0].header | Should -BeLike "EXCH01 received the message $script:Dash 10:00:00, from the mailbox of *"
         $blocks[1].header | Should -Be "EXCH02 received it from EXCH01 $script:Dash 10:00:01"
         $blocks[0].steps[1].text | Should -Be 'Passed to EXCH02 for 1 recipient.'
-        $blocks[1].steps[0].fold | Should -BeTrue
+        Test-Folded $blocks[1].steps[0] | Should -BeTrue
         $blocks[1].steps[1].text | Should -Be 'Delivered to 1 mailbox on this server.'
     }
 
@@ -471,7 +473,7 @@ Describe 'Message chronology: the sentences' -Tag 'Browser' -Skip:$script:NoEdge
         $steps = @(Get-Steps (Get-Chronology 's-folded-technical'))
         @($steps | Where-Object { $_.id -eq 'FoldedTechnical' }).Count | Should -Be 1
         $folded = $steps | Where-Object { $_.id -eq 'FoldedTechnical' }
-        $folded.fold | Should -BeTrue
+        Test-Folded $folded | Should -BeTrue
         $folded.text | Should -Be ''
         @($folded.tech.event) | Should -Be @('PROCESS', 'PROCESSMEETINGMESSAGE', 'LOAD', 'SUPPRESSED')
         # The event after the last step is carried by the last step.
@@ -600,7 +602,7 @@ Describe 'Message chronology: what it never does' -Tag 'Browser' -Skip:$script:N
                         $step.mark | Should -BeIn 'done', 'problem', 'waiting', 'unknown'
                         $step.text | Should -Not -MatchExactly $names -Because "$($case.Id) $($step.id)"
                         $step.sub | Should -Not -MatchExactly $names -Because "$($case.Id) $($step.id)"
-                        if (-not $step.fold) { $step.text | Should -Not -BeNullOrEmpty -Because "$($case.Id) $($step.id) has no sentence" }
+                        if (-not (Test-Folded $step)) { $step.text | Should -Not -BeNullOrEmpty -Because "$($case.Id) $($step.id) has no sentence" }
                     }
                 }
             }

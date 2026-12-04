@@ -11,9 +11,9 @@ internal static partial class StorageRollupVerification
     /// snapshot transaction of Verify; a mismatch throws StorageFailure (Failure(14)). The hourly statistics are compared with the recomputation of
     /// their rows (the statements of the engine), both ways, unless their queue is not empty (the rows that wait are counted by the next collection).
     /// </summary>
-    private static void VerifySchema14Derived(SqliteConnection db)
+    private static void VerifySchema14Derived(SqliteConnection db, bool storedOrder)
     {
-        VerifyMessageResults(db);
+        VerifyMessageResults(db, storedOrder);
         VerifyDerivedHours(db, "mail_stat_hour", "mail_stat_dirty",
             "SELECT hour_ms,lower(server),direction,status,duration_class,size_class,n,bytes,duration_ms FROM mail_stat_hour",
             "WITH rec(h,s,dr,fam,dc,sc,n,b,du) AS (" + Store.MailStatRecomputeSql("") + ") SELECT h,lower(s),dr,fam,dc,sc,n,b,du FROM rec");
@@ -23,7 +23,7 @@ internal static partial class StorageRollupVerification
     }
 
     /// <summary>The family, the result, the sendings and the marks of every message equal the result of the model, recomputed from its events (the engine's check).</summary>
-    private static void VerifyMessageResults(SqliteConnection db)
+    private static void VerifyMessageResults(SqliteConnection db, bool storedOrder)
     {
         try
         {
@@ -33,7 +33,7 @@ internal static partial class StorageRollupVerification
                 command.CommandText = sql;
                 command.CommandTimeout = 0;
                 return command;
-            }, null);
+            }, null, storedOrder);
         }
         catch (System.IO.InvalidDataException error)
         {

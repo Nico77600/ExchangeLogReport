@@ -19,7 +19,7 @@ jobs:
     name: Validate (${{ matrix.engine }})
     if: ${{ github.repository_owner == 'Nico77600' && github.repository == 'Nico77600/ExchangeLogReport' && github.event.repository.private == false }}
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

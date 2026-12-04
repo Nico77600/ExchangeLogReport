@@ -49,6 +49,9 @@
     usage - a few users with old clients (Outlook 2013, RPC over HTTP, old Android and iPhone, an EWS application,
     Internet Explorer) and a scanner that still relays mail through it without TLS. The mailboxes are on the
     other servers. For the screenshots of a decommissioning review.
+    DecommissionReady (4 servers or more): the Decommission profile, and the server before the residual one has no
+    real usage either but writes the four logs of the review (client access, SMTP receive, SMTP send, message
+    tracking) in every hour, so that the review can call it ready. The last server keeps no SMTP send log.
 
 .PARAMETER MultiDevice
     Adds a small fixed cast of accounts that use several devices, on top of the profile (the volumes of the profile
@@ -94,7 +97,7 @@ param(
     [ValidateRange(1, 60)][int]$Days = 14,
     [ValidateRange(0.001, 20)][double]$Scale = 1.0,
     [ValidateRange(10, 1000000)][int]$Users = 4000,
-    [ValidateSet('Production', 'Decommission')][string]$Profile = 'Production',
+    [ValidateSet('Production', 'Decommission', 'DecommissionReady')][string]$Profile = 'Production',
     [switch]$MultiDevice,
     [switch]$TokenAccounts,
     [switch]$TransportLogs,
@@ -240,10 +243,14 @@ namespace ExlSim
         // it a residual usage: a few accounts whose old clients still connect to it only (outside the -Users pool),
         // and one scanner that still relays mail through it without TLS. The mailboxes are on the other servers.
 
-        bool Decommission { get { return string.Equals(_o.Profile, "Decommission", StringComparison.OrdinalIgnoreCase) && _servers.Length >= 3; } }
+        bool ReadyProfile { get { return string.Equals(_o.Profile, "DecommissionReady", StringComparison.OrdinalIgnoreCase) && _servers.Length >= 4; } }
+        bool Decommission { get { return (string.Equals(_o.Profile, "Decommission", StringComparison.OrdinalIgnoreCase) && _servers.Length >= 3) || ReadyProfile; } }
         bool Idle(int s) { return Decommission && s == _servers.Length - 1; }
         bool Residual(int s) { return Decommission && s == _servers.Length - 2; }
-        int ActiveServers { get { return Decommission ? _servers.Length - 2 : _servers.Length; } }
+        // No real usage, and every log of the review written in every hour (DecommissionReady only).
+        bool Ready(int s) { return ReadyProfile && s == _servers.Length - 3; }
+        bool Quiet(int s) { return Idle(s) || Ready(s); }
+        int ActiveServers { get { return Decommission ? _servers.Length - (ReadyProfile ? 3 : 2) : _servers.Length; } }
         const double ResidualRequestsPerDay = 320, ResidualSmtpPerDay = 36;
 
         sealed class Legacy { public int Offset; public string[] Protocols; public string Agent; }
@@ -426,7 +433,7 @@ namespace ExlSim
             string me = _servers[s], fqdn = Fqdn(s), ip = ServerIp(s);
 
             // Real users (Decommission profile: none on the last server, a few legacy clients on the one before).
-            int real = Idle(s) ? 0 : Residual(s) ? Count(r, ResidualRequestsPerDay * Weight(hour)) : Count(r, Volume(ProxyRealPerDay, Weight(hour)));
+            int real = Quiet(s) ? 0 : Residual(s) ? Count(r, ResidualRequestsPerDay * Weight(hour)) : Count(r, Volume(ProxyRealPerDay, Weight(hour)));
             for (int i = 0; i < real; i++)
             {
                 long t = h0 + (long)(r.NextDouble() * 3600000);
@@ -523,7 +530,7 @@ namespace ExlSim
             }
 
             // IIS only: static content of OWA and ECP, served without the proxy.
-            int stat = Idle(s) ? 0 : Count(r, Volume(IisStaticPerDay, Weight(hour)) * (Residual(s) ? 0.005 : 1));
+            int stat = Quiet(s) ? 0 : Count(r, Volume(IisStaticPerDay, Weight(hour)) * (Residual(s) ? 0.005 : 1));
             for (int i = 0; i < stat; i++)
             {
                 long t = h0 + (long)(r.NextDouble() * 3600000);
@@ -692,7 +699,7 @@ namespace ExlSim
             var lines = new List<Line>();
             string me = _servers[s], fqdn = Fqdn(s).ToUpperInvariant(), local = ServerIp(s) + ":25";
             string conn = me + "\\Default Frontend " + me;
-            int sessions = Idle(s) ? 0 : Residual(s) ? Count(r, ResidualSmtpPerDay * Weight(hour)) : Count(r, Volume(SmtpInSessionsPerDay, Weight(hour)));
+            int sessions = Quiet(s) ? 0 : Residual(s) ? Count(r, ResidualSmtpPerDay * Weight(hour)) : Count(r, Volume(SmtpInSessionsPerDay, Weight(hour)));
             long sid = ((long)s << 40) + ((long)h << 20);
             for (int i = 0; i < sessions; i++)
             {
@@ -750,6 +757,7 @@ namespace ExlSim
             }
             // Load balancer probes: connection, banner, disconnection.
             int probes = Count(r, Volume(SmtpInProbesPerDay, 1.0 / 24));
+            if (Ready(s) && probes == 0) probes = 1;
             for (int i = 0; i < probes; i++)
             {
                 long t = h0 + (long)(r.NextDouble() * 3590000);
@@ -773,7 +781,7 @@ namespace ExlSim
             long h0 = new DateTimeOffset(hour).ToUnixTimeMilliseconds();
             var lines = new List<Line>();
             string me = _servers[s], fqdn = Fqdn(s).ToUpperInvariant();
-            int sessions = Idle(s) ? 0 : Residual(s) ? Count(r, ResidualSmtpPerDay * Weight(hour)) : Count(r, Volume(SmtpOutSessionsPerDay, Weight(hour)));
+            int sessions = Idle(s) ? 0 : Ready(s) ? 1 : Residual(s) ? Count(r, ResidualSmtpPerDay * Weight(hour)) : Count(r, Volume(SmtpOutSessionsPerDay, Weight(hour)));
             long sid = ((long)s << 40) + ((long)h << 20) + 500000;
             for (int i = 0; i < sessions; i++)
             {
@@ -794,7 +802,7 @@ namespace ExlSim
                 add(">", "X-EXPS GSSAPI", "");
                 add("<", "235 <authentication response>", "");
                 add("*", "", "Client certificate chain validation succeeded");
-                int messages = r.NextDouble() < 0.7 ? 1 : r.Next(2, 4);
+                int messages = Ready(s) ? 0 : r.NextDouble() < 0.7 ? 1 : r.Next(2, 4);
                 for (int m = 0; m < messages; m++)
                 {
                     string mid = MessageId(r);
@@ -838,7 +846,7 @@ namespace ExlSim
             var delivery = new List<Line>();
             var submission = new List<Line>();
             string me = _servers[s], fqdn = Fqdn(s).ToUpperInvariant(), ip = ServerIp(s);
-            int messages = Idle(s) ? 0 : Residual(s) ? Count(r, ResidualSmtpPerDay * Weight(hour)) : Count(r, Volume(MessagesPerDay, Weight(hour)));
+            int messages = Quiet(s) ? 0 : Residual(s) ? Count(r, ResidualSmtpPerDay * Weight(hour)) : Count(r, Volume(MessagesPerDay, Weight(hour)));
             for (int i = 0; i < messages; i++)
             {
                 long t = h0 + (long)(r.NextDouble() * 3500000);
@@ -1222,6 +1230,7 @@ foreach ($n in $o.Only) { if ($n -notin $names) { throw "-Only $n is not in -Ser
 $o.Days = $Days; $o.Scale = $Scale; $o.Users = $Users; $o.Seed = $Seed; $o.Profile = $Profile
 $o.MultiDevice = [bool]$MultiDevice; $o.TokenAccounts = [bool]$TokenAccounts; $o.TransportLogs = [bool]$TransportLogs
 if ($Profile -eq 'Decommission' -and $names.Count -lt 3) { throw '-Profile Decommission needs 3 servers or more (the last one idle, the one before it residual).' }
+if ($Profile -eq 'DecommissionReady' -and $names.Count -lt 4) { throw '-Profile DecommissionReady needs 4 servers or more (the last one idle, the one before it residual, the one before that ready).' }
 $o.EndUtc = if ($PSBoundParameters.ContainsKey('End')) { $End.ToUniversalTime() } else { [DateTime]::UtcNow.AddHours(-1) }
 $generator = [ExlSim.Generator]::new($o)
 $clock = [Diagnostics.Stopwatch]::StartNew()

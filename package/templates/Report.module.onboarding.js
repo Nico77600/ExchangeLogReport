@@ -1,7 +1,8 @@
 // Page module "onboarding": registers itself in the core script, which calls init(api) once with the page api (see ReportBuilder.TemplateModules).
-// What a newcomer sees first: the summary of the report, how to read it, what the data covers, a glossary with a tooltip on its terms, shorter
-// captions, empty states that explain, and the chronology markers of the details. The words come from Report.help.json (api.help); the figures
-// from ext.onboarding and ext.health (api.ext). Every part that lacks its data is left out, and the page works without this module.
+// What a newcomer sees first: the summary of the report (one sentence per view), how to read it in four steps, a glossary with a tooltip on its terms,
+// shorter captions, empty states that explain, and the chronology markers of the details. The words come from Report.help.json (api.help); the
+// sentences from ext.views.summary of a report and GET /api/summary of the portal, the rest from ext.onboarding and ext.health (api.ext). What the data
+// covers is in the Health view (module health). Every part that lacks its data is left out, and the page works without this module.
 (__exl.modules = __exl.modules || []).push({ name: "onboarding", async init(api) {
   const help = api.help || {}, words = help.panels || {}, make = api.make, doc = document;
   const asArray = v => Array.isArray(v) ? v : [];
@@ -42,13 +43,6 @@
 .exl-glossary dl { grid-template-columns: 200px 1fr; }
 .exl-glossary dt { font-weight: 600; color: var(--cp-text); }
 .exl-glossary dt.exl-focus, .exl-glossary dt.exl-focus + dd { background: var(--cp-accent-soft); border-radius: 6px; }
-.exl-cov-track { fill: var(--cp-neutral-soft); stroke: var(--cp-border-strong); stroke-dasharray: 3 3; stroke-width: 0.6; }
-.exl-cov-data { fill: var(--cp-accent); }
-.exl-cov-data.exl-cov-quiet { opacity: 0.45; }
-.exl-cov-label { fill: var(--cp-text); font-size: 11px; }
-.exl-cov-day { fill: var(--cp-text-muted); font-size: 10px; }
-.exl-cov-grid { stroke: var(--cp-border); }
-.exl-cov-period { fill: none; stroke: var(--cp-border-strong); stroke-width: 1; }
 .exl-warnings { margin: 0; padding-left: 20px; line-height: 1.6; }
 .exl-warnings .todo { display: block; color: var(--cp-text-muted); font-size: 12px; }
 .exl-note { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--cp-border); border-radius: 8px; background: var(--cp-surface-soft); font-size: 13px; }
@@ -128,13 +122,10 @@ tr.exl-day td { background: var(--cp-surface-soft); color: var(--cp-text-muted);
     else search.focus();
   }
 
-  // ---- Navigation from a sentence or a step ---------------------------------------------------------------
-  const FALLBACK = { mailstats: ["smtpclients", "messages"] };
-  function goTab(tab, filter) {
-    if (tab === "overview") { const node = api.el("servers-block"); if (node) node.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
-    for (const id of [tab, ...(FALLBACK[tab] || [])]) {
-      if (api.openTab(id, filter || "")) { const bar = api.el("tabs"); if (bar) bar.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
-    }
+  // ---- Navigation from a sentence or a step: the place a link names (api.nav); a place that this report lacks opens its view -------------------
+  function goNav(nav) {
+    if (!nav || !nav.view) return;
+    if (!api.nav(nav) && nav.sub) api.nav({ view: nav.view });
   }
   const linkButton = (label, onClick) => { const b = make("button", "exl-link", label); b.type = "button"; b.addEventListener("click", onClick); return b; };
 
@@ -157,39 +148,53 @@ tr.exl-day td { background: var(--cp-surface-soft); color: var(--cp-text-muted);
   }
   if (terms.length) api.addHeaderButton(text(words, "glossary", "Glossary"), () => openGlossary());
 
-  // ---- Panel 1: what this report says ---------------------------------------------------------------------
-  const sentences = ready ? asArray(onb.summary) : [];
-  const summaryOn = !ready || !onb.options || onb.options.summary !== false;
-  if (summaryOn && (sentences.length || (!ready && text(help.emptyStates, "moduleNotAvailable")))) {
-    const body = api.addTopPanel("summary", text(words, "summary", "What this report says"), { collapsible: true, open: true, remember: true });
-    if (!ready) unavailable(body, onb && onb.reason);
-    else {
-      const list = make("ul", "exl-sentences");
-      for (const item of sentences) {
-        const li = make("li"), full = String(item.text || ""), cut = full.indexOf(": ");
-        let rest = full;
-        if (cut > 0 && cut < 60) { li.append(make("b", null, full.slice(0, cut + 1)), doc.createTextNode(" ")); rest = full.slice(cut + 2); }
-        // Each figure that a tab proves is a link to that tab.
-        const places = [];
-        for (const link of asArray(item.links)) {
-          const label = String(link.text || ""), at = label ? rest.indexOf(label) : -1;
-          if (at >= 0 && !places.some(p => at < p.at + p.link.text.length && at + label.length > p.at)) places.push({ at, link });
-        }
-        places.sort((a, b) => a.at - b.at);
-        let from = 0;
-        for (const p of places) {
-          if (p.at > from) li.append(doc.createTextNode(rest.slice(from, p.at)));
-          li.append(linkButton(p.link.text, () => goTab(p.link.tab, p.link.filter))); from = p.at + p.link.text.length;
-        }
-        if (from < rest.length) li.append(doc.createTextNode(rest.slice(from)));
-        list.append(li);
+  // ---- Panel 1: what this report says (the portal: what this selection says, folded, asked for when it is opened) -----------------------------------
+  const summaryOn = api.served || !ready || !onb.options || onb.options.summary !== false;
+  function drawSummary(body, data) {
+    const list = make("ul", "exl-sentences");
+    for (const item of asArray(data.items)) {
+      const li = make("li"), full = String(item.text || ""), cut = full.indexOf(": ");
+      let rest = full;
+      if (cut > 0 && cut < 60) { li.append(make("b", null, full.slice(0, cut + 1)), doc.createTextNode(" ")); rest = full.slice(cut + 2); }
+      // Each fact that a place proves is a link to that place.
+      const places = [];
+      for (const link of asArray(item.links)) {
+        const label = String(link.text || ""), at = label ? rest.indexOf(label) : -1;
+        if (at >= 0 && link.nav && !places.some(p => at < p.at + p.link.text.length && at + label.length > p.at)) places.push({ at, link });
       }
-      body.append(list);
-      if (onb.caution) {
-        const p = make("p", "exl-caution"), full = String(onb.caution), cut = full.indexOf(": ");
-        if (cut > 0 && cut < 120) { p.append(make("b", null, full.slice(0, cut + 1)), doc.createTextNode(" " + full.slice(cut + 2))); } else p.textContent = full;
-        body.append(p);
+      places.sort((a, b) => a.at - b.at);
+      let from = 0;
+      for (const p of places) {
+        if (p.at > from) li.append(doc.createTextNode(rest.slice(from, p.at)));
+        li.append(linkButton(p.link.text, () => goNav(p.link.nav))); from = p.at + p.link.text.length;
       }
+      if (from < rest.length) li.append(doc.createTextNode(rest.slice(from)));
+      list.append(li);
+    }
+    body.replaceChildren(list);
+    if (data.caution) {
+      const p = make("p", "exl-caution"), full = String(data.caution), cut = full.indexOf(": ");
+      if (cut > 0 && cut < 120) { p.append(make("b", null, full.slice(0, cut + 1)), doc.createTextNode(" " + full.slice(cut + 2))); } else p.textContent = full;
+      body.append(p);
+    }
+  }
+  const failure = error => error && error.message ? error.message : "the call failed";
+  if (summaryOn && api.served) {
+    const body = api.addTopPanel("summary", text(words, "selectionSays", "What this selection says"), { collapsible: true, open: false }), details = body.parentNode;
+    let asked = false;
+    details.addEventListener("toggle", () => {
+      if (!details.open || asked) return;
+      asked = true; body.replaceChildren(make("p", "muted", "Loading..."));
+      api.get("/api/summary").then(data => {
+        if (data && data.available === true) drawSummary(body, data);
+        else { asked = false; body.replaceChildren(make("p", "exl-unavailable", fill(text(help.emptyStates, "moduleNotAvailable"), { reason: data && data.reason ? data.reason : "no sentence for this selection" }))); }
+      }, error => { asked = false; body.replaceChildren(make("p", "exl-unavailable", fill(text(help.emptyStates, "moduleNotAvailable"), { reason: failure(error) }))); });
+    });
+  } else if (summaryOn) {
+    const views = await api.ext("views"), data = views && views.summary, shown = !!data && data.available === true;
+    if ((shown || (data ? data.available === false : !ready)) && (shown || text(help.emptyStates, "moduleNotAvailable"))) {
+      const body = api.addTopPanel("summary", text(words, "summary", "What this report says"), { collapsible: true, open: true, remember: true });
+      if (shown) drawSummary(body, data); else unavailable(body, (data && data.reason) || (onb && onb.reason));
     }
   }
 
@@ -202,7 +207,7 @@ tr.exl-day td { background: var(--cp-surface-soft); color: var(--cp-text-muted);
     for (const s of steps) {
       const box = make("div"), head = make("b");
       const label = `${s.step != null ? s.step + ". " : ""}${s.title}`;
-      if (s.tab) head.append(linkButton(label, () => goTab(s.tab))); else head.textContent = label;
+      if (s.nav) head.append(linkButton(label, () => goNav(s.nav))); else head.textContent = label;
       box.append(head, decorate(s.text || "")); grid.append(box);
     }
     body.append(grid);
@@ -210,62 +215,10 @@ tr.exl-day td { background: var(--cp-surface-soft); color: var(--cp-text-muted);
     if (open) api.remember("howToRead.seen", true);
   }
 
-  // ---- Panel 3: what the data covers (always shown: it answers "is an absence a result?") ------------------
-  const familyKind = { ClientAccess: text(help.coverage, "kindClientAccess", "client access"), Mail: text(help.coverage, "kindMail", "mail") };
+  // The coverage that the empty states and the detail of a server read; the strip is drawn in Health, What the data covers.
   const coverage = ready ? asArray(onb.coverage) : [];
-  if (ready && coverage.length && onb.periodDays > 0) {
-    const C = help.coverage || {}, body = api.addTopPanel("coverage", text(words, "coverage", "What the data covers"), {});
-    body.append(make("p", "muted", text(C, "intro")));
-    const withData = onb.periodDays - (onb.daysWithoutData || 0);
-    body.append(make("p", null, fill(text(C, "requested"), { start: api.meta.periodStart, end: api.meta.periodEnd, p: api.number(onb.periodDays), d: api.number(withData) })));
-    body.append(coverageStrip(coverage, onb, C));
-    const legend = make("div", "legend");
-    for (const [label, style] of [[text(C, "legendData"), "var(--cp-accent)"], [text(C, "legendNoData"), "var(--cp-neutral-soft)"]]) {
-      const s = make("span", null, label), i = make("i"); i.style.background = style; if (style !== "var(--cp-accent)") i.style.border = "1px dashed var(--cp-border-strong)"; s.prepend(i); legend.append(s);
-    }
-    body.append(legend);
-    if (onb.firstLine && onb.lastLine) {
-      const where = l => `${l.server}, ${familyKind[l.family] || l.family}`;
-      body.append(make("p", "muted", fill(text(C, "firstLast"), { first: minutes(onb.firstLine.time), firstWhere: where(onb.firstLine), last: minutes(onb.lastLine.time), lastWhere: where(onb.lastLine) })));
-    }
-    if (onb.daysWithoutData > 0) body.append(make("p", null, fill(text(C, "gaps"), { g: api.number(onb.daysWithoutData), p: api.number(onb.periodDays) })));
-    const sinceKey = { connections: "sinceConnections", tlsDetail: "sinceTls", customData: "sinceCustomData" };
-    for (const n of asArray(onb.since)) if (sinceKey[n.id] && C[sinceKey[n.id]]) body.append(make("p", "muted", fill(C[sinceKey[n.id]], { date: api.stamp(n.time).slice(0, 10) })));
-  }
-  // One line per server and family, one cell per day of the requested period: filled where a log file of the family covers the day.
-  function coverageStrip(rows, data, C) {
-    const ns = "http://www.w3.org/2000/svg", n = Math.max(1, data.periodDays), left = 260, width = 960, rowHeight = 26, top = 22;
-    const svg = doc.createElementNS(ns, "svg"), W = left + width + 10, H = top + rows.length * rowHeight + 6;
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", "100%"); svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", text(words, "coverage", "What the data covers"));
-    const add = (tag, attrs, content) => { const e = doc.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (content != null) e.textContent = content; svg.append(e); return e; };
-    const x = i => left + i / n * width, cell = width / n;
-    const [yy, mm, dd] = String(data.firstDay || "").split("-").map(Number), start = Date.UTC(yy || 1970, (mm || 1) - 1, dd || 1);
-    const every = Math.max(1, Math.ceil(56 / cell));
-    for (let i = 0; i <= n; i++) {
-      add("line", { x1: x(i), x2: x(i), y1: top - 4, y2: top + rows.length * rowHeight, class: "exl-cov-grid" });
-      if (i < n && i % every === 0) { const d = new Date(start + i * 86400000); add("text", { x: x(i) + 3, y: top - 8, class: "exl-cov-day" }, `${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`); }
-    }
-    rows.forEach((r, k) => {
-      const y = top + 4 + k * rowHeight;
-      let label = fill(text(C, r.family === "Mail" ? "rowMail" : "rowClientAccess"), { server: r.server });
-      if (r.noiseOnly) label += " " + text(C, r.family === "Mail" ? "systemOnly" : "probesOnly");
-      const days = asArray(r.days), count = days.reduce((a, b) => a + (b ? 1 : 0), 0);
-      const name = add("text", { x: 0, y: y + 11, class: "exl-cov-label" }, label.length > 44 ? label.slice(0, 43) + "…" : label);
-      const tooltip = doc.createElementNS(ns, "title"); tooltip.textContent = `${label}: ${count} / ${n}`; name.append(tooltip);
-      add("rect", { x: left, y, width, height: 14, rx: 4, class: "exl-cov-track" });
-      for (let i = 0; i < n;) {
-        if (!days[i]) { i++; continue; }
-        let j = i; while (j < n && days[j]) j++;
-        add("rect", { x: x(i), y, width: x(j) - x(i), height: 14, rx: 4, class: r.noiseOnly ? "exl-cov-data exl-cov-quiet" : "exl-cov-data" });
-        i = j;
-      }
-    });
-    add("rect", { x: left, y: top - 4, width, height: rows.length * rowHeight + 4, class: "exl-cov-period" });
-    return svg;
-  }
 
-  // ---- Panel 4: warnings (Discover and scheduled tasks), only when there is one -----------------------------
+  // ---- Panel 3: warnings (Discover and scheduled tasks), only when there is one -----------------------------
   const lines = healthLines(health);
   if (lines.length) {
     const body = api.addTopPanel("warnings", text(words, "warnings", "Warnings"), {});

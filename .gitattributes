@@ -21,6 +21,10 @@ package/ExchangeLogReport.psm1 -text whitespace=blank-at-eol,space-before-tab,bl
 package/ExchangeLogReport.psd1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
 package/src/Test-PackageIntegrity.ps1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
 package/src/Get-ExlExchangeSettings.ps1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
+package/Start-Setup.ps1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
+package/src/Setup.Config.ps1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
+package/src/Setup.Model.ps1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
+package/src/Setup.Gui.ps1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
 package/PackageIntegrity.psd1 -text whitespace=blank-at-eol,space-before-tab,blank-at-eof,cr-at-eol
 
 # Every other file hashed in the signed PackageIntegrity.psd1 manifest: exact bytes on every checkout.
@@ -38,6 +42,7 @@ package/templates/Report.template.js -text
 package/templates/Report.module.*.js -text
 package/templates/Report.help.json -text
 package/templates/Report.reasons.json -text
+package/templates/Setup.Gui.xaml -text
 package/docs/ExchangeLogReport-Guide.html -text
 package/docs/ExchangeLogReport-UserGuide.html -text
 package/docs/images/*.svg -text

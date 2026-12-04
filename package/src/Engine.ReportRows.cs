@@ -16,6 +16,7 @@ namespace ExchangeLogReport
     internal sealed class ReportErrors
     {
         readonly List<Exception> _errors = new List<Exception>();
+        public int Count { get { return _errors.Count; } }
         public void Add(Exception error) { _errors.Add(error); }
         // Cleanup is attempted completely; no failure is replaced or swallowed.
         public void Run(Action action)
@@ -27,6 +28,30 @@ namespace ExchangeLogReport
         {
             if (_errors.Count == 1) ExceptionDispatchInfo.Capture(_errors[0]).Throw();
             if (_errors.Count > 1) throw new AggregateException("Report operation and cleanup failed.", _errors);
+        }
+    }
+
+    // A scanner or an indexer may keep a file or a folder that this tool has just written open for a moment, and its rename or its removal
+    // then fails with an access or a sharing error. A step on the work files of the tool is run again after a short wait, at most seven
+    // times and about 1.6 s in all. The step makes its own checks each time, any other error is raised at once, and the error of the last
+    // attempt is raised as it is.
+    internal static class WorkFiles
+    {
+        static readonly int[] DelaysMs = { 25, 50, 100, 200, 400, 400, 400 };
+
+        internal static bool IsHeldByAnother(Exception e)
+        {
+            if (!(e is IOException) && !(e is UnauthorizedAccessException)) return false;
+            return e.HResult == unchecked((int)0x80070005) || e.HResult == unchecked((int)0x80070020);
+        }
+
+        internal static void Retry(Action step)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { step(); return; }
+                catch (Exception e) when (attempt < DelaysMs.Length && IsHeldByAnother(e)) { System.Threading.Thread.Sleep(DelaysMs[attempt]); }
+            }
         }
     }
 
@@ -183,6 +208,10 @@ namespace ExchangeLogReport
         public long SpilledRows { get; private set; }
         public long StagedRows { get; private set; }
         public long PeakFileBytes { get; private set; }
+        /// <summary>The work file of the report.</summary>
+        public string WorkFile { get { return _path; } }
+        /// <summary>Why the work file could not be deleted because another program held it; null when it was deleted.</summary>
+        public Exception Leftover { get; private set; }
         public readonly List<Exception> WorkerFailures = new List<Exception>();
 
         // The work file of a report is written to Report.ScratchFolder when it is set, else to the report folder (on the
@@ -473,7 +502,13 @@ namespace ExchangeLogReport
             if (File.Exists(_path))
             {
                 PeakFileBytes = Math.Max(PeakFileBytes, new FileInfo(_path).Length);
-                errors.Run(() => File.Delete(_path));
+                // A scanner may hold the closed file for a moment: it is deleted again after a short wait. A file still held then is left
+                // to the sweep of the stale work files, and the caller says so once the report is complete.
+                errors.Run(() =>
+                {
+                    try { WorkFiles.Retry(() => File.Delete(_path)); }
+                    catch (Exception error) when (WorkFiles.IsHeldByAnother(error)) { Leftover = error; }
+                });
             }
             _datasets.Clear();
             errors.ThrowIfAny();

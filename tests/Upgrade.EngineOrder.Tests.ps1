@@ -143,7 +143,7 @@ Describe 'A collection on a 3.1.0 installation whose folders differ from the rul
     }
 
     It 'upgrades the database and records the collection' {
-        [string](Read-One $script:Fresh.Database "SELECT value FROM metadata WHERE key='schema_version'") | Should -Be '14'
+        [string](Read-One $script:Fresh.Database "SELECT value FROM metadata WHERE key='schema_version'") | Should -Be '15'
         [long](Read-One $script:Fresh.Database "SELECT count(*) FROM run WHERE status IN ('Completed', 'Incomplete')") | Should -BeGreaterThan 1
     }
 
@@ -173,7 +173,7 @@ Describe 'The hourly scheduled collection on a 3.1.0 installation' {
             $next.Exit | Should -Be 0 -Because $next.Output
             $next.Output | Should -Match 'Collection complete'
         }
-        [string](Read-One $script:Hourly.Database "SELECT value FROM metadata WHERE key='schema_version'") | Should -Be '14'
+        [string](Read-One $script:Hourly.Database "SELECT value FROM metadata WHERE key='schema_version'") | Should -Be '15'
     }
 }
 

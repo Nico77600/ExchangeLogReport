@@ -19,21 +19,25 @@ BeforeAll {
     [void][IO.Directory]::CreateDirectory($script:Work)
     $script:Help = [IO.File]::ReadAllText((Join-Path $script:Root 'templates\Report.help.json')) | ConvertFrom-Json -AsHashtable -Depth 30
 
-    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') | ConvertFrom-Json
+    # The synthetic logs span two days up to a fixed hour of the UTC day, not up to the hour of the run.
+    . (Join-Path $PSScriptRoot 'support\DemoEnd.ps1')
+    $end = Get-DemoEnd
+    $endMs = [DateTimeOffset]::new($end, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') -End $end | ConvertFrom-Json
     $script:Database = $demo.Database
     $script:Settings = Import-ExlConfiguration -Path $demo.Config -Root $script:Root
-    $script:Days = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow, $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
+    $script:Days = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::new($end, [TimeSpan]::Zero), $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
 
     $q = [ExchangeLogReport.ReportRequest]::new()
-    $q.EndMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 86400000; $q.StartMs = $q.EndMs - 5 * 86400000
-    $q.DetailCutoffMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 14 * 86400000L
+    $q.EndMs = $endMs + 3600000; $q.StartMs = $q.EndMs - 5 * 86400000
+    $q.DetailCutoffMs = $endMs - 14 * 86400000L
     $q.Detailed = $true; $q.WriteHtml = $true; $q.WriteCsv = $false; $q.MemoryBudgetMB = 64; $q.Parallelism = 1; $q.HtmlLayout = 'SingleFile'
     $q.ConfiguredServers = [string[]]@($script:Settings.Servers.Name); $q.Zone = $script:Settings.Zone; $q.TimeZoneName = $script:Settings.Report.TimeZone
     $q.TemplatePath = Join-Path $script:Root 'templates\Report.template.html'
     $q.OutputFolder = Join-Path $script:Work 'static-report'
     $store = Open-ExlStore -Settings $script:Settings -ReadOnly
     try { $script:Report = [ExchangeLogReport.ReportBuilder]::Build($store, $q) } finally { $store.Dispose() }
-    $script:ReportUrl = [Uri]::new($script:Report.HtmlPath).AbsoluteUri
+    $script:ReportUrl = [Uri]::new($script:Report.HtmlPath).AbsoluteUri + '#tab=sessions'
 
     $o = [ExchangeLogReport.ServeOptions]::new()
     $o.DatabasePath = $script:Database; $o.WebRoot = Join-Path $script:Root 'templates'; $o.Port = 0; $o.NoBrowser = $true
@@ -93,41 +97,47 @@ Describe 'Onboarding in a static report' -Tag 'Browser' -Skip:$script:NoEdge {
         $script:Loaded = Wait-ExlJs $script:Edge $script:Ready 120
     }
 
-    It 'opens under its Content-Security-Policy with no violation and no page exception, and draws the three panels in reading order' {
+    It 'opens under its Content-Security-Policy with no violation and no page exception, and draws the two panels in reading order' {
         $script:Loaded | Should -BeTrue
         @(Get-PageFaults).Count | Should -Be 0
-        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panels > section")].map(s => s.id).join(",")') | Should -BeExactly 'top-panel-summary,top-panel-how-to-read,top-panel-coverage'
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panels > section")].map(s => s.id).join(",")') | Should -BeExactly 'top-panel-summary,top-panel-how-to-read'
         (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#header-actions button")].map(b => b.textContent).join("|")') | Should -BeExactly 'Help|Glossary'
         (Invoke-ExlJs $script:Edge 'document.querySelector(".module-failure") === null') | Should -BeTrue
     }
 
-    It 'writes the summary: five sentences, the label in bold, each figure with a tab a link, and the caution' {
+    It 'writes the summary: one sentence per view, the label in bold, each fact a link to its place, and the caution' {
         (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#top-panel-summary .exl-sentences li").length') | Should -Be 5
-        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panel-summary .exl-sentences li > b")].map(b => b.textContent).join("|")') | Should -BeExactly 'What was read:|Who uses them:|With what:|Mail:|Problems:'
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panel-summary .exl-sentences li > b")].map(b => b.textContent).join("|")') | Should -BeExactly 'What was read:|Mail flow:|Client access:|Usage:|Health:'
         (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#top-panel-summary .exl-sentences .exl-link").length') | Should -BeGreaterThan 3
         (Invoke-ExlJs $script:Edge 'document.querySelector("#top-panel-summary .exl-caution").textContent') | Should -Match '^Before you decide anything about DEMO03:'
         (Invoke-ExlJs $script:Edge 'document.querySelector("#top-panel-summary details").open') | Should -BeTrue
     }
 
-    It 'follows a link of the summary to its tab' {
-        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panel-summary .exl-link")].find(b => b.textContent === "Failed and slow requests").click(), true' | Out-Null
-        Wait-ExlJs $script:Edge 'document.querySelector("#tabs button.active") && document.querySelector("#tabs button.active").firstChild.textContent === "Failed and slow requests"' 30 | Should -BeTrue
-        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")][0].click(), true' | Out-Null
+    It 'follows a link of the summary to its place, and the links of the how-to-read steps open a view' {
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panel-summary .exl-link")].find(b => b.textContent === "What the data covers").click(), true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelector("#tabs button.active") && document.querySelector("#tabs button.active").firstChild.textContent === "What the data covers" && document.querySelector("#doors .door[aria-current=true]").querySelector(".tile-label").textContent === "Health"' 30 | Should -BeTrue
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panel-how-to-read .exl-steps b button")][1].click(), true' | Out-Null
+        Wait-ExlJs $script:Edge 'document.querySelector("#tabs button.active") && document.querySelector("#tabs button.active").firstChild.textContent === "Users and devices"' 30 | Should -BeTrue
     }
 
-    It 'shows what the data covers: the requested period, the days with data, one line per server and family, the first and last line' {
-        $text = Invoke-ExlJs $script:Edge 'document.getElementById("top-panel-coverage").textContent'
+    It 'shows what the data covers in Health: the requested period, the days with data, one line per server and family, the first and last line, and a line of counters per server' {
+        Open-Fresh ($script:ReportUrl -replace '#tab=sessions$', '#view=health&tab=coverage')
+        Wait-ExlJs $script:Edge 'document.querySelector("#tab-panel-coverage svg")' 60 | Should -BeTrue
+        $text = Invoke-ExlJs $script:Edge 'document.getElementById("tab-panel-coverage").textContent'
         $text | Should -Match 'Requested period: \d{4}-\d\d-\d\d .* to \d{4}-\d\d-\d\d .*\(\d+ calendar days, the first and the last may be partial\)\. Days with data: \d+\.'
         $text | Should -Match 'First line: \d{4}-\d\d-\d\d \d\d:\d\d \(DEMO0\d, (client access|mail)\)\. Last line: '
         $text | Should -Match 'Days without data: \d+ of the \d+ calendar days of the period\.'
         $text | Should -Match 'Connections are counted since \d{4}-\d\d-\d\d\.'
-        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#top-panel-coverage svg .exl-cov-label").length') | Should -Be 6
-        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panel-coverage svg .exl-cov-label")].map(t => t.textContent).join("|")') | Should -Match 'DEMO03 — client access \(probes only\)'
-        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#top-panel-coverage svg .exl-cov-data").length') | Should -BeGreaterThan 0
-        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#top-panel-coverage svg .exl-cov-track").length') | Should -Be 6
-        (Invoke-ExlJs $script:Edge 'document.querySelector("#top-panel-coverage svg").getAttribute("role")') | Should -BeExactly 'img'
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-coverage svg .exl-cov-label").length') | Should -Be 9
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-coverage svg .exl-cov-label")].map(t => t.textContent).join("|")') | Should -Match 'DEMO03 — client access \(probes only\)'
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-coverage svg .exl-cov-label")].filter(t => t.textContent.includes("performance counters")).length') | Should -Be 3
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-coverage svg .exl-cov-none").length') | Should -Be 3
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-coverage svg .exl-cov-data").length') | Should -BeGreaterThan 0
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-coverage svg .exl-cov-track").length') | Should -Be 9
+        (Invoke-ExlJs $script:Edge 'document.querySelector("#tab-panel-coverage svg").getAttribute("role")') | Should -BeExactly 'img'
         # The period of the strip is the requested one: as many cells as days, the last day of the period is the last column.
-        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#top-panel-coverage svg .exl-cov-grid").length') | Should -BeGreaterThan 5
+        (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-coverage svg .exl-cov-grid").length') | Should -BeGreaterThan 5
+        (Invoke-ExlJs $script:Edge 'document.getElementById("top-panel-coverage") === null') | Should -BeTrue
     }
 
     It 'opens the how-to-read panel the first time and closes it from then on, and the Help button opens it again' {
@@ -279,10 +289,10 @@ Describe 'Onboarding in the portal' -Tag 'Browser' -Skip:$script:NoEdge {
         (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#header-actions button")].map(b => b.textContent).join("|")') | Should -Match '^(Dark|Light) theme\|Stop portal$'
     }
 
-    It 'draws the buttons and the how-to-read panel, and no summary or coverage the portal does not build, and opens the glossary, once the portal serves the help file' {
+    It 'draws the buttons, the folded summary and the how-to-read panel, and opens the glossary, once the portal serves the help file' {
         if (-not $script:ServesHelp) { Set-ItResult -Skipped -Because 'the portal does not serve the help file'; return }
         (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#header-actions button")].map(b => b.textContent).join("|")') | Should -Match '^Help\|Glossary\|(Dark|Light) theme\|Stop portal$'
-        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panels > section")].map(s => s.id).join(",")') | Should -BeExactly 'top-panel-how-to-read'
+        (Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#top-panels > section")].map(s => s.id).join(",")') | Should -BeExactly 'top-panel-summary,top-panel-how-to-read'
         (Invoke-ExlJs $script:Edge 'document.querySelectorAll("#top-panel-how-to-read .exl-steps > div").length') | Should -BeGreaterThan 0
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#header-actions button")].find(b => b.textContent === "Glossary").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.getElementById("detail").open && document.querySelectorAll("#detail-body dt").length === 40' 30 | Should -BeTrue

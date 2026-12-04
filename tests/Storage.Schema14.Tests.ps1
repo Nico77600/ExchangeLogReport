@@ -22,7 +22,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Storage.Fixtures.ps1')
 
     # A database of the current schema with the messages the statuses need: a delivered, a failed, a deferred, an open one and SMTP-only transactions.
-    function New-Fixture([string]$Name, [ValidateSet(6, 8, 11, 12, 13, 14)][int]$Schema = 14) {
+    function New-Fixture([string]$Name, [ValidateSet(6, 8, 11, 12, 13, 14, 15)][int]$Schema = 15) {
         $path = Join-Path $work ($Name + '.sqlite')
         $store = [ExchangeLogReport.Store]::new($path, $false, 'synthetic-preserved-tool')
         try {
@@ -45,6 +45,7 @@ INSERT INTO smtp_transaction(id,time_ms,end_ms,server,direction,session_id,messa
 "@)
             Complete-StorageFixture $store
             switch ($Schema) {
+                14 { [ServeFixtures]::ConvertToSchema14([ServeFixtures]::Connection($store)) }
                 13 { [ServeFixtures]::ConvertToSchema13([ServeFixtures]::Connection($store)) }
                 12 { [ServeFixtures]::ConvertToSchema12([ServeFixtures]::Connection($store)) }
                 { $_ -in 6, 8, 11 } { Set-LegacyStorageFixture ([ServeFixtures]::Connection($store)) $Schema }
@@ -78,8 +79,8 @@ INSERT INTO smtp_transaction(id,time_ms,end_ms,server,direction,session_id,messa
         $db = [Microsoft.Data.Sqlite.SqliteConnection]::new("Data Source=$Path;Mode=ReadWrite;Pooling=False")
         try { $db.Open(); $c = $db.CreateCommand(); try { $c.CommandText = $Sql; [void]$c.ExecuteNonQuery() } finally { $c.Dispose() } } finally { $db.Dispose() }
     }
-    function Assert-DestinationIsSchema14([string]$Path, [switch]$Collected) {
-        Read-Scalar $Path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'
+    function Assert-DestinationIsCurrent([string]$Path, [switch]$Collected) {
+        Read-Scalar $Path "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '15'
         Read-Scalar $Path "SELECT value FROM metadata WHERE key='schema14_recompute'" | Should -Be 'done'
         # The synthetic fixtures carry a setting of their own; a collected database does not.
         if (-not $Collected) { Read-Scalar $Path "SELECT value FROM metadata WHERE key='custom_setting'" | Should -Be 'kept' }
@@ -89,11 +90,16 @@ INSERT INTO smtp_transaction(id,time_ms,end_ms,server,direction,session_id,messa
         foreach ($t in 'smtp_connection_hour', 'smtp_tls_hour', 'queue_stat_5m', 'queue_stat_hour', 'transport_episode', 'queue_nexthop_hour', 'discover_snapshot', 'discover_object') {
             Read-Scalar $Path "SELECT count(*) FROM $t" | Should -Be 0 -Because $t
         }
+        foreach ($t in 'size_hour', 'database_size_day', 'perf_instance', 'perf_stat_hour', 'perf_stat_day', 'perf_detail_hour', 'perf_minute', 'access_hour', 'server_profile') {
+            Read-Scalar $Path "SELECT count(*) FROM $t" | Should -Be 0 -Because $t
+        }
+        Read-Scalar $Path 'SELECT count(*) FROM message_rollup WHERE defers<>0' | Should -Be 1 -Because 'one message of the fixture was deferred'
+        Read-Scalar $Path "SELECT defers FROM message_rollup WHERE identity='<deferred@example.invalid>'" | Should -Be 1
         Read-Scalar $Path 'PRAGMA integrity_check' | Should -Be 'ok'
         $read = [ExchangeLogReport.Store]::new($Path, $true, 'synthetic')
         try { $read.VerifyServeRollups().Verified | Should -BeTrue } finally { $read.Dispose() }
     }
-    $script:Source14 = New-Fixture 'source14'
+    $script:Source15 = New-Fixture 'source15'
     $script:Source13 = New-Fixture 'source13' -Schema 13
 }
 
@@ -101,7 +107,7 @@ AfterAll {
     if ($script:Work -and (Test-Path -LiteralPath $script:Work)) { Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-Describe 'Copy-only migration to schema 14' {
+Describe 'Copy-only migration to the current schema, from schema 13 and older' {
     It 'migrates a schema-13 database, verifies the copy and leaves the source untouched' {
         Read-Scalar $script:Source13 "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '13'
         $before = (Get-FileHash -LiteralPath $script:Source13).Hash
@@ -110,16 +116,17 @@ Describe 'Copy-only migration to schema 14' {
         $r.Json.success | Should -BeTrue
         $r.Json.sourceUnchanged | Should -BeTrue
         $r.Json.before.schemaVersion | Should -Be '13'
-        $r.Json.after.schemaVersion | Should -Be '14'
-        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
+        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '15'
         $r.Json.verification.derivedRollups.validated | Should -BeTrue
         foreach ($key in 'schema_version', 'recipient_rules_version', 'schema14_recompute', 'smtp_connections_since_ms', 'tls_detail_since_ms', 'custom_data_since_ms') {
             $r.Json.verification.exclusions | Should -Contain "metadata.$key"
         }
         ($r.Json.verification.exclusions -join '|') | Should -Match 'added smtp_connection_hour, .*discover_object tables.*message_rollup\.family, result, sendings and marks only'
+        ($r.Json.verification.exclusions -join '|') | Should -Match 'added size_hour, .*server_profile tables and the column message_rollup\.defers only'
         ($r.Json.verification.exclusions -join '|') | Should -Not -Match 'mailflow_accepted_domains' -Because 'a schema-13 source already has the rules of the external status'
         (Get-FileHash -LiteralPath $script:Source13).Hash | Should -BeExactly $before
-        Assert-DestinationIsSchema14 $r.Destination
+        Assert-DestinationIsCurrent $r.Destination
         Read-Scalar $r.Destination 'SELECT count(*) FROM mail_stat_dirty' | Should -Be 0 -Because 'the migration counted the rows it queued'
         Read-Scalar $r.Destination 'SELECT COALESCE(SUM(n),0) FROM mail_stat_hour' | Should -Be (Read-Scalar $r.Destination 'SELECT count(*) FROM message_rollup WHERE kind=0 AND events_count>0')
         # The rows of the source are in the copy.
@@ -128,27 +135,27 @@ Describe 'Copy-only migration to schema 14' {
         }
     }
 
-    It 'migrates a schema-<Schema> database to schema 14' -ForEach @(@{ Schema = 12 }, @{ Schema = 6 }) {
+    It 'migrates a schema-<Schema> database to the current schema' -ForEach @(@{ Schema = 12 }, @{ Schema = 6 }) {
         $source = New-Fixture "source$Schema" -Schema $Schema
         Read-Scalar $source "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be "$Schema"
         $before = (Get-FileHash -LiteralPath $source).Hash
         $r = Copy-Storage $source "migrated$Schema" @('--migrate')
         $r.Code | Should -Be 0 -Because $r.Error
         $r.Json.before.schemaVersion | Should -Be "$Schema"
-        $r.Json.after.schemaVersion | Should -Be '14'
-        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
+        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '15'
         $r.Json.verification.exclusions | Should -Contain 'metadata.schema14_recompute'
         (Get-FileHash -LiteralPath $source).Hash | Should -BeExactly $before
-        Assert-DestinationIsSchema14 $r.Destination
+        Assert-DestinationIsCurrent $r.Destination
     }
 
-    It 'copies a schema-14 database as it is and verifies its schema-14 objects' {
-        $r = Copy-Storage $script:Source14 'plain14' @()
+    It 'copies a database of the current schema as it is and verifies its objects' {
+        $r = Copy-Storage $script:Source15 'plain15' @()
         $r.Code | Should -Be 0 -Because $r.Error
-        $r.Json.after.schemaVersion | Should -Be '14'
-        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
+        $r.Json.verification.derivedRollups.schemaVersion | Should -Be '15'
         ($r.Json.verification.exclusions -join '|') | Should -Not -Match 'smtp_connection_hour'
-        Assert-DestinationIsSchema14 $r.Destination
+        Assert-DestinationIsCurrent $r.Destination
     }
 
     It 'copies a schema-13 database without migrating it and keeps its shape' {
@@ -168,15 +175,15 @@ Describe 'Copy-only migration to schema 14' {
 
     It 'refuses a database of a schema it does not know, before any write' {
         $source = Join-Path $script:Work 'future.sqlite'
-        Copy-Item -LiteralPath $script:Source14 -Destination $source
-        Write-Sql $source "UPDATE metadata SET value='15' WHERE key='schema_version'"
+        Copy-Item -LiteralPath $script:Source15 -Destination $source
+        Write-Sql $source "UPDATE metadata SET value='16' WHERE key='schema_version'"
         $r = Copy-Storage $source 'future-copy' @('--migrate')
         $r.Code | Should -Be 2
-        $r.Json.error | Should -Match 'supports delivered schemas 6 through 14 only'
+        $r.Json.error | Should -Match 'supports delivered schemas 6 through 15 only'
         Test-Path -LiteralPath $r.Destination | Should -BeFalse
     }
 
-    It 'refuses a copy whose schema-14 objects differ: <Case>' -ForEach @(
+    It 'refuses a copy whose schema-14 or schema-15 objects differ: <Case>' -ForEach @(
         @{ Case = 'a trigger is missing'; Sql = 'DROP TRIGGER tr_message_rollup_stat_delete' }
         @{ Case = 'a table has another definition'; Sql = 'DROP TABLE queue_metric; CREATE TABLE queue_metric(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)' }
         @{ Case = 'a table is missing'; Sql = 'DROP TABLE discover_snapshot' }
@@ -185,9 +192,12 @@ Describe 'Copy-only migration to schema 14' {
         @{ Case = 'the recomputation queue is not empty'; Sql = "INSERT INTO message_rollup_dirty VALUES('message','<ok@example.invalid>',NULL)" }
         @{ Case = 'the hourly mail statistics differ from the rows they are derived from'; Sql = 'UPDATE mail_stat_hour SET n=n+1' }
         @{ Case = 'an hour of the TLS statistics has no transaction behind it'; Sql = "INSERT INTO smtp_tls_hour VALUES(3600000,'EX1','Receive','','tls','AES','ECDH',1)" }
+        @{ Case = 'a table of schema 15 is missing'; Sql = 'DROP TABLE perf_stat_hour' }
+        @{ Case = 'a table of schema 15 has another definition'; Sql = 'DROP TABLE server_profile; CREATE TABLE server_profile(server TEXT NOT NULL, since_ms INTEGER NOT NULL, role TEXT, functions TEXT, PRIMARY KEY(server, since_ms))' }
+        @{ Case = 'the column of schema 15 is missing'; Sql = 'ALTER TABLE message_rollup DROP COLUMN defers' }
     ) {
         $source = Join-Path $script:Work ('tampered-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.sqlite')
-        Copy-Item -LiteralPath $script:Source14 -Destination $source
+        Copy-Item -LiteralPath $script:Source15 -Destination $source
         # Through the engine's own connection (it registers the functions the triggers of the stored tables call).
         $store = [ExchangeLogReport.Store]::new($source, $false, 'synthetic')
         try { $store.Exec($Sql); $store.Exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;') } finally { $store.Dispose() }
@@ -219,7 +229,7 @@ try {
 '@
     }
 
-    It 'migrates a database collected by the released <Release> package into a verified schema-14 copy' -ForEach @(@{ Release = '3.1' }, @{ Release = '3.0' }) -Skip:(-not [bool]$env:EXL_TEST_PACKAGE_31) {
+    It 'migrates a database collected by the released <Release> package into a verified copy of the current schema' -ForEach @(@{ Release = '3.1' }, @{ Release = '3.0' }) -Skip:(-not [bool]$env:EXL_TEST_PACKAGE_31) {
         $package = $script:Released[$Release]
         if (-not $package) { Set-ItResult -Skipped -Because "EXL_TEST_PACKAGE_$($Release.Replace('.', '')) is not set"; return }
         $logs = Join-Path $script:Work 'logs'
@@ -238,9 +248,9 @@ try {
         $before = (Get-FileHash -LiteralPath $database).Hash
         $r = Copy-Storage $database "released-$Release-copy" @('--migrate')
         $r.Code | Should -Be 0 -Because $r.Error
-        $r.Json.after.schemaVersion | Should -Be '14'
+        $r.Json.after.schemaVersion | Should -Be '15'
         (Get-FileHash -LiteralPath $database).Hash | Should -BeExactly $before
-        Assert-DestinationIsSchema14 $r.Destination -Collected
+        Assert-DestinationIsCurrent $r.Destination -Collected
         Read-Scalar $r.Destination 'SELECT count(*) FROM message_rollup' | Should -BeGreaterThan 0
     }
 }

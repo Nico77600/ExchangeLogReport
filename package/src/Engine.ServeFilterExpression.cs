@@ -133,7 +133,7 @@ namespace ExchangeLogReport
         }
 
         // Text: contains, case-insensitive; "=x" is exactly x, "!x" does not contain x, "!=x" is not exactly x ("=" alone: empty). split: "=x" also
-        // matches one of the parts of a value joined with ", ".
+        // matches one of the parts of a value joined with ", " (or with " > ", the servers of a message in the order it went through them).
         internal static string Flat(object v)
         {
             if (v == null) return "";
@@ -158,7 +158,7 @@ namespace ExchangeLogReport
             t = Lower(typed);
             if (t.Length == 0 && !exact) return Fail("Some text is expected after !.");
             Func<object, bool> inner;
-            Func<object, bool> same = v => { string s = Lower(Flat(v)); return s == t || (split && s.Contains(", ", StringComparison.Ordinal) && s.Split(", ").Contains(t)); };
+            Func<object, bool> same = v => { string s = Lower(Flat(v)); return s == t || (split && (s.Contains(", ", StringComparison.Ordinal) || s.Contains(" > ", StringComparison.Ordinal)) && s.Split(new[] { ", ", " > " }, StringSplitOptions.None).Contains(t)); };
             if (exact) inner = t.Length == 0 ? v => Flat(v).Length == 0 : v => { var items = Items(v); return items != null ? items.Any(p => Lower(p) == t) : same(v); };
             // A list is searched item by item (the same unless the text itself holds a comma).
             else if (t.Contains(',')) inner = v => v != null && Lower(Flat(v)).Contains(t, StringComparison.Ordinal);
@@ -180,6 +180,8 @@ namespace ExchangeLogReport
         internal string Name, Kind, Key;
         internal int Cell;
         internal bool Listed;
+        /// <summary>The column joins values with ", " (or " > ") and "=x" in an expression matches one of them: the listed columns, and the servers of a message.</summary>
+        internal bool Split;
     }
 
     /// <summary>
@@ -191,20 +193,20 @@ namespace ExchangeLogReport
         internal readonly string Name;
         internal readonly ServeViewColumn[] Columns;
         internal readonly ServeViewColumn Key;
-        ServeView(string name, string[] dataset, ServeColumn[] list, string[] listed, string key)
+        ServeView(string name, string[] dataset, ServeColumn[] list, string[] listed, string key, string[] alsoSplit = null)
         {
             Name = name;
             var cells = list.Select(c => c.name).ToList();
             Columns = dataset.Select(d => { int colon = d.LastIndexOf(':'); return new { Name = d.Substring(0, colon), Kind = d.Substring(colon + 1) }; })
                 .Where(d => d.Kind != "steps")
-                .Select(d => new ServeViewColumn { Name = d.Name, Kind = d.Kind, Cell = cells.IndexOf(d.Name), Listed = listed.Contains(d.Name), Key = Normal(d.Name) })
+                .Select(d => new ServeViewColumn { Name = d.Name, Kind = d.Kind, Cell = cells.IndexOf(d.Name), Listed = listed.Contains(d.Name), Split = listed.Contains(d.Name) || (alsoSplit != null && alsoSplit.Contains(d.Name)), Key = Normal(d.Name) })
                 .Where(c => c.Cell >= 0).ToArray();
             Key = Columns.First(c => c.Name == key);
         }
         static ServeView _messages, _sessions, _issues;
         internal static ServeView Get(string view)
         {
-            if (view == "messages") return _messages ??= new ServeView("messages", ReportBuilder.ServeMessageColumns.Concat(ServeRead.ResultColumnNames).ToArray(), ServeRead.MessageColumns, new[] { "Status", "Direction" }, "Last event");
+            if (view == "messages") return _messages ??= new ServeView("messages", ReportBuilder.ServeMessageColumns.Concat(ServeRead.ResultColumnNames).ToArray(), ServeRead.MessageColumns, new[] { "Status", "Direction" }, "Last event", new[] { "Servers" });
             if (view == "sessions") return _sessions ??= new ServeView("sessions", ReportBuilder.SessionColumns, ServeRead.SessionColumns, new[] { "Outcome", "Protocol", "Client", "Front ends", "Back ends", "Authentication" }, "Start");
             if (view == "issues") return _issues ??= new ServeView("issues", ReportBuilder.IssueColumns, ServeColumn.Parse(ReportBuilder.IssueColumns), new[] { "Server", "Protocol", "Outcome", "Resolution" }, "Time");
             return null;
@@ -223,6 +225,9 @@ namespace ExchangeLogReport
     internal sealed class ServeTerm
     {
         internal ServeViewColumn Column;
+        /// <summary>A second column that the same test reads (the field server of the sessions: front ends or back ends); the term holds when the test holds on either, or fails on neither when negated.</summary>
+        internal ServeViewColumn Alt;
+        internal bool Negated;
         internal Func<object, bool> Test;
         internal string[] Values;
         internal bool Exclude;
@@ -258,7 +263,7 @@ namespace ExchangeLogReport
                 string value = query[key];
                 if (key[0] == 'f')
                 {
-                    var e = ServeExpression.Column(c.Kind, value, c.Listed);
+                    var e = ServeExpression.Column(c.Kind, value, c.Split);
                     if (e == null) continue;
                     if (e.Error != null) throw new ServeError(400, "InvalidFilter", c.Name + ": " + e.Error);
                     filter.Terms.Add(new ServeTerm { Column = c, Test = e.Test, Exact = c.Kind == "text" || c.Kind == "list" ? e.Exact : null, Label = c.Name + " " + value.Trim() });
@@ -305,6 +310,9 @@ namespace ExchangeLogReport
                 string key = ServeView.Normal(m.Groups[2].Value), op = m.Groups[3].Value, value = Regex.Replace(m.Groups[4].Value, "^\"|\"$", "");
                 if (value.Trim().Length == 0) continue;
                 var c = View.Columns.FirstOrDefault(x => x.Key == key);
+                ServeViewColumn alt = null;
+                // The sessions have no column of one server: the field server reads the front ends and the back ends.
+                if (c == null && key == "server" && View.Name == "sessions") { c = View.Find("Front ends"); alt = View.Find("Back ends"); if (c == null || alt == null) c = alt = null; }
                 if (c == null)
                 {
                     var near = View.Columns.Where(x => x.Key.StartsWith(key, StringComparison.Ordinal)).ToArray();
@@ -312,11 +320,11 @@ namespace ExchangeLogReport
                     c = near[0];
                 }
                 if (op != ":" && c.Kind != "num" && c.Kind != "time") { Words.Add(ServeExpression.Lower(m.Value)); continue; }
-                var e = ServeExpression.Column(c.Kind, op == ":" ? value : op + value, c.Listed);
+                var e = ServeExpression.Column(c.Kind, op == ":" ? value : op + value, c.Split);
                 if (e == null || e.Error != null) continue;
                 bool not = m.Groups[1].Value == "-";
                 var test = e.Test;
-                Terms.Add(new ServeTerm { Column = c, Test = not ? v => !test(v) : test, Exact = !not && (c.Kind == "text" || c.Kind == "list") ? e.Exact : null, Label = m.Value });
+                Terms.Add(new ServeTerm { Column = c, Alt = alt, Negated = not, Test = not ? v => !test(v) : test, Exact = !not && alt == null && (c.Kind == "text" || c.Kind == "list") ? e.Exact : null, Label = m.Value });
             }
         }
 
@@ -340,7 +348,12 @@ namespace ExchangeLogReport
             var searched = View.Columns.Where(c => c.Kind == "text" || c.Kind == "list").ToArray();
             return cells =>
             {
-                foreach (var t in terms) if (!t.Test(Value(t.Column, cells))) return false;
+                foreach (var t in terms)
+                {
+                    bool holds = t.Test(Value(t.Column, cells));
+                    if (t.Alt != null) { bool other = t.Test(Value(t.Alt, cells)); holds = t.Negated ? holds && other : holds || other; }
+                    if (!holds) return false;
+                }
                 if (words.Length == 0) return true;
                 var lowered = new List<string>(searched.Length);
                 foreach (var c in searched)

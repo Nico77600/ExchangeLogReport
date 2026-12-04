@@ -18,7 +18,7 @@ BeforeAll {
 
     # A configuration that reads the SMTP and tracking folders given, and nothing else. $Collection: key -> value text of the Collection section.
     function New-Setup {
-        param([string]$Name, [string]$Receive, [string]$Send, [string]$Tracking, [hashtable]$Collection = @{}, [int]$Parallelism = 0, [int]$RetentionDays = 3650)
+        param([string]$Name, [string]$Receive, [string]$Send, [string]$Tracking, [hashtable]$Collection = @{}, [int]$Parallelism = 0, [int]$RetentionDays = 3650, [string]$Imap)
         $dir = Join-Path $TestDrive $Name
         [void][IO.Directory]::CreateDirectory($dir)
         $text = [IO.File]::ReadAllText((Join-Path $script:Root 'config\ExchangeLogReport.config.psd1'))
@@ -26,12 +26,14 @@ BeforeAll {
         if ($Receive) { $paths += "FrontEndReceivePath = '$Receive'" }
         if ($Send) { $paths += "FrontEndSendPath = '$Send'" }
         if ($Tracking) { $paths += "MessageTrackingPath = '$Tracking'" }
+        if ($Imap) { $paths += "ImapLogPath = '$Imap'" }
         $servers = "Servers = @(`r`n        @{ $($paths -join '; ') }`r`n    )"
         $text = [regex]::Replace($text, '(?ms)^    Servers = @\(.*?^    \)', $servers.Replace('$', '$$'))
         foreach ($k in 'HttpProxy', 'IisFrontEnd', 'MapiBackEnd', 'EasBackEnd', 'QueueLog', 'ConnectivityLog') { $text = [regex]::Replace($text, "(?m)^(\s+$k\s+= )\`$true", '${1}$false') }
         if (-not $Receive) { $text = [regex]::Replace($text, '(?m)^(\s+SmtpReceive\s+= )\$true', '${1}$false') }
         if (-not $Send) { $text = [regex]::Replace($text, '(?m)^(\s+SmtpSend\s+= )\$true', '${1}$false') }
         if (-not $Tracking) { $text = [regex]::Replace($text, '(?m)^(\s+MessageTracking\s+= )\$true', '${1}$false') }
+        if ($Imap) { $text = [regex]::Replace($text, '(?m)^(\s+PopImap\s+= )\$false', '${1}$true') }
         $text = $text.Replace("TransportRoles  = @('FrontEnd', 'Hub', 'Mailbox')", "TransportRoles  = @('FrontEnd')")
         $text = $text.Replace("'.\data\ExchangeLogReport.sqlite'", "'$dir\data\test.sqlite'").Replace("Path          = '.\logs'", "Path          = '$dir\toollogs'").Replace("OutputPath            = '.\reports'", "OutputPath            = '$dir\reports'")
         $text = $text.Replace('StaleSourceHours       = 24', 'StaleSourceHours       = 0').Replace('BackfillDays           = 14', 'BackfillDays           = 365').Replace('RetentionDays       = 60', "RetentionDays       = $RetentionDays")
@@ -58,6 +60,7 @@ BeforeAll {
     }
 
     function Read-Value($Settings, [string]$Sql) { $rows = Read-Rows $Settings $Sql; if ($rows.Count) { $rows[0][0] } }
+    function Format-Rows($Rows) { foreach ($row in $Rows) { $row -join '|' } }
 
     # The connection counters as text lines, in key order.
     function Get-Connections($Settings) {
@@ -247,6 +250,104 @@ Describe 'A session is counted once' {
         (Read-Value $settings 'SELECT SUM(n) FROM smtp_connection_hour') | Should -Be 3
     }
 
+    It 'counts the lines, the kept lines and the noise of the sessions that start after an open session once however often the file is read' {
+        $folder = Join-Path $TestDrive 'lines-logs'
+        $now = [datetime]::UtcNow.AddMinutes(-30)
+        $a = New-SessionLines -Id 'GGGG000000000001' -Start $now -Mail 1 -Open
+        $b = New-SessionLines -Id 'GGGG000000000002' -Start $now.AddMinutes(1) -Mail 1
+        $c = New-SessionLines -Id 'GGGG000000000003' -Start $now.AddMinutes(2)
+        $d = New-SessionLines -Id 'GGGG000000000004' -Start $now.AddMinutes(3) -Mail 1
+        $end = { param($Id, $Minutes) ('{0},EXCH01\Default EXCH01,{1},90,10.20.0.11:25,198.51.100.10:50001,-,,Local' -f (Get-IsoTime $now.AddMinutes($Minutes)), $Id) }
+        $path = Write-SmtpLog -Folder $folder -Name 'RECV2026112001-1.LOG' -Lines ($a + $b + $c + $d)
+        $settings = New-Setup -Name 'lines' -Receive $folder
+        $reads = @(Invoke-Collect $settings)
+        $reads += Invoke-Collect $settings
+        Add-SmtpLines $path @(& $end 'GGGG000000000001' 4)
+        $reads += Invoke-Collect $settings
+        $reads += Invoke-Collect $settings
+        # The same final file read once, from nothing.
+        $control = New-Setup -Name 'lines-control' -Receive (Join-Path $TestDrive 'lines-control-logs')
+        [void](Write-SmtpLog -Folder (Join-Path $TestDrive 'lines-control-logs') -Name 'RECV2026112001-1.LOG' -Lines ($a + $b + $c + $d + @(& $end 'GGGG000000000001' 4)) -Closed)
+        $once = Invoke-Collect $control
+        $counters = 'SELECT kind,lines,kept,noise FROM source_file ORDER BY kind'
+        $noise = 'SELECT reason,SUM(lines) FROM noise GROUP BY reason ORDER BY reason'
+        (Format-Rows (Read-Rows $settings $counters)) | Should -Be (Format-Rows (Read-Rows $control $counters))
+        (Format-Rows (Read-Rows $settings $noise)) | Should -Be (Format-Rows (Read-Rows $control $noise))
+        ($reads | Measure-Object Lines -Sum).Sum | Should -Be $once.Lines
+        ($reads | Measure-Object Kept -Sum).Sum | Should -Be $once.Kept
+        ($reads | Measure-Object Noise -Sum).Sum | Should -Be $once.Noise
+        (Read-Value $settings 'SELECT COUNT(*) FROM smtp_transaction') | Should -Be (Read-Value $control 'SELECT COUNT(*) FROM smtp_transaction')
+    }
+
+    It 'counts the last lines of a session that ends after a session that started later is open once, however often the file is read' {
+        $folder = Join-Path $TestDrive 'straddle-logs'
+        $now = [datetime]::UtcNow.AddMinutes(-30)
+        # The first session ends after the second one started; the second is still open at the end of the file. The last three lines of the first (QUIT, the answer, the end of the
+        # session) are in the part of the file that the next read starts at, with the lines of the second.
+        $a = New-SessionLines -Id 'HHHH000000000001' -Start $now -Mail 1
+        $b = New-SessionLines -Id 'HHHH000000000002' -Start $now.AddMilliseconds(255) -Mail 1 -Open
+        $merged = @(($a + $b) | Sort-Object { $_.Substring(0, 24) })
+        $end = ('{0},EXCH01\Default EXCH01,HHHH000000000002,90,10.20.0.11:25,198.51.100.10:50001,-,,Local' -f (Get-IsoTime $now.AddMinutes(3)))
+        $path = Write-SmtpLog -Folder $folder -Name 'RECV2026112001-1.LOG' -Lines $merged
+        $settings = New-Setup -Name 'straddle' -Receive $folder
+        $reads = @(Invoke-Collect $settings)
+        $kept = "SELECT value FROM metadata WHERE key LIKE 'smtp_straddle:%'"
+        (Read-Value $settings $kept) | Should -Be 'HHHH000000000001'
+        $reads += Invoke-Collect $settings
+        (Read-Value $settings $kept) | Should -Be 'HHHH000000000001'
+        Add-SmtpLines $path @($end)
+        $reads += Invoke-Collect $settings
+        $reads += Invoke-Collect $settings
+        (Read-Value $settings "SELECT COUNT(*) FROM metadata WHERE key LIKE 'smtp_straddle:%'") | Should -Be 0
+        # The same final file read once, from nothing.
+        $control = New-Setup -Name 'straddle-control' -Receive (Join-Path $TestDrive 'straddle-control-logs')
+        [void](Write-SmtpLog -Folder (Join-Path $TestDrive 'straddle-control-logs') -Name 'RECV2026112001-1.LOG' -Lines ($merged + @($end)) -Closed)
+        $once = Invoke-Collect $control
+        $counters = 'SELECT kind,lines,kept,noise FROM source_file ORDER BY kind'
+        $noise = 'SELECT reason,SUM(lines) FROM noise GROUP BY reason ORDER BY reason'
+        (Format-Rows (Read-Rows $settings $counters)) | Should -Be (Format-Rows (Read-Rows $control $counters))
+        (Format-Rows (Read-Rows $settings $noise)) | Should -Be (Format-Rows (Read-Rows $control $noise))
+        ($reads | Measure-Object Lines -Sum).Sum | Should -Be $once.Lines
+        ($reads | Measure-Object Kept -Sum).Sum | Should -Be $once.Kept
+        ($reads | Measure-Object Noise -Sum).Sum | Should -Be $once.Noise
+    }
+
+    It 'remembers at most the sessions that the limit allows, counts the others as before and says so once' {
+        $folder = Join-Path $TestDrive 'straddle-cap-logs'
+        $now = [datetime]::UtcNow.AddMinutes(-30)
+        $count = 1030
+        $line = { param([int]$Index, [string]$Id, [string]$Event, [string]$Data, [string]$Context = '') ('{0},EXCH01\Default EXCH01,{1},{2},10.20.0.11:25,198.51.100.10:50001,{3},{4},{5}' -f (Get-IsoTime $now.AddMilliseconds($Index)), $Id, $Index, $Event, $Data, $Context) }
+        $lines = [Collections.Generic.List[string]]::new()
+        $index = 0
+        foreach ($i in 1..$count) { $id = 'JJJJ{0:D12}' -f $i; $lines.Add((& $line ($index++) $id '+' '')); $lines.Add((& $line ($index++) $id '>' '220 exch01.contoso.com Microsoft ESMTP MAIL Service ready')); $lines.Add((& $line ($index++) $id '<' 'EHLO mx1.fabrikam.example')) }
+        $lines.Add((& $line ($index++) 'JJJJ000000000000' '+' ''))
+        $lines.Add((& $line ($index++) 'JJJJ000000000000' '>' '220 exch01.contoso.com Microsoft ESMTP MAIL Service ready'))
+        foreach ($i in 1..$count) { $id = 'JJJJ{0:D12}' -f $i; $lines.Add((& $line ($index++) $id '<' 'QUIT')); $lines.Add((& $line ($index++) $id '>' '221 2.0.0 Service closing transmission channel')); $lines.Add((& $line ($index++) $id '-' '' 'Local')) }
+        $path = Write-SmtpLog -Folder $folder -Name 'RECV2026112001-1.LOG' -Lines $lines.ToArray()
+        $settings = New-Setup -Name 'straddle-cap' -Receive $folder
+        $toolLog = Join-Path $TestDrive 'straddle-cap-tool'
+        [void](& (Get-Module ExchangeLogReport) { param($d) Start-ExlLog -Directory $d } $toolLog)
+        try {
+            $first = Invoke-Collect $settings
+            $stored = Read-Value $settings "SELECT value FROM metadata WHERE key LIKE 'smtp_straddle:%'"
+            $second = Invoke-Collect $settings
+            # The session that was open ends: the next read counts what it left, and the sessions that were not remembered are counted again.
+            Add-SmtpLines $path @(& $line ($index++) 'JJJJ000000000000' '-' '' 'Local')
+            $third = Invoke-Collect $settings
+        }
+        finally { & (Get-Module ExchangeLogReport) { Stop-ExlLog } }
+        $text = [IO.File]::ReadAllText((Get-ChildItem -LiteralPath $toolLog -Filter '*.log')[0].FullName)
+        ([regex]::Matches($text, 'were not remembered')).Count | Should -Be 1
+        $text | Should -Match '6 session\(s\) that end after a session that is still open were not remembered \(the limit is 1024\)'
+        ($stored -split "`n").Count | Should -Be 1024
+        $lines.Add((& $line ($index - 1) 'JJJJ000000000000' '-' '' 'Local'))
+        $control = New-Setup -Name 'straddle-cap-control' -Receive (Join-Path $TestDrive 'straddle-cap-control-logs')
+        [void](Write-SmtpLog -Folder (Join-Path $TestDrive 'straddle-cap-control-logs') -Name 'RECV2026112001-1.LOG' -Lines $lines.ToArray() -Closed)
+        $once = Invoke-Collect $control
+        # Six sessions were not remembered: their three last lines are counted again, as a session of their own; the 1024 others are not.
+        ($first.Noise + $second.Noise + $third.Noise) | Should -Be ($once.Noise + 6 * 3)
+    }
+
     It 'counts a session that continues in the next file once' {
         $folder = Join-Path $TestDrive 'twofiles-logs'
         $now = [datetime]::UtcNow.AddMinutes(-90)
@@ -284,7 +385,8 @@ Describe 'A session is counted once' {
         # The file is written again with its first two sessions only: it is shorter than its read position, so it is read from its start.
         [void](Write-SmtpLog -Folder $folder -Name $name -Lines ($a + $b) -Closed)
         $again = Invoke-Collect $settings
-        $again.Lines | Should -BeGreaterThan 0
+        $again.Bytes | Should -BeGreaterThan 0
+        $again.Lines | Should -Be 0
         (Read-Value $settings 'SELECT SUM(n) FROM smtp_connection_hour') | Should -Be 3
         # A session written after that is a new one.
         Add-SmtpLines $path (New-SessionLines -Id 'FFFF000000000004' -Start $now.AddMinutes(5) -Mail 1)
@@ -334,6 +436,11 @@ Describe 'A session is counted once' {
         (Get-Item $path).Length | Should -BeGreaterThan 0
         [void](Invoke-Collect $settings)
         (Read-Value $settings 'SELECT SUM(n) FROM smtp_connection_hour') | Should -Be 4
+        # The lines of the sessions the file had are not counted again, those of the new session are.
+        $control = New-Setup -Name 'replaced-control' -Receive (Join-Path $TestDrive 'replaced-control-logs')
+        [void](Write-SmtpLog -Folder (Join-Path $TestDrive 'replaced-control-logs') -Name $name -Lines ($a + $b + $c + $d) -Closed)
+        [void](Invoke-Collect $control)
+        (Format-Rows (Read-Rows $settings 'SELECT kind,lines,kept,noise FROM source_file')) | Should -Be (Format-Rows (Read-Rows $control 'SELECT kind,lines,kept,noise FROM source_file'))
     }
 
     It 'stores no row twice and counts nothing twice when a copied log whose creation time is later than its last write is read again from its start' {
@@ -342,7 +449,7 @@ Describe 'A session is counted once' {
         $lines = (New-SessionLines -Id 'BBBB000000000001' -Start $now -Mail 2 -Tls 'TLS 1.2') + (New-SessionLines -Id 'BBBB000000000002' -Start $now.AddMinutes(1) -Mail 1) + (New-SessionLines -Id 'BBBB000000000003' -Start $now.AddMinutes(2) -Refuse)
         $path = Write-SmtpLog -Folder $folder -Name 'RECV2026112001-1.LOG' -Lines $lines -Closed
         $settings = New-Setup -Name 'copied' -Receive $folder
-        [void](Invoke-Collect $settings)
+        $firstRead = Invoke-Collect $settings
         $snapshot = {
             param($Settings)
             @('SELECT COUNT(*) FROM smtp_transaction', 'SELECT COUNT(*) FROM smtp_auth_fragment', 'SELECT SUM(n) FROM smtp_connection_hour', 'SELECT COUNT(*) FROM smtp_tls_hour',
@@ -360,8 +467,14 @@ Describe 'A session is counted once' {
         # The same log read once, from nothing, gives the same figures: nothing was stored or counted twice.
         $control = New-Setup -Name "copied-control" -Receive (Join-Path $TestDrive "copied-control-logs")
         [void](Write-SmtpLog -Folder (Join-Path $TestDrive 'copied-control-logs') -Name 'RECV2026112001-1.LOG' -Lines ($lines + $extra) -Closed)
-        [void](Invoke-Collect $control)
+        $once = Invoke-Collect $control
         (@(& $snapshot $settings) + @(Get-Connections $settings)) | Should -Be (@(& $snapshot $control) + @(Get-Connections $control))
+        # The lines, the kept lines and the noise of the sessions the file had are not counted again.
+        ($firstRead.Lines + $again.Lines) | Should -Be $once.Lines
+        $counters = 'SELECT kind,lines,kept,noise FROM source_file ORDER BY kind'
+        (Format-Rows (Read-Rows $settings $counters)) | Should -Be (Format-Rows (Read-Rows $control $counters))
+        $noise = 'SELECT reason,SUM(lines) FROM noise GROUP BY reason ORDER BY reason'
+        (Format-Rows (Read-Rows $settings $noise)) | Should -Be (Format-Rows (Read-Rows $control $noise))
     }
 
     It 'does not count a session older than the retention' {
@@ -371,6 +484,51 @@ Describe 'A session is counted once' {
         $settings = New-Setup -Name 'old' -Receive $folder -RetentionDays 60
         [void](Invoke-Collect $settings)
         (Read-Value $settings 'SELECT SUM(n) FROM smtp_connection_hour') | Should -Be 1
+    }
+}
+
+Describe 'The lines of an IMAP log are counted once' {
+    It 'counts the lines, the kept lines and the noise of a log read again while a connection is open once however often it is read' {
+        $folder = Join-Path $TestDrive 'imap-logs'
+        $now = [datetime]::UtcNow.AddMinutes(-30)
+        $at = { param($Seconds) Get-IsoTime $now.AddSeconds($Seconds) }
+        $ok = '"R=OK;Msg=""Proxy:EXCH01.contoso.test:1993:SSL;ProxySuccess"""'
+        $fields = '#Fields: dateTime,sessionId,seqNumber,sIp,cIp,user,duration,rqsize,rpsize,command,parameters,context,puid'
+        $head = @('#Software: Microsoft Exchange Server', '#Log-type: IMAP4 Protocol Log', $fields)
+        $open = @(
+            "$(& $at 0),00000000000000A1,0,10.0.0.1:993,10.1.1.90:51001,,1,0,53,OpenSession,,,"
+            "$(& $at 1),00000000000000A1,1,10.0.0.1:993,10.1.1.90:51001,gina,20,40,24,login,gina@contoso.test *****,$ok,"
+            'not a log line'
+            "$(& $at 2),00000000000000A2,0,10.0.0.1:993,10.1.1.91:51002,,1,0,53,OpenSession,,,"
+            "$(& $at 3),00000000000000A2,1,10.0.0.1:993,10.1.1.91:51002,hank,20,40,24,login,hank@contoso.test *****,$ok,"
+            "$(& $at 4),00000000000000A2,2,10.0.0.1:993,10.1.1.91:51002,hank,0,61,458,CloseSession,,,"
+            "$(& $at 5),00000000000000A3,0,10.0.0.1:993,10.1.1.92:51003,,1,0,53,OpenSession,,,"
+            "$(& $at 6),00000000000000A3,1,10.0.0.1:993,10.1.1.92:51003,,0,0,0,CloseSession,,,")
+        $close = "$(& $at 7),00000000000000A1,2,10.0.0.1:993,10.1.1.90:51001,gina,0,61,458,CloseSession,,,"
+        $name = 'IMAP42026100108-1.LOG'
+        $path = Write-SmtpLog -Folder $folder -Name $name -Lines $open
+        [IO.File]::WriteAllText($path, (($head + $open) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
+        $settings = New-Setup -Name 'imap' -Imap $folder
+        $reads = @(Invoke-Collect $settings)
+        $reads += Invoke-Collect $settings
+        Add-SmtpLines $path @($close)
+        $reads += Invoke-Collect $settings
+        $reads += Invoke-Collect $settings
+        $controlFolder = Join-Path $TestDrive 'imap-control-logs'
+        $controlPath = Write-SmtpLog -Folder $controlFolder -Name $name -Lines @() -Closed
+        [IO.File]::WriteAllText($controlPath, (($head + $open + $close) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
+        (Get-Item $controlPath).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-2)
+        $control = New-Setup -Name 'imap-control' -Imap $controlFolder
+        $once = Invoke-Collect $control
+        $counters = 'SELECT kind,lines,kept,noise FROM source_file ORDER BY kind'
+        $noise = 'SELECT reason,SUM(lines) FROM noise GROUP BY reason ORDER BY reason'
+        (Format-Rows (Read-Rows $settings $counters)) | Should -Be (Format-Rows (Read-Rows $control $counters))
+        (Format-Rows (Read-Rows $settings $noise)) | Should -Be (Format-Rows (Read-Rows $control $noise))
+        ($reads | Measure-Object Lines -Sum).Sum | Should -Be $once.Lines
+        ($reads | Measure-Object Kept -Sum).Sum | Should -Be $once.Kept
+        ($reads | Measure-Object Noise -Sum).Sum | Should -Be $once.Noise
+        $once.Kept | Should -BeGreaterThan 0
+        $once.Noise | Should -BeGreaterThan 5
     }
 }
 

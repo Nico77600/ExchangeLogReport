@@ -80,8 +80,8 @@ Describe 'Packaged HttpListener Serve' {
         $script.Content.EndsWith([IO.File]::ReadAllText((Join-Path $script:Package 'templates\Report.template.js'))) | Should -BeTrue
         $meta = (Serve-Request '/api/meta').Content | ConvertFrom-Json
         $meta.mode | Should -Be 'Serve'
-        $meta.version | Should -Be '3.2.0'
-        $meta.schemaVersion | Should -Be 14
+        $meta.version | Should -Be '3.3.0'
+        $meta.schemaVersion | Should -Be 15
         $meta.requiresMigration | Should -BeFalse
         @(Get-ChildItem -LiteralPath (Join-Path $script:Package 'lib') -Filter '*.dll' -Recurse -File |
             Where-Object FullName -Match '\\bin\\').Count | Should -Be 0

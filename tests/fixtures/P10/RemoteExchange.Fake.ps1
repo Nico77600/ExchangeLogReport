@@ -20,6 +20,8 @@ function Get-ImapSettings { param($Server) $script:Scenario.imap }
 function Get-PopSettings { param($Server) $script:Scenario.pop }
 function Get-ReceiveConnector { $script:Scenario.receiveConnectors }
 function Get-SendConnector { Stop-Scenario 'Get-SendConnector'; $script:Scenario.sendConnectors }
+# The databases of the organisation. It takes no parameter that the helper does not use: -Status (the state of each database, asked of each server) is refused.
+if ($script:Scenario.absent -notcontains 'Get-MailboxDatabase') { function Get-MailboxDatabase { [CmdletBinding()] param() Stop-Scenario 'Get-MailboxDatabase'; $script:Scenario.databases } }
 if ($script:Scenario.absent -notcontains 'Get-TransportRule') { function Get-TransportRule { Stop-Scenario 'Get-TransportRule'; $script:Scenario.transportRules } }
 if ($script:Scenario.absent -notcontains 'Get-EdgeSubscription') { function Get-EdgeSubscription { Stop-Scenario 'Get-EdgeSubscription'; $script:Scenario.edgeSubscriptions } }
 

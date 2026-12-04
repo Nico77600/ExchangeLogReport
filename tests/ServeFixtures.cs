@@ -13,7 +13,7 @@ public static class ServeFixtures
             // source_fields is the schema-10 storage form of source_file.fields (compared through the logical value below), not a source table; the SMTP client
             // structures (schema 11, with smtp_transaction.client_id) are derived from the transactions, like the rollup, and so are the span-bound metadata rows and the mail flow per hour (schema 12).
             // access_client.auth_type and client_session.auth_modes are added by the authentication fold ('' and NULL on the rows it copies): left out like client_id.
-            c.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('message_rollup','message_rollup_dirty','message_rollup_value','source_fields','smtp_client_value','smtp_client','smtp_client_hour','smtp_client_pending','smtp_client_dirty','mail_flow_hour','mail_flow_dirty'" + Schema14Names + ") ORDER BY name;";
+            c.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('message_rollup','message_rollup_dirty','message_rollup_value','source_fields','smtp_client_value','smtp_client','smtp_client_hour','smtp_client_pending','smtp_client_dirty','mail_flow_hour','mail_flow_dirty'" + Schema14Names + Schema15Names + ") ORDER BY name;";
             using (var r = c.ExecuteReader()) while (r.Read()) tables.Add(r.GetString(0));
         }
         foreach (string table in tables)
@@ -144,9 +144,24 @@ public static class ServeFixtures
     // The tables, columns, triggers and metadata schema 14 adds to a schema-13 database (the derived and history tables are not source tables).
     const string Schema14Names = ",'smtp_connection_hour','smtp_tls_hour','smtp_tls_dirty','mail_stat_hour','mail_stat_dirty','mail_domain_hour','queue_metric','queue_stat_5m','queue_stat_hour','transport_episode','queue_nexthop_hour','discover_snapshot','discover_object','integrity_seal','integrity_range'";
 
-    // The schema-13 shape of a schema-14 database: none of the objects of schema 14; the rollup rows keep their values. A schema-13 file is left as is.
+    // The tables schema 15 adds to a schema-14 database (collected data, not source tables).
+    const string Schema15Names = ",'size_hour','database_size_day','perf_instance','perf_stat_hour','perf_stat_day','perf_detail_hour','perf_minute','access_hour','server_profile'";
+
+    // The schema-14 shape of a schema-15 database: none of the objects of schema 15 and no deferral count; the rollup rows keep their values. A schema-14 file is left as is.
+    static void DowngradeTo14(SqliteCommand c)
+    {
+        c.CommandText = "SELECT value FROM metadata WHERE key='schema_version';";
+        if (Convert.ToString(c.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != "15") return;
+        c.CommandText = "DROP TABLE size_hour; DROP TABLE database_size_day; DROP TABLE perf_instance; DROP TABLE perf_stat_hour; DROP TABLE perf_stat_day; DROP TABLE perf_detail_hour;" +
+            "DROP TABLE perf_minute; DROP TABLE access_hour; DROP TABLE server_profile; ALTER TABLE message_rollup DROP COLUMN defers;" +
+            "UPDATE metadata SET value='14' WHERE key='schema_version';";
+        c.ExecuteNonQuery();
+    }
+
+    // The schema-13 shape of a schema-15 database: none of the objects of schemas 14 and 15; the rollup rows keep their values. A schema-13 file is left as is.
     static void DowngradeTo13(SqliteCommand c)
     {
+        DowngradeTo14(c);
         c.CommandText = "SELECT value FROM metadata WHERE key='schema_version';";
         if (Convert.ToString(c.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != "14") return;
         c.CommandText = "DROP TRIGGER tr_message_rollup_stat_insert; DROP TRIGGER tr_message_rollup_stat_update; DROP TRIGGER tr_message_rollup_stat_delete;" +
@@ -172,7 +187,20 @@ public static class ServeFixtures
         c.ExecuteNonQuery();
     }
 
-    // Synthetic test fixtures only: the schema-13 shape of a schema-14 database (see DowngradeTo13).
+    // Synthetic test fixtures only: the schema-14 shape of a schema-15 database (see DowngradeTo14).
+    public static void ConvertToSchema14(object storeOrConnection)
+    {
+        var db = storeOrConnection as SqliteConnection ?? Connection(storeOrConnection);
+        using (var tx = db.BeginTransaction())
+        using (var c = db.CreateCommand())
+        {
+            c.Transaction = tx;
+            DowngradeTo14(c);
+            tx.Commit();
+        }
+    }
+
+    // Synthetic test fixtures only: the schema-13 shape of a schema-15 database (see DowngradeTo13).
     public static void ConvertToSchema13(object storeOrConnection)
     {
         var db = storeOrConnection as SqliteConnection ?? Connection(storeOrConnection);
@@ -450,6 +478,17 @@ ALTER TABLE client_session DROP COLUMN auth_modes;";
         Connection(store).BackupDatabase(to);
         to.CreateFunction<string, long?>("exl_msg_hash", MessageHash, isDeterministic: true);
         ConvertToSchema13(to);
+        return to;
+    }
+
+    /// <summary>A consistent copy of a store (SQLite backup) with the shape of schema 14, left open on the returned connection (exl_msg_hash registered). Synthetic test fixtures only.</summary>
+    public static SqliteConnection Schema14Copy(object store, string destination)
+    {
+        var to = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destination, Pooling = false }.ToString());
+        to.Open();
+        Connection(store).BackupDatabase(to);
+        to.CreateFunction<string, long?>("exl_msg_hash", MessageHash, isDeterministic: true);
+        ConvertToSchema14(to);
         return to;
     }
 

@@ -235,6 +235,20 @@ input.invalid { border-color:var(--cp-danger); background:var(--cp-danger-soft);
 #scan-stop, #scan-spellings { padding:3px 10px; font-size:12px; }
 .hero-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .hero-actions button { padding:5px 12px; font-size:12px; }
+/* The views: the tiles of the header are their doors, a row of buttons repeats them above the tabs, Back returns to where the reader came from. */
+.metrics.doors { grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); }
+button.tile { display:block; width:100%; min-width:0; padding:18px 20px; border-radius:16px; text-align:left; color:var(--cp-text); }
+button.tile:not(:disabled):hover { color:var(--cp-text); }
+button.tile.tile-primary, button.tile.tile-primary:not(:disabled):hover { color:var(--cp-accent-fg); }
+.tab-panel > section.block { padding:0; border:0; background:none; }
+.views { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 14px; }
+.views .vbtn { font-weight:600; padding:8px 14px; }
+.views .vbtn.active { background:var(--cp-accent); border-color:var(--cp-accent); color:var(--cp-accent-fg); }
+.views .vbtn.active:not(:disabled):hover { color:var(--cp-accent-fg); }
+.views .back { margin-left:auto; padding:6px 12px; font-size:12px; }
+.crumb { margin:0 0 10px; font-size:12px; color:var(--cp-text-muted); }
+.scope-bar .period-bar { margin:0; }
+.xchips { display:flex; flex-wrap:wrap; gap:8px; } .xchips:empty { display:none; }
 /* The mount points of the page modules: panels under the tiles, tabs that are panels, and the notice of a module that failed. */
 .top-panel summary { font-size:18px; font-weight:600; cursor:pointer; }
 .top-panel .panel-body { margin-top:12px; }
@@ -246,19 +260,20 @@ input.invalid { border-color:var(--cp-danger); background:var(--cp-danger-soft);
 <header><div class="hero-top"><div><span id="origin">Exchange Server SE / on-premises</span><h1 id="title">Exchange Server usage</h1>
 <p class="subtitle" id="subtitle"></p></div>
 <div class="period"><span class="label">Period</span><div id="range"></div><div class="hero-actions" id="header-actions" hidden></div></div></div>
-<div class="metrics">
-<article class="tile tile-primary"><span class="tile-label" id="metric-servers-label">Servers really used</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01"/></svg><strong id="metric-servers">0</strong><small id="metric-servers-note"></small></article>
-<article class="tile tile-tinted"><span class="tile-label" id="metric-users-label">Real users</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><strong id="metric-users">0</strong><small id="metric-users-note">System mailboxes and probes excluded</small></article>
-<article class="tile tile-tinted"><span class="tile-label" id="metric-requests-label">Client requests</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20V10m8 10V4m8 16V7"/></svg><strong id="metric-requests">0</strong><small id="metric-requests-note"></small></article>
-<article class="tile"><span class="tile-label" id="metric-messages-label">Messages</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 6 9 7 9-7"/></svg><strong id="metric-messages">0</strong><small id="metric-messages-note"></small></article>
-<article class="tile" id="metric-auth-tile" title="Share of the users with a recorded authentication type that used OAuth at least once in the period; the note counts the users still seen with a password (Basic) or Windows authentication."><span class="tile-label" id="metric-auth-label">Users on OAuth</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 2 2m-4 0 2 2"/></svg><strong id="metric-auth">...</strong><small id="metric-auth-note"></small></article>
+<div class="metrics" id="doors">
+<article class="tile tile-primary" id="metric-servers-tile"><span class="tile-label" id="metric-servers-label">Servers really used</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01"/></svg><strong id="metric-servers">0</strong><small id="metric-servers-note"></small></article>
+<article class="tile tile-tinted" id="metric-users-tile"><span class="tile-label" id="metric-users-label">Real users</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><strong id="metric-users">0</strong><small id="metric-users-note">System mailboxes and probes excluded</small></article>
+<article class="tile tile-tinted" id="metric-requests-tile"><span class="tile-label" id="metric-requests-label">Client requests</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20V10m8 10V4m8 16V7"/></svg><strong id="metric-requests">0</strong><small id="metric-requests-note"></small></article>
+<article class="tile" id="metric-messages-tile"><span class="tile-label" id="metric-messages-label">Messages</span><svg class="tile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 6 9 7 9-7"/></svg><strong id="metric-messages">0</strong><small id="metric-messages-note"></small></article>
 </div>
 </header>
+<section class="block day-bar scope-bar" id="scope-bar" role="group" aria-label="Scope" hidden><div class="day-row period-bar"><span class="label">Scope</span><label>From<input type="datetime-local" id="period-from"></label><label>To<input type="datetime-local" id="period-to"></label><button id="clear-period" type="button">Clear period</button><label>Server<select id="scope-server"></select></label><label id="scope-user-label">User<input type="search" id="scope-user" placeholder="contains"></label></div><p class="caption day-caption"><small id="period-note"></small> <span id="scope-note"></span></p></section>
 <div id="top-panels"></div>
 <section class="block" id="servers-block"><h2>Servers</h2><p class="caption" id="servers-caption">Real activity only: users and messages, without health mailboxes, monitoring probes and load balancer checks. Click a server for details.</p><div class="cards" id="cards"></div></section>
 <section class="block" id="activity-block"><h2>Activity by day</h2><div class="legend"><span id="legend-a"><i style="background:var(--cp-accent)"></i>Client requests</span><span id="legend-b"><i style="background:var(--cp-link)"></i>Messages</span></div><svg class="chart" id="chart" role="img" aria-label="Client requests and messages per day"></svg></section>
-<section class="block" id="data"><div class="progress" id="progress" hidden><span id="progress-text"></span><div class="track"><div class="fill" id="progress-fill"></div></div></div>
-<div class="period-bar"><label>From<input type="datetime-local" id="period-from"></label><label>To<input type="datetime-local" id="period-to"></label><button id="clear-period" type="button">Clear period</button><small id="period-note"></small></div>
+<section class="block" id="data"><nav class="views" id="views" aria-label="Views" hidden></nav><p class="crumb" id="crumb" hidden></p>
+<div class="progress" id="progress" hidden><span id="progress-text"></span><div class="track"><div class="fill" id="progress-fill"></div></div></div>
+
 <nav class="tabs" id="tabs" role="tablist"></nav>
 <p class="caption" id="tab-caption"></p>
 <div class="notice" id="tab-notice" hidden></div>
@@ -266,6 +281,7 @@ input.invalid { border-color:var(--cp-danger); background:var(--cp-danger-soft);
 <div class="filters" id="filters"></div>
 <div class="controls"><button id="clear-filters" type="button">Clear filters</button><button id="export" type="button" class="primary-button">Export view to CSV</button>
 <span id="result-state" class="muted" role="status" aria-live="polite"></span></div>
+<div class="xchips" id="xchips" role="group" aria-label="Filters set by a link"></div>
 <div class="grid" role="table"><div class="grid-inner"><div class="grid-head" role="row" id="grid-head"></div><div class="grid-filter" id="grid-filter"></div>
 <div id="viewport"><div id="spacer"></div></div></div>
 <p id="empty" hidden>No rows match the current filters.</p></div></section>

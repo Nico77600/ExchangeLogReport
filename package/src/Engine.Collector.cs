@@ -475,8 +475,13 @@ namespace ExchangeLogReport
             public readonly CountMemo Counts = new CountMemo();   // the entries of the last record counted in the four dictionaries above
             public Dictionary<string, string> HookFailures;       // the observers that threw while this file was read, by name: the first failure of each (HookFailed)
             public SmtpConnectionStats Connections;               // the sessions of the SMTP file counted per hour (null: not counted)
+            public SmtpCounting Counting;                         // the lines, kept lines and noise lines of the SMTP file, counted once whatever the number of reads (null: not an SMTP file)
             public int CustomDataIndex = -1;                      // column of custom-data in the tracking file (-1: not read)
             public long ConnectionsCountedTo, ConnectionsCountedToMs;   // a file read again from its start (it shrank or was replaced): the sessions that start before this offset and no later than this time were counted by the earlier read
+            public HashSet<string> Straddle;                      // SMTP file: the ids of the sessions that the earlier read counted whole and whose last lines are read again by this one (SmtpStraddle)
+            public List<StraddleSession> StraddleCandidates;      // SMTP file: the sessions this read counted that end after a session started later than them is open
+            public string[] StraddleOut;                          // SMTP file: the ids that the next read needs (null: none)
+            public int StraddleDropped;                           // SMTP file: the sessions that were not remembered because SmtpStraddleCap was reached
 
             /// <summary>
             /// The two lists that grow with a large file are sized from the bytes to read, so that they are not copied into a new large array at every
@@ -555,7 +560,31 @@ namespace ExchangeLogReport
         {
             public string Day, Server, User, Protocol, Mailbox, ClientIp, UserAgent;
             public long Requests, Successes, ClientErrors, ServerErrors, BytesIn, BytesOut, TotalMs, MaxMs, LastSuccessMs, LastFailureMs, Slow;
-            public long FirstMs = long.MaxValue, LastMs, ClientMs;
+            public long FirstMs = long.MaxValue, LastMs, ClientMs, MailboxMs;
+
+            // The address and the client of a day are those of its latest front-end request that has one, the mailbox those of its latest request that has one:
+            // at the same time the smaller ordinal text (the address and the client as a pair, a missing one last), whatever the order the files are applied.
+            public void NoteClient(long t, string ip, string agent)
+            {
+                if (ip == null && agent == null) return;
+                if (t > ClientMs || (t == ClientMs && (ClientIp == null && UserAgent == null || PairBefore(ip, agent, ClientIp, UserAgent)))) { ClientMs = t; ClientIp = ip; UserAgent = agent; }
+            }
+
+            public void NoteMailbox(long t, string mailbox)
+            {
+                if (mailbox != null && (t > MailboxMs || (t == MailboxMs && (Mailbox == null || string.CompareOrdinal(mailbox, Mailbox) < 0)))) { MailboxMs = t; Mailbox = mailbox; }
+            }
+
+            static int TextOrder(string a, string b)
+            {
+                return ReferenceEquals(a, b) ? 0 : a == null ? 1 : b == null ? -1 : string.CompareOrdinal(a, b);
+            }
+
+            static bool PairBefore(string ip, string agent, string heldIp, string heldAgent)
+            {
+                int c = TextOrder(ip, heldIp);
+                return c != 0 ? c < 0 : TextOrder(agent, heldAgent) < 0;
+            }
 
             public void Merge(UsageAcc o)
             {
@@ -563,8 +592,8 @@ namespace ExchangeLogReport
                 BytesIn += o.BytesIn; BytesOut += o.BytesOut; TotalMs += o.TotalMs; MaxMs = Math.Max(MaxMs, o.MaxMs);
                 LastSuccessMs = Math.Max(LastSuccessMs, o.LastSuccessMs); LastFailureMs = Math.Max(LastFailureMs, o.LastFailureMs);
                 FirstMs = Math.Min(FirstMs, o.FirstMs); LastMs = Math.Max(LastMs, o.LastMs);
-                if (o.ClientMs > 0 && o.ClientMs >= ClientMs) { ClientMs = o.ClientMs; ClientIp = o.ClientIp; UserAgent = o.UserAgent; }
-                if (o.Mailbox != null) Mailbox = o.Mailbox;
+                NoteClient(o.ClientMs, o.ClientIp, o.UserAgent);
+                NoteMailbox(o.MailboxMs, o.Mailbox);
             }
         }
 
@@ -945,8 +974,8 @@ namespace ExchangeLogReport
             if (r.TimeMs < u.FirstMs) u.FirstMs = r.TimeMs;
             if (r.TimeMs >= u.LastMs) u.LastMs = r.TimeMs;
             // Address and client of the latest front-end request (back-end lines have no client address of their own).
-            if (!r.FromBackEnd && r.TimeMs >= u.ClientMs) { u.ClientMs = r.TimeMs; u.ClientIp = r.ClientIp; u.UserAgent = r.Agent; }
-            if (r.Mailbox != null) u.Mailbox = r.Mailbox;
+            if (!r.FromBackEnd) u.NoteClient(r.TimeMs, r.ClientIp, r.Agent);
+            if (r.Mailbox != null) u.NoteMailbox(r.TimeMs, r.Mailbox);
 
             string action = r.Action ?? "?";
             ActionAcc a;
@@ -1248,6 +1277,7 @@ namespace ExchangeLogReport
                 w.Set(0, u.Day); w.Set(1, u.Server); w.Set(2, u.User); w.Set(3, u.Protocol ?? "Other"); w.Set(4, u.Mailbox); w.Set(5, u.Requests); w.Set(6, u.Successes);
                 w.Set(7, u.ClientErrors); w.Set(8, u.ServerErrors); w.Set(9, u.BytesIn); w.Set(10, u.BytesOut); w.Set(11, u.TotalMs); w.Set(12, u.MaxMs);
                 w.Set(13, u.FirstMs); w.Set(14, u.LastMs); w.Set(15, u.LastSuccessMs); w.Set(16, u.LastFailureMs); w.Set(17, u.ClientIp); w.Set(18, u.UserAgent); w.Set(19, u.Slow);
+                w.Set(20, u.ClientIp != null || u.UserAgent != null ? (object)u.ClientMs : null); w.Set(21, u.Mailbox != null ? (object)u.MailboxMs : null);
                 w.Run();
             }
             _batch.Usage.Clear();
@@ -1300,6 +1330,92 @@ namespace ExchangeLogReport
             public bool Opened;                           // the session was opened ('+') in this file: only those are counted
             public string TlsDetail;                      // cipher, key exchange and hash of the latest negotiation (OnSmtpTlsLine)
             public LinkedListNode<SmtpSession> OpenNode;  // place among the sessions still open (SmtpConnectionStats)
+            public SmtpSession OpenPrev, OpenNext;        // place among the sessions not ended yet (SmtpCounting)
+            public bool Unended;
+            public long LinesBefore;                      // the lines counted before the first line of the session
+            public long LastOffset;                       // offset of the start of the last line of the session read so far
+            public bool Counted;                          // the last lines of a session that an earlier read counted whole: nothing of it is counted again
+        }
+
+        /// <summary>A session that was counted whole by this read (or by an earlier one, Carried) and may have lines after the position the next read starts at.</summary>
+        internal struct StraddleSession { public string Id; public long Start, Last; public bool Carried; }
+
+        /// <summary>The most sessions of a file remembered for the next read (SmtpStraddle); more are read as before, and counted by a diagnostic.</summary>
+        const int SmtpStraddleCap = 1024;
+
+        /// <summary>
+        /// The lines of an SMTP file are counted when the read position leaves them behind. A read that ends while sessions are open stops the position
+        /// at the first of them, and the next read starts there: what starts before that position is counted by this read, what starts at or after it by the
+        /// next one. A count that starts after a session that is not ended yet waits for the end of the file.
+        /// </summary>
+        sealed class SmtpCounting
+        {
+            public struct Waiting { public long Start, Lines; public string Reason; }   // Reason null: kept lines
+
+            public SmtpSession First, Last;
+            public readonly List<Waiting> Pending = new List<Waiting>();
+
+            public void Add(SmtpSession s)
+            {
+                s.OpenPrev = Last; s.OpenNext = null; s.Unended = true;
+                if (Last != null) Last.OpenNext = s; else First = s;
+                Last = s;
+            }
+
+            public void Remove(SmtpSession s)
+            {
+                if (!s.Unended) return;
+                s.Unended = false;
+                if (s.OpenPrev != null) s.OpenPrev.OpenNext = s.OpenNext; else First = s.OpenNext;
+                if (s.OpenNext != null) s.OpenNext.OpenPrev = s.OpenPrev; else Last = s.OpenPrev;
+                s.OpenPrev = s.OpenNext = null;
+            }
+        }
+
+        /// <summary>Counts lines (noise of a reason, or kept lines for a null reason) that start at an offset of the file: now, or at the end of the read when a session that started earlier is not ended.</summary>
+        static void CountLines(ParseContext c, long start, string reason, long lines)
+        {
+            var k = c.Counting;
+            if (k.First != null && k.First.StartOffset < start) k.Pending.Add(new SmtpCounting.Waiting { Start = start, Reason = reason, Lines = lines });
+            else if (reason == null) c.Result.Kept += lines;
+            else Noise(c, reason, lines);
+        }
+
+        /// <summary>
+        /// A session that ends while a session started after it is still open may have lines after the position that the next read starts at (the first session still open at the
+        /// end of this read). This read counts the session whole; the next read finds its last lines there, as a session of their own: the ids are kept per file (SmtpStraddle)
+        /// so that those lines are not counted a second time.
+        /// </summary>
+        static void NoteStraddle(ParseContext c, SmtpSession s)
+        {
+            var open = c.Counting;
+            // Nothing straddles a position unless a session that is still open started no later than the last line of this one, and a session counted by this read
+            // starts before it. The last lines of a session that an earlier read counted are at the position of this read, or after it: they stay with it.
+            if (open.First == null || s.LastOffset < open.First.StartOffset) return;
+            if (!s.Counted && open.Last.StartOffset <= s.StartOffset) return;
+            var list = c.StraddleCandidates;
+            if (list == null) { list = new List<StraddleSession>(); c.StraddleCandidates = list; }
+            if (list.Count >= 32 && open.First != null) { long from = open.First.StartOffset; list.RemoveAll(x => x.Last < from); }
+            if (list.Count >= SmtpStraddleCap) { c.StraddleDropped++; return; }
+            list.Add(new StraddleSession { Id = s.Id, Start = s.StartOffset, Last = s.LastOffset, Carried = s.Counted });
+        }
+
+        /// <summary>The ids that the next read needs: the sessions counted by this read that start before its end position and have a line at or after it, and those that an earlier read counted whose last lines are still at or after it.</summary>
+        static void SetStraddle(ParseContext c, long position)
+        {
+            var list = c.StraddleCandidates;
+            if (list == null) return;
+            var ids = new List<string>();
+            foreach (var x in list) if ((x.Carried || x.Start < position) && x.Last >= position && !ids.Contains(x.Id)) ids.Add(x.Id);
+            if (ids.Count > 0) c.StraddleOut = ids.ToArray();
+        }
+
+        /// <summary>The counts of a session, unless an earlier read of the file (read again from its start) counted it.</summary>
+        static void CountSession(ParseContext c, SmtpSession s, string reason, long lines)
+        {
+            if (s.Counted) return;
+            if (s.StartOffset < c.ConnectionsCountedTo && s.StartMs <= c.ConnectionsCountedToMs) return;
+            CountLines(c, s.StartOffset, reason, lines);
         }
 
         SmtpSession StartSmtpSession(ParseContext c, string direction, bool receive, string sid, long t, long start)
@@ -1309,6 +1425,7 @@ namespace ExchangeLogReport
             s.Head = new AuthFragment { Server = c.Server, Direction = direction, Role = c.Role ?? "", SessionId = sid, SourceKey = Store.FileKey(c.Server, c.Path), FirstOffset = start, FirstMs = t };
             s.Tracker = new SmtpAuthTracker(receive, s.Head, c.Spool, s.Spooled);
             if (c.Connections != null) c.Connections.Started(s);
+            c.Counting.Add(s);
             return s;
         }
 
@@ -1330,6 +1447,7 @@ namespace ExchangeLogReport
                 iRemote = m.Index("remote-endpoint"); iEvt = m.Index("event"); iData = m.Index("data"); iCtx = m.Index("context"); iSeq = m.Index("sequence-number");
             };
             if (c.Map.Load(c.Fields)) bind();
+            c.Counting = new SmtpCounting();
             bool receive = direction == "Receive";
             bool active = _o.NowMs - c.LastWriteMs < _o.SmtpIdleMs;
             if (_o.SmtpConnectionCounts) c.Connections = new SmtpConnectionStats(active, c.ConnectionsCountedTo, c.ConnectionsCountedToMs);
@@ -1338,18 +1456,21 @@ namespace ExchangeLogReport
                 long start = lineStart;
                 lineStart = line.NextOffset;
                 offset = line.NextOffset;
-                c.Result.Lines++;
-                if (line.Length == 0) { Noise(c, line.Oversized ? LogLine.TooLong : "Empty line", 1); continue; }
+                // A file read again from its start counts again neither the lines of the earlier read nor the lines it logged no later than its latest time.
+                bool counted = start >= c.ConnectionsCountedTo;
+                if (counted) c.Result.Lines++;
+                if (line.Length == 0) { if (counted) CountLines(c, start, line.Oversized ? LogLine.TooLong : "Empty line", 1); continue; }
                 if (line.First == '#')
                 {
                     if (line.StartsWith("#Fields:")) { string text = line.Text(); c.Map.Load(text); c.Fields = text; bind(); }
-                    Noise(c, "Header", 1);
+                    if (counted) CountLines(c, start, "Header", 1);
                     continue;
                 }
-                if (iSess < 0 || iEvt < 0) { Noise(c, "No #Fields header", 1); continue; }
+                if (iSess < 0 || iEvt < 0) { if (counted) CountLines(c, start, "No #Fields header", 1); continue; }
                 c.Split.Split(line, ',');
                 long t;
-                if (!c.Split.TryTime(iTime, out t)) { Noise(c, "Unreadable line", 1); continue; }
+                if (!c.Split.TryTime(iTime, out t)) { if (counted) CountLines(c, start, "Unreadable line", 1); continue; }
+                if (!counted && t > c.ConnectionsCountedToMs) { counted = true; c.Result.Lines++; }
                 Seen(c, t);
                 if (t > fileLastMs) fileLastMs = t;
                 string sid = c.Split.Get(iSess) ?? "";
@@ -1361,17 +1482,23 @@ namespace ExchangeLogReport
                 if (evt == "+")
                 {
                     if (sessions.TryGetValue(sid, out s)) EmitSession(c, s, direction);
+                    if (c.Straddle != null) c.Straddle.Remove(sid);
                     s = StartSmtpSession(c, direction, receive, sid, t, start);
                     s.Opened = true;
+                    s.LinesBefore = c.Result.Lines - (counted ? 1 : 0);
                     sessions[sid] = s;
                 }
                 else if (!sessions.TryGetValue(sid, out s))
                 {
                     s = StartSmtpSession(c, direction, receive, sid, t, start);
+                    s.LinesBefore = c.Result.Lines - (counted ? 1 : 0);
+                    // The last lines of a session that the read before this one counted whole.
+                    s.Counted = c.Straddle != null && c.Straddle.Contains(sid);
                     sessions[sid] = s;
                 }
                 s.Lines++;
                 s.LastMs = t;
+                s.LastOffset = start;
                 if (s.Connector == null) { s.Connector = c.Split.Get(iConn); s.Head.Connector = s.Connector; }
                 if (s.Local == null) { s.Local = c.Split.Get(iLocal); s.Head.LocalEp = s.Local; }
                 if (s.Remote == null) { s.Remote = c.Split.Get(iRemote); s.Head.RemoteEp = s.Remote; }
@@ -1485,11 +1612,19 @@ namespace ExchangeLogReport
                 if (evt == "-") { EmitSession(c, s, direction); sessions.Remove(sid); }
             }
             long safe = offset;
+            SmtpSession holding = null;
+            List<SmtpSession> idle = null;
             foreach (var s in sessions.Values)
             {
-                if (active && fileLastMs - s.LastMs < _o.SmtpIdleMs) safe = Math.Min(safe, s.StartOffset);
-                else EmitSession(c, s, direction);
+                if (active && fileLastMs - s.LastMs < _o.SmtpIdleMs) { if (s.StartOffset < safe) { safe = s.StartOffset; holding = s; } }
+                else { if (idle == null) idle = new List<SmtpSession>(); idle.Add(s); }
             }
+            if (idle != null) foreach (var s in idle) EmitSession(c, s, direction);
+            // The next read starts at the position: it counts what starts there or later; this one counts what starts before.
+            foreach (var w in c.Counting.Pending)
+                if (w.Start < safe) { if (w.Reason == null) c.Result.Kept += w.Lines; else Noise(c, w.Reason, w.Lines); }
+            c.Counting.Pending.Clear();
+            if (holding != null) { c.Result.Lines = holding.LinesBefore; SetStraddle(c, safe); }
             if (c.Connections != null) c.Connections.Finish(safe);
             return safe;
         }
@@ -1599,6 +1734,8 @@ namespace ExchangeLogReport
         /// <summary>One smtp_transaction row per mail transaction of the session (columns of Writer.InsertSmtp).</summary>
         void EmitSession(ParseContext c, SmtpSession s, string direction)
         {
+            c.Counting.Remove(s);
+            NoteStraddle(c, s);
             FinishTxn(c, s, direction);
             // The opening and the closing are final: the transcripts of the kept transactions are packed now (parse thread), the apply thread only binds them.
             if (s.SpooledTxns > 0)
@@ -1630,18 +1767,17 @@ namespace ExchangeLogReport
             NotifySessionEnd(c, s, direction, s.Txns == 0 ? (s.Proxied ? SessionProxied : SessionWithoutMail) : s.KeptTxns == 0 ? SessionProbeOrSystem : s.MailTxns > 0 ? SessionWithMail : SessionWithoutMail);
             if (s.Txns == 0)
             {
-                if (s.Proxied) { Noise(c, "Client submission proxied to a mailbox server (recorded there)", s.Lines); return; }
+                if (s.Proxied) { CountSession(c, s, "Client submission proxied to a mailbox server (recorded there)", s.Lines); return; }
                 string ip = s.Remote ?? "";
                 int colon = ip.LastIndexOf(':');
                 if (colon > 0) ip = ip.Substring(0, colon);
                 long known;
                 string reason = "Connection without message (" + ip + ")";
                 if (!c.Result.NoiseReasons.TryGetValue(reason, out known) && c.Result.NoiseReasons.Count > 40) reason = "Connection without message (other addresses)";
-                Noise(c, reason, s.Lines);
+                CountSession(c, s, reason, s.Lines);
                 return;
             }
-            if (s.KeptTxns > 0) c.Result.Kept += s.Lines;
-            else Noise(c, "Probe or system message (SMTP)", s.Lines);
+            CountSession(c, s, s.KeptTxns > 0 ? null : "Probe or system message (SMTP)", s.Lines);
         }
 
         /// <summary>The transcript lines as text, at most what the cap of the stored transcript needs (12000 characters and one more).</summary>

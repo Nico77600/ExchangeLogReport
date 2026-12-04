@@ -102,11 +102,11 @@ namespace ExchangeLogReport
             set("clients", new[] { "Protocol", "Client", "Device type", "Requests", "Failures", "Active days", "First seen", "Last seen", "Authentication", "Identified by" });
             set("operations", new[] { "Protocol", "Operation", "Requests", "Share of protocol (%)", "Failures", "Failure rate (%)", "Slow", "Average (ms)", "Max (ms)" });
             set("authentication", new[] { "Protocol", "Authentication", "OAuth possible", "Users", "Clients", "Devices", "Requests", "Failed requests", "Active days", "First seen", "Last seen" });
-            set("smtpclients", new[] { "Transactions", "Accepted", "Rejected", "Deferred", "Not completed", "Recipients", "TLS", "Authentication", "First seen", "Last seen", "Authentication mechanism", "Authentication result", "Last AUTH attempt", "Transactions without authenticated user" });
-            set("smtpdestinations", new[] { "Transactions", "Sent", "Deferred", "Failed", "Not completed", "Recipients", "TLS", "First seen", "Last seen" });
+            set("smtpclients", new[] { "Transactions", "Accepted", "Rejected", "Deferred", "Not completed", "Recipients", "TLS", "Authentication", "First seen", "Last seen", "Authentication mechanism", "Authentication result", "Last AUTH attempt", "Transactions without authenticated user", "Side" });
+            set("smtpdestinations", new[] { "Transactions", "Sent", "Deferred", "Failed", "Not completed", "Recipients", "TLS", "First seen", "Last seen", "Side" });
             set("sessions", new[] { "Start", "End", "Duration", "Outcome", "Protocol", "Client", "Requests", "Failures", "Slow", "Average (ms)", "Max (ms)", "Operations", "Software", "Client mode", "Connections", "Session ID", "Authentication" });
             set("issues", new[] { "Time", "Source", "Protocol", "Client", "Method", "Action", "Status", "Sub-status", "Win32 status", "Back-end status", "Error code", "Authentication", "Duration (ms)", "Outcome", "Resolution", "Recovered after" });
-            set("messages", new[] { "First event", "Last event", "Duration", "Status", "Recipient count", "Delivered", "Failed", "Size (KB)", "Direction", "Events", "SMTP sessions", "Family", "Result code", "Sendings", "Marks", "Status (3.1)" });
+            set("messages", new[] { "First event", "Last event", "Duration", "Status", "Recipient count", "Delivered", "Failed", "Size (KB)", "Direction", "Events", "SMTP sessions", "Family", "Result code", "Sendings", "Marks", "Status (3.1)", "Deferrals" });
             set("smtp", new[] { "Time", "End", "Direction", "Role", "TLS", "Authentication", "Recipient count", "Status", "Authentication mechanism", "Authentication result", "Last AUTH attempt" });
             set("mailstatshourly", new[] { "Hour", "Messages", "SMTP received", "SMTP sent", "Refused", "Deferred", "Connections" });
             set("mailstatsconnectors", new[] { "Direction", "Transactions", "Sessions with mail", "Connections", "Refused", "Deferred", "TLS (%)", "Signed in (%)" });
@@ -125,17 +125,21 @@ namespace ExchangeLogReport
             set(Field.Vocabulary, new[] {
                 "mailStatistics/notes[]", "mailStatistics/selection/direction", "mailStatistics/hourly/unit", "mailStatistics/hourly/zone",
                 "mailStatistics/connectors[]/direction", "mailStatistics/tls[]/direction", "mailStatistics/tls[]/version", "mailStatistics/tls[]/cipher", "mailStatistics/relays[]/tls",
-                "mailStatistics/refusals[]/code", "mailStatistics/refusals[]/enhanced", "mailStatistics/refusals[]/meaning", "mailStatistics/refusals[]/kind",
+                "mailStatistics/refusals[]/code", "mailStatistics/refusals[]/enhanced", "mailStatistics/refusals[]/meaning", "mailStatistics/refusals[]/kind", "mailStatistics/refusals[]/by", "mailStatistics/refusals[]/direction",
+                "mailStatistics/hosts[]/tls", "mailStatistics/hosts[]/side", "mailStatistics/destinations[]/tls", "mailStatistics/destinations[]/side",
                 "queues/servers[]/episodes[]/kind",
                 "onboarding/firstDay", "onboarding/lastDay", "onboarding/options/howToRead", "onboarding/coverage[]/family", "onboarding/firstLine/family", "onboarding/lastLine/family",
-                "onboarding/since[]/id", "onboarding/summary[]/id", "onboarding/summary[]/links[]/tab", "onboarding/longRunningPatterns[]",
+                "onboarding/since[]/id", "onboarding/longRunningPatterns[]",
                 "health/checkedUtc", "health/tasks[]/lastRunUtc", "health/tasks[]/nextRunUtc", "health/tasks[]/lastResultHex", "health/tasks[]/state", "health/tasks[]/case",
                 "health/discover/lastUtc", "health/discover/messages[]/case" });
-            set(Field.Sentence, new[] { "onboarding/summary[]/text", "onboarding/summary[]/links[]/text", "onboarding/summary[]/links[]/filter", "onboarding/caution" });
-            set(Field.Host, new[] { "mailStatistics/selection/servers[]", "mailStatistics/connectors[]/server", "mailStatistics/relays[]/helo", "queues/servers[]/server", "queues/indicators[][]", "queues/nextHops[]/server",
+            set(Field.Vocabulary, ClientAccessFigures.ExtVocabulary);
+            set(Field.Vocabulary, SummaryFigures.ExtVocabulary);
+            set(Field.Sentence, SummaryFigures.ExtSentences);
+            set(Field.Host, SummaryFigures.ExtHosts);
+            set(Field.Host, new[] { "mailStatistics/selection/servers[]", "mailStatistics/connectors[]/server", "mailStatistics/relays[]/helo", "mailStatistics/hosts[]/helo", "queues/servers[]/server", "queues/indicators[][]", "queues/nextHops[]/server",
                 "onboarding/coverage[]/server", "onboarding/firstLine/server", "onboarding/lastLine/server" });
-            set(Field.Ip, new[] { "mailStatistics/relays[]/host" });
-            set(Field.Connector, new[] { "mailStatistics/connectors[]/connector", "mailStatistics/relays[]/connector" });
+            set(Field.Ip, new[] { "mailStatistics/relays[]/host", "mailStatistics/hosts[]/host", "mailStatistics/destinations[]/host" });
+            set(Field.Connector, new[] { "mailStatistics/connectors[]/connector", "mailStatistics/relays[]/connector", "mailStatistics/destinations[]/connector" });
             set(Field.Address, new[] { "mailStatistics/addresses/sender[]/address", "mailStatistics/addresses/recipient[]/address" });
             set(Field.Domain, new[] { "mailStatistics/domains/sender[]/domain", "mailStatistics/domains/recipient[]/domain" });
             set(Field.NextHop, new[] { "queues/nextHops[]/nextHop" });
@@ -143,6 +147,25 @@ namespace ExchangeLogReport
             set(Field.TaskName, new[] { "health/tasks[]/name" });
             set(Field.Text, new[] { "health/tasks[]/advice", "health/tasks[]/text", "health/discover/messages[]/text" });
             set(Field.ObjectName, new[] { "health/discover/unknown[]" });
+            set(Field.Host, new[] { "views/client/notCollected[]", "views/usage/servers[]/server", "views/mail/servers[]/server", "views/mail/tiles/highestQueue/server", "views/mail/tiles/deferred/server", "views/mail/tiles/backPressure/server" });
+            set(Field.Vocabulary, new[] { "views/mail/tiles/backPressure/source", "views/mail/tiles/backPressure/serverSource", "views/mail/servers[]/functions", "views/usage/servers[]/functions", "queues/servers[]/functions", "onboarding/coverage[]/functions" });
+            set(Field.Vocabulary, new[] { "views/trends/from", "views/trends/to", "views/trends/weeks[]/start", "views/trends/weeks[]/end", "views/trends/weeks[]/iso",
+                "views/trends/coverage/usage/from", "views/trends/coverage/usage/to", "views/trends/coverage/client/from", "views/trends/coverage/client/to",
+                "views/trends/coverage/mail/from", "views/trends/coverage/mail/to", "views/trends/coverage/mailReason" });
+            set(Field.Host, new[] { "views/trends/servers[]/name" });
+            set(Field.Host, new[] { "views/queueDatabase/servers[]/server", "views/databases/databases[]/server" });
+            set(Field.ObjectName, new[] { "views/databases/databases[]/database" });
+            set(Field.Vocabulary, new[] { "views/databases/databases[]/projection" });
+            set(Field.Host, new[] { "views/health/servers[]/server", "views/health/tiles/within/over[]", "views/health/tiles/mapi/server", "views/health/tiles/ldap/server",
+                "views/health/tiles/slowestDatabase/server", "views/health/tiles/leastFree/server", "views/health/tiles/processor/server", "views/health/tiles/memory/server",
+                "views/health/tiles/diskWrites/server", "views/health/tiles/queueVolume/server", "views/healthHours/servers[]/server", "views/healthHours/incidents[]/server",
+                "views/healthCounters/servers[]/server", "views/databases/latency/servers[]", "views/databases/latency/databases[]/server" });
+            set(Field.ObjectName, new[] { "views/health/tiles/slowestDatabase/database", "views/health/tiles/leastFree/database", "views/healthHours/incidents[]/minutes[]/instance",
+                "views/databases/latency/databases[]/database" });
+            set(Field.Vocabulary, new[] { "views/health/servers[]/gap", "views/health/servers[]/recognised", "views/health/tiles/leastFree/projection", "views/healthHours/servers[]/levels", "views/health/catalogue[]/object",
+                "views/health/catalogue[]/name", "views/health/catalogue[]/family", "views/health/catalogue[]/unit", "views/health/catalogue[]/direction", "views/health/catalogue[]/basis", "views/healthCounters/servers[]/gap",
+                "views/healthCounters/servers[]/rows[]/state", "views/mail/servers[]/pressureSource", "views/health/servers[]/role", "views/healthHours/servers[]/role",
+                "views/healthCounters/servers[]/role", "queues/servers[]/pressure/noValue[]/process", "views/mail/servers[]/pressureNoValue[]" });
             return t;
         }
 
@@ -410,6 +433,8 @@ namespace ExchangeLogReport
                 if (any && !string.Equals(rowSide, current, StringComparison.Ordinal)) yield return flush();
                 current = rowSide;
                 if (string.Equals(row[own] as string, "yes", StringComparison.OrdinalIgnoreCase)) { yield return row; continue; }
+                string folded = (row[domain] as string ?? "").Trim().ToLowerInvariant();
+                if (folded.Length > 0 && _domainsSeen.Add(folded)) AddSensitive(folded);
                 any = true;
                 m += AsLong(row[messages]); v += AsLong(row[volume]); r += AsLong(row[refused]); s += AsDouble(row[share]);
             }
@@ -580,6 +605,7 @@ namespace ExchangeLogReport
         // An own domain is kept; an external one is grouped, pseudonymised or kept. The domain is in lower case.
         string DomainOf(string domain)
         {
+            if (_externalDomains == "Group" && string.Equals(domain, ExternalLabel, StringComparison.OrdinalIgnoreCase)) return ExternalLabel;
             if (_rules.IsAcceptedDomain(domain) || _externalDomains == "Keep") return domain;
             if (_domainsSeen.Add(domain)) AddSensitive(domain);
             if (_externalDomains == "Group") return ExternalLabel;
@@ -794,7 +820,7 @@ namespace ExchangeLogReport
             return Fold(array);
         }
 
-        static IEnumerable<JsonNode> Fold(JsonArray array)
+        IEnumerable<JsonNode> Fold(JsonArray array)
         {
             long messages = 0, bytes = 0, refused = 0; double share = 0; bool any = false;
             foreach (var item in array)
@@ -802,6 +828,8 @@ namespace ExchangeLogReport
                 var o = item as JsonObject;
                 if (o == null || o["own"] == null || o["messages"] == null) throw new InvalidOperationException("The anonymised export stopped: the domains of the mail statistics are not in the shape it knows. No report was written.");
                 if (o["own"].GetValue<bool>()) { yield return item.DeepClone(); continue; }
+                string folded = o["domain"] == null ? "" : o["domain"].ToString().Trim().ToLowerInvariant();
+                if (folded.Length > 0 && _domainsSeen.Add(folded)) AddSensitive(folded);
                 any = true;
                 messages += o["messages"].GetValue<long>();
                 bytes += o["bytes"] == null ? 0 : o["bytes"].GetValue<long>();

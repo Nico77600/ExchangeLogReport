@@ -60,14 +60,18 @@ BeforeAll {
         [IO.File]::WriteAllText((Join-Path $script:Templates "Report.module.$($pair[0]).js"), ($pair[1] -replace "`r?`n", "`r`n"), [Text.UTF8Encoding]::new($false))
     }
 
-    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') | ConvertFrom-Json
+    # The synthetic logs span two days up to a fixed hour of the UTC day, not up to the hour of the run.
+    . (Join-Path $PSScriptRoot 'support\DemoEnd.ps1')
+    $end = Get-DemoEnd
+    $endMs = [DateTimeOffset]::new($end, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') -End $end | ConvertFrom-Json
     $script:Database = $demo.Database
     $script:Settings = Import-ExlConfiguration -Path $demo.Config -Root $script:Root
-    $script:Days = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow, $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
+    $script:Days = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::new($end, [TimeSpan]::Zero), $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
 
     # The static report of the same store, from the copied template.
     $q = [ExchangeLogReport.ReportRequest]::new()
-    $q.EndMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 86400000; $q.StartMs = $q.EndMs - 5 * 86400000
+    $q.EndMs = $endMs + 3600000; $q.StartMs = $q.EndMs - 5 * 86400000
     $q.Detailed = $true; $q.WriteHtml = $true; $q.WriteCsv = $false; $q.MemoryBudgetMB = 64; $q.Parallelism = 1; $q.HtmlLayout = 'SingleFile'
     $q.ConfiguredServers = [string[]]@($script:Settings.Servers.Name); $q.Zone = $script:Settings.Zone; $q.TimeZoneName = $script:Settings.Report.TimeZone
     $q.TemplatePath = Join-Path $script:Templates 'Report.template.html'
@@ -137,6 +141,10 @@ AfterAll {
 Describe 'The page modules in a static report' -Tag 'Browser' -Skip:$script:NoEdge {
     BeforeAll {
         Open-Fresh $script:ReportUrl
+        # The page opens on the overview of Mail flow, which is not a table: the first table is opened once its rows are in.
+        $messages = '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild && b.firstChild.textContent === "Messages")'
+        Wait-ExlJs $script:Edge "window.__test && !!($messages) && !($messages).disabled" 120 | Should -BeTrue
+        Invoke-ExlJs $script:Edge "($messages).click(), true" | Out-Null
         $script:Loaded = Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0 && window.__test' 120
     }
 
@@ -199,13 +207,13 @@ Describe 'The page modules in a static report' -Tag 'Browser' -Skip:$script:NoEd
         $state.filters | Should -BeTrue
         $state.caption | Should -BeExactly 'Probe caption.'
         $state.active | Should -BeExactly 'Probe tab'
-        $state.hash | Should -Be '#tab=probe-tab'
+        $state.hash | Should -Be '#view=client&tab=probe-tab'
         $state.calls | Should -Be 1
-        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users").click(), true' | Out-Null
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users and devices").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.getElementById("tab-panel-probe-tab").hidden && !document.querySelector(".grid").hidden && document.querySelectorAll("#viewport .grid-row").length > 0' 30 | Should -BeTrue
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.textContent === "Probe tab").click(), true' | Out-Null
         (Invoke-ExlJs $script:Edge 'window.__test.calls.tab') | Should -Be 1
-        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users").click(), true' | Out-Null
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users and devices").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.getElementById("tab-panel-probe-tab").hidden && document.querySelectorAll("#viewport .grid-row").length > 0' 30 | Should -BeTrue
     }
 
@@ -254,7 +262,7 @@ Describe 'The page modules in a static report' -Tag 'Browser' -Skip:$script:NoEd
         $result = Invoke-ExlJs $script:Edge @'
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  [...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users").click();
+  [...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users and devices").click();
   for (let i = 0; i < 100 && !document.querySelector("#spacer .grid-row"); i++) await sleep(100);
   const input = document.querySelector("#filters input[type=search]"), before = __exlStats.seq;
   input.value = "zzz-no-such-user-zzz"; input.dispatchEvent(new Event("input"));
@@ -323,8 +331,8 @@ Describe 'The page modules in the portal' -Tag 'Browser' -Skip:$script:NoEdge {
         (Invoke-ExlJs $script:Edge '(() => { const bar = document.getElementById("day-bar"), p = document.getElementById("top-panel-probe"); return bar.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING; })()') | Should -BeTrue
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.textContent === "Probe tab").click(), true' | Out-Null
         (Invoke-ExlJs $script:Edge 'document.getElementById("tab-panel-probe-tab").hidden') | Should -BeFalse
-        (Invoke-ExlJs $script:Edge 'location.hash') | Should -Match '^#tab=probe-tab&.*day='
-        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users").click(), true' | Out-Null
+        (Invoke-ExlJs $script:Edge 'location.hash') | Should -Match '^#view=client&tab=probe-tab&.*day='
+        Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Users and devices").click(), true' | Out-Null
         Wait-ExlJs $script:Edge 'document.getElementById("tab-panel-probe-tab").hidden && document.querySelectorAll("#spacer .grid-row").length > 0' 30 | Should -BeTrue
     }
 

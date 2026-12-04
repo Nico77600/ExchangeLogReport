@@ -5,11 +5,14 @@
 # copies into its one nonced script element and the portal serves as report.js. Neither Content-Security-Policy changes.
 
 BeforeDiscovery {
-    $script:ModuleNames = 'devices', 'onboarding', 'mailstats', 'chronology', 'messages', 'queues'
+    . (Join-Path $PSScriptRoot 'support\Cdp.ps1')
+    $script:NoEdge = -not (Get-ExlEdgePath)
+    $script:ModuleNames = 'devices', 'onboarding', 'mailstats', 'chronology', 'messages', 'queues', 'views', 'mailflow', 'clientaccess', 'usage', 'decommission', 'health'
 }
 
 BeforeAll {
-    $script:ModuleNames = 'devices', 'onboarding', 'mailstats', 'chronology', 'messages', 'queues'
+    . (Join-Path $PSScriptRoot 'support\Cdp.ps1')
+    $script:ModuleNames = 'devices', 'onboarding', 'mailstats', 'chronology', 'messages', 'queues', 'views', 'mailflow', 'clientaccess', 'usage', 'decommission', 'health'
     $script:Root = Join-Path (Split-Path $PSScriptRoot -Parent) 'package'
     Import-Module (Join-Path $script:Root 'ExchangeLogReport.psd1') -Force
     Initialize-ExlEngine -Root $script:Root
@@ -85,8 +88,8 @@ AfterAll {
 }
 
 Describe 'The page script' {
-    It 'lists the five modules in the order of concatenation' {
-        ($script:Builder.GetField('TemplateModules', $script:Flags).GetValue($null) -join ',') | Should -BeExactly 'devices,onboarding,mailstats,chronology,messages,queues'
+    It 'lists the modules in the order of concatenation' {
+        ($script:Builder.GetField('TemplateModules', $script:Flags).GetValue($null) -join ',') | Should -BeExactly 'devices,onboarding,mailstats,chronology,messages,queues,views,mailflow,clientaccess,usage,decommission,health'
     }
 
     It 'names the file of module <_> next to the template, and ships it' -ForEach $script:ModuleNames {
@@ -227,8 +230,8 @@ Describe 'The static report' {
         $meta.help.ContainsKey('draft') | Should -BeFalse
         $meta.reasons.ContainsKey('draft') | Should -BeFalse
         $meta.ContainsKey('ext') | Should -BeTrue
-        $meta.ext.Count | Should -BeLessOrEqual 5
-        foreach ($key in $meta.ext.Keys) { $key | Should -BeIn 'devices', 'onboarding', 'mailStatistics', 'queues', 'health' }
+        $meta.ext.Count | Should -BeLessOrEqual 6
+        foreach ($key in $meta.ext.Keys) { $key | Should -BeIn 'devices', 'onboarding', 'mailStatistics', 'queues', 'health', 'views' }
         $meta.ContainsKey('longRunningPatterns') | Should -BeTrue
         # Every key a reader of the description already relies on is still there.
         foreach ($key in 'title', 'toolVersion', 'generated', 'timeZone', 'periodStart', 'periodEnd', 'detailed', 'edge', 'includeRouting', 'includeSessions', 'slowRequestMs', 'users', 'servers', 'configuredServers', 'notes', 'datasets', 'data') {
@@ -282,5 +285,113 @@ Describe 'The portal' {
         $folder = New-TemplateCopy
         Remove-Item -LiteralPath (Join-Path $folder 'Report.reasons.json')
         { Start-Portal 'portal-missing-data' $folder } | Should -Throw '*Report.reasons.json*'
+    }
+}
+
+Describe 'The mount points of the views' {
+    BeforeAll {
+        $script:Html = Read-Text (Join-Path $script:Root 'templates\Report.template.html')
+        $script:Core = Read-Text (Join-Path $script:Root 'templates\Report.template.js')
+    }
+
+    It 'holds each mount point once: the doors, the row of views, the crumb, the scope bar, the chips of the filters and the tab row' {
+        foreach ($id in 'doors', 'views', 'crumb', 'scope-bar', 'scope-server', 'scope-user', 'period-from', 'period-to', 'clear-period', 'xchips', 'tabs', 'tab-panels', 'top-panels',
+            'metric-servers-tile', 'metric-users-tile', 'metric-requests-tile', 'metric-messages-tile') {
+            [regex]::Matches($script:Html, "\sid=`"$id`"").Count | Should -Be 1 -Because $id
+        }
+        $script:Html | Should -Not -Match 'metric-auth'
+        $script:Core | Should -Not -Match 'metric-auth|authTile'
+    }
+    It 'puts the scope bar under the header and the views, the crumb and the tabs in the block of the data, with the period inputs in the scope bar only' {
+        $script:Html.IndexOf('</header>') | Should -BeLessThan $script:Html.IndexOf('id="scope-bar"')
+        $script:Html.IndexOf('id="scope-bar"') | Should -BeLessThan $script:Html.IndexOf('id="top-panels"')
+        $data = $script:Html.Substring($script:Html.IndexOf('id="data"'))
+        $data.IndexOf('id="views"') | Should -BeLessThan $data.IndexOf('id="crumb"')
+        $data.IndexOf('id="crumb"') | Should -BeLessThan $data.IndexOf('id="tabs"')
+        $data.IndexOf('id="tabs"') | Should -BeLessThan $data.IndexOf('id="xchips"')
+        $data | Should -Not -Match 'id="period-from"'
+        $bar = $script:Html.Substring($script:Html.IndexOf('id="scope-bar"'), $script:Html.IndexOf('id="top-panels"') - $script:Html.IndexOf('id="scope-bar"'))
+        $bar | Should -Match 'id="period-from"'
+    }
+    It 'names the five views in the order of the doors, and gives the api of the modules the members for the views' {
+        $views = [regex]::Matches(($script:Core -split 'const VIEWS = \[', 2)[1].Split(']', 2)[0], '\bid: "([a-z]+)"') | ForEach-Object { $_.Groups[1].Value }
+        $views -join ',' | Should -BeExactly 'mail,client,usage,health,decommission'
+        foreach ($member in 'addOverview', 'adoptLegacy', 'setDoor', 'nav', 'back', 'route', 'onRoute', 'scope', 'onScope') {
+            $script:Core | Should -Match "\s$member`: " -Because $member
+        }
+    }
+    It 'reaches the filters of an address only through the search of the page: no evaluation of a label or an expression' {
+        $script:Core | Should -Not -Match '\beval\s*\('
+        $script:Core | Should -Not -Match 'new Function\s*\('
+        $script:Core | Should -Not -Match 'innerHTML\s*='
+    }
+}
+
+Describe 'The folded blocks of Mail statistics and Queues over time' {
+    BeforeAll {
+        $script:Stats = Read-Text (Join-Path $script:Root 'templates\Report.module.mailstats.js')
+        $script:Queues = Read-Text (Join-Path $script:Root 'templates\Report.module.queues.js')
+    }
+
+    It 'gives each folded block of Mail statistics a fixed identifier that a link can name' {
+        foreach ($id in 'ms-hours', 'ms-delivery', 'ms-size', 'ms-connectors', 'ms-tls', 'ms-domains', 'ms-relays', 'ms-refusals') {
+            $script:Stats | Should -Match ('"' + $id + '"') -Because $id
+        }
+    }
+    It 'gives each card of Queues over time, and each folded block of a card, an identifier made from the server in lower case' {
+        foreach ($prefix in 'qs', 'qw', 'qk', 'qd', 'qp') { $script:Queues | Should -Match ('`' + $prefix + '-\$\{key\}`') -Because $prefix }
+    }
+    It 'draws the folds as details elements with a summary, in the page and not by markup in text' {
+        foreach ($text in $script:Stats, $script:Queues) {
+            $text | Should -Match '(el|api\.make)\("details"'
+            $text | Should -Not -Match 'innerHTML\s*='
+            $text | Should -Not -Match '\beval\s*\('
+            $text | Should -Not -Match 'new Function\s*\('
+        }
+    }
+    It 'reaches the other sub-views only through the navigation of the page, with the filters of a link as chips' {
+        $script:Stats | Should -Match 'api\.nav\('
+        $script:Stats | Should -Match 'extra: \[\{ label: '
+        $script:Queues | Should -Match 'api\.nav\('
+        $script:Queues | Should -Match 'extra: \[\{ label: `Hour '
+    }
+    It 'names a server in a filter by its exact name, never as a part of the name of another' {
+        $script:Queues | Should -Match 'servers:\$\{quote\("=" \+ server\.server\)\}'
+        $script:Queues | Should -Not -Match 'servers:\$\{quote\(server\.server\)\}'
+        $views = Read-Text (Join-Path $script:Root 'templates\Report.module.views.js')
+        $views | Should -Match 'exact\("servers?", '
+        $views | Should -Not -Match 'servers?:"\$\{'
+    }
+}
+
+Describe 'The syntax of the page script' -Tag 'Browser' -Skip:$script:NoEdge {
+    BeforeAll {
+        $script:Edge = Start-ExlEdge -WorkFolder $script:Work
+        [void](Invoke-ExlCdp $script:Edge 'Runtime.enable')
+        # The script engine of the browser compiles a text without running it: a function cut in two or a name declared twice stops the page, so it stops here.
+        function Test-Syntax([string]$Text, [string]$Name) {
+            $answer = Invoke-ExlCdp $script:Edge 'Runtime.compileScript' @{ expression = $Text; sourceURL = $Name; persistScript = $false }
+            if ($answer.PSObject.Properties['exceptionDetails'] -and $answer.exceptionDetails) {
+                $d = $answer.exceptionDetails
+                return "$Name line $($d.lineNumber + 1): $(if ($d.exception) { $d.exception.description } else { $d.text })"
+            }
+            ''
+        }
+    }
+    AfterAll { Stop-ExlEdge $script:Edge }
+
+    It 'compiles the core script and each page module' {
+        $errors = foreach ($name in @('Report.template') + @($script:ModuleNames | ForEach-Object { "Report.module.$_" })) {
+            Test-Syntax (Read-Text (Join-Path $script:Root "templates\$name.js")) "$name.js"
+        }
+        @($errors | Where-Object { $_ }) | Should -Be @()
+    }
+    It 'compiles the modules and the core script as the one text the page runs' {
+        $text = Invoke-Builder 'TemplateScript' @((Join-Path $script:Root 'templates\Report.template.html'))
+        Test-Syntax $text 'page script' | Should -BeExactly ''
+    }
+    It 'finds a function cut in two and a name declared twice' {
+        (Test-Syntax "const a = 1;`r`nfunction f() {`r`n  const b = 2;" 'cut.js') | Should -Match 'cut.js line'
+        (Test-Syntax "const a = 1; const a = 2;" 'twice.js') | Should -Match 'twice.js line'
     }
 }

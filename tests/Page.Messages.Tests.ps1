@@ -60,13 +60,17 @@ BeforeAll {
     $shim = $shim.Replace('__FIXTURE__', $script:Fixture.Trim().Replace('<', '\u003c'))
     [IO.File]::WriteAllText((Join-Path $script:Templates 'Report.module.devices.js'), ($shim -replace "`r?`n", "`r`n"), [Text.UTF8Encoding]::new($false))
 
-    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') | ConvertFrom-Json
+    # The synthetic logs span two days up to a fixed hour of the UTC day, not up to the hour of the run.
+    . (Join-Path $PSScriptRoot 'support\DemoEnd.ps1')
+    $end = Get-DemoEnd
+    $endMs = [DateTimeOffset]::new($end, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') -End $end | ConvertFrom-Json
     $script:Database = $demo.Database
     $script:Settings = Import-ExlConfiguration -Path $demo.Config -Root $script:Root
-    $script:Days = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow, $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
+    $script:Days = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::new($end, [TimeSpan]::Zero), $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
 
     $q = [ExchangeLogReport.ReportRequest]::new()
-    $q.EndMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 86400000; $q.StartMs = $q.EndMs - 5 * 86400000
+    $q.EndMs = $endMs + 3600000; $q.StartMs = $q.EndMs - 5 * 86400000
     $q.Detailed = $true; $q.WriteHtml = $true; $q.WriteCsv = $false; $q.MemoryBudgetMB = 64; $q.Parallelism = 1; $q.HtmlLayout = 'SingleFile'
     $q.ConfiguredServers = [string[]]@($script:Settings.Servers.Name); $q.Zone = $script:Settings.Zone; $q.TimeZoneName = $script:Settings.Report.TimeZone
     $q.TemplatePath = Join-Path $script:Templates 'Report.template.html'
@@ -154,7 +158,7 @@ AfterAll {
 
 Describe 'The messages module in a static report' -Tag 'Browser' -Skip:$script:NoEdge {
     BeforeAll {
-        Open-Fresh $script:ReportUrl
+        Open-Fresh "$script:ReportUrl#tab=messages"
         $script:Loaded = Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0 && window.__shim' 120
     }
 

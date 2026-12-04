@@ -16,7 +16,11 @@ BeforeAll {
     $script:Edge = $null; $script:Portal = $null
     if (-not (Get-ExlEdgePath)) { return }
     # A synthetic store: three servers, two days of generated logs, one collection.
-    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') | ConvertFrom-Json
+    # The synthetic logs span two days up to a fixed hour of the UTC day, not up to the hour of the run.
+    . (Join-Path $PSScriptRoot 'support\DemoEnd.ps1')
+    $end = Get-DemoEnd
+    $script:EndMs = [DateTimeOffset]::new($end, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+    $demo = & (Join-Path $PSScriptRoot 'New-DemoDatabase.ps1') -Destination (Join-Path $script:Work 'demo') -End $end | ConvertFrom-Json
     $script:Database = $demo.Database
     $script:Settings = Import-ExlConfiguration -Path $demo.Config -Root $script:Root
     # The generator writes Negotiate and Basic only: four EWS requests of one real user of DEMO01 signed in with OAuth are appended to its newest EWS
@@ -84,7 +88,7 @@ BeforeAll {
         $collect.EndRun($run, 'Completed', $collection.Files, $collection.Bytes, $collection.Lines, $collection.Kept, $collection.Noise, $null)
     } finally { $collect.Dispose() }
     # The three days of the report time zone that end today: every generated line (the default selection, today, may hold one hour of logs only).
-    $script:AuthDays = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow, $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
+    $script:AuthDays = 'day=' + [TimeZoneInfo]::ConvertTime([DateTimeOffset]::new($end, [TimeSpan]::Zero), $script:Settings.Zone).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '&days=3'
     $script:SourceHash = (Get-FileHash -LiteralPath $script:Database).Hash
     $o = [ExchangeLogReport.ServeOptions]::new()
     $o.DatabasePath = $script:Database; $o.WebRoot = Join-Path $script:Root 'templates'; $o.Port = 0; $o.NoBrowser = $true
@@ -101,7 +105,7 @@ BeforeAll {
     $script:Portal = [pscustomobject]@{ Task = $task; Url = $ready.url.TrimEnd('/'); Token = $ready.token }
     $script:Edge = Start-ExlEdge -WorkFolder $script:Work
     # The page of the portal, opened by its launch address.
-    Open-ExlPage $script:Edge "$($script:Portal.Url)/#token=$($script:Portal.Token)"
+    Open-ExlPage $script:Edge "$($script:Portal.Url)/#token=$($script:Portal.Token)&tab=sessions"
     $script:Loaded = Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 120
     # The mode of the overview hook of the tests below, kept in the session storage of the portal's origin (read by the hook at each load).
     function Set-OverviewMode([string]$Mode) {
@@ -129,7 +133,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
 (() => {
   const top = id => document.getElementById(id).getBoundingClientRect().top;
   return { tab: document.querySelector("#tabs button.active").firstChild.textContent, rows: document.querySelectorAll("#spacer .grid-row").length,
-    shown: __exlStats.shown, bar: !!document.getElementById("day-bar"), aboveTabs: top("day-bar") < top("tabs"), aboveChart: top("day-bar") < top("activity-block"),
+    shown: __exlStats.shown, bar: !!document.getElementById("day-bar"), aboveTabs: top("day-bar") < top("tabs"), aboveViews: top("day-bar") < top("views"),
     barVisible: top("day-bar") < innerHeight, buttons: [...document.querySelectorAll("#day-bar button")].map(b => b.textContent),
     hero: [...document.querySelectorAll(".hero-actions button")].map(b => b.textContent), hash: location.hash, overlay: document.getElementById("loading").hidden };
 })()
@@ -139,7 +143,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         $state.shown | Should -BeGreaterThan 0
         $state.bar | Should -BeTrue
         $state.aboveTabs | Should -BeTrue
-        $state.aboveChart | Should -BeTrue
+        $state.aboveViews | Should -BeTrue
         $state.barVisible | Should -BeTrue
         foreach ($label in '1 day', '3 days', '7 days', 'Previous day', 'Next day', 'Apply') { $state.buttons | Should -Contain $label }
         $state.hero | Should -Contain 'Stop portal'
@@ -424,12 +428,12 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         @($delays | ForEach-Object { if ($null -eq $_) { 'none' } else { [string]$_ } }) | Should -Be @('3000', '1000', 'none', '1000', 'none', 'none', '2000', 'none', '2000', '2000', 'none', 'none', 'none')
     }
 
-    It 'shows the authentication types in the Authentication tab with its users and devices, and the share of the users on OAuth in the tile' {
+    It 'shows the authentication types in the Authentication tab with its users and devices, and no tile of 3.2 for the share of the users on OAuth' {
         $script:OAuthLines | Should -Be 4
         Open-ExlPage $script:Edge 'about:blank'
         Wait-ExlJs $script:Edge 'location.href === "about:blank"' 30 | Should -BeTrue
         Open-ExlPage $script:Edge "$($script:Portal.Url)/#tab=authentication&$script:AuthDays"
-        Wait-ExlJs $script:Edge '(() => { const b = document.querySelector("#tabs button.active"); return !!b && b.firstChild.textContent === "Authentication" && document.querySelectorAll("#spacer .grid-row").length > 0 && /%$/.test(document.getElementById("metric-auth").textContent); })()' 120 | Should -BeTrue
+        Wait-ExlJs $script:Edge '(() => { const b = document.querySelector("#tabs button.active"); return !!b && b.firstChild.textContent === "Authentication" && document.querySelectorAll("#spacer .grid-row").length > 0; })()' 120 | Should -BeTrue
         $state = Invoke-ExlJs $script:Edge @'
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms)), dialog = document.getElementById("detail");
@@ -445,7 +449,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
     detail = h ? { title: document.getElementById("detail-title").textContent, users: [...h.nextElementSibling.querySelectorAll("tr")].slice(1).map(t => t.children[0].textContent) } : null;
     dialog.close();
   }
-  return { heads, pairs, users, detail, tile: document.getElementById("metric-auth").textContent, note: document.getElementById("metric-auth-note").textContent, tiles: document.querySelectorAll(".metrics .tile").length };
+  return { heads, pairs, users, detail, authTile: !!document.getElementById("metric-auth-tile"), usersTile: !!document.getElementById("metric-users-tile") };
 })()
 '@
         foreach ($h in 'Protocol', 'Authentication', 'OAuth possible', 'Users', 'Clients', 'Devices') { $state.heads | Should -Contain $h }
@@ -456,9 +460,8 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         $state.detail | Should -Not -BeNullOrEmpty
         $state.detail.title | Should -BeExactly 'Ews - OAuth'
         $state.detail.users | Should -Contain $script:OAuthUser
-        $state.tile | Should -Match '^\d+ %$'
-        $state.note | Should -Match 'on Basic'
-        $state.tiles | Should -Be 5
+        $state.authTile | Should -BeFalse
+        $state.usersTile | Should -BeFalse
     }
 
     It 'lists the authentication types of the client sessions and selects the sessions on OAuth' {
@@ -570,7 +573,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         $q = [ExchangeLogReport.ReportRequest]::new()
         $period = Invoke-ExlJs $script:Edge '(() => { const p = new URLSearchParams(location.hash.slice(1)); return document.getElementById("day-caption").textContent; })()'
         $period | Should -Not -BeNullOrEmpty
-        $q.EndMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $q.StartMs = $q.EndMs - 3 * 86400000
+        $q.EndMs = $script:EndMs + 3600000; $q.StartMs = $q.EndMs - 3 * 86400000
         $q.Detailed = $true; $q.WriteHtml = $true; $q.WriteCsv = $false; $q.MemoryBudgetMB = 64; $q.Parallelism = 1; $q.HtmlLayout = 'SingleFile'
         $q.ConfiguredServers = [string[]]@($script:Settings.Servers.Name); $q.Zone = $script:Settings.Zone; $q.TimeZoneName = $script:Settings.Report.TimeZone
         $q.TemplatePath = Join-Path $script:Root 'templates\Report.template.html'
@@ -578,7 +581,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         $store = Open-ExlStore -Settings $script:Settings -ReadOnly
         try { $report = [ExchangeLogReport.ReportBuilder]::Build($store, $q) } finally { $store.Dispose() }
         Clear-ExlRequests $script:Edge
-        Open-ExlPage $script:Edge ([Uri]::new($report.HtmlPath).AbsoluteUri)
+        Open-ExlPage $script:Edge ([Uri]::new($report.HtmlPath).AbsoluteUri + '#tab=sessions')
         Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 60 | Should -BeTrue
         $requests = @(Get-ExlRequests $script:Edge)
         $requests.Count | Should -BeGreaterThan 0
@@ -589,7 +592,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
 
     It 'opens a static report from disk under its Content-Security-Policy in both layouts, and does not run a script that the report did not write' -ForEach @('SingleFile', 'Folder') {
         $q = [ExchangeLogReport.ReportRequest]::new()
-        $q.EndMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $q.StartMs = $q.EndMs - 3 * 86400000
+        $q.EndMs = $script:EndMs + 3600000; $q.StartMs = $q.EndMs - 3 * 86400000
         $q.Detailed = $true; $q.WriteHtml = $true; $q.WriteCsv = $false; $q.MemoryBudgetMB = 64; $q.Parallelism = 1; $q.HtmlLayout = $_
         $q.ConfiguredServers = [string[]]@($script:Settings.Servers.Name); $q.Zone = $script:Settings.Zone; $q.TimeZoneName = $script:Settings.Report.TimeZone
         $q.TemplatePath = Join-Path $script:Root 'templates\Report.template.html'
@@ -599,7 +602,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         [void](Invoke-ExlCdp $script:Edge 'Log.enable')
         $violations = { @($script:Edge.Events | Where-Object { $_.method -eq 'Log.entryAdded' -and $_.params.entry.text -match 'Content Security Policy' }) }
         $script:Edge.Events.Clear()
-        Open-ExlPage $script:Edge ([Uri]::new($report.HtmlPath).AbsoluteUri)
+        Open-ExlPage $script:Edge ([Uri]::new($report.HtmlPath).AbsoluteUri + '#tab=sessions')
         Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 60 | Should -BeTrue
         (Invoke-ExlJs $script:Edge 'document.querySelector("meta[http-equiv=Content-Security-Policy]").content') | Should -Match "^default-src 'none'; script-src 'nonce-[^']+' 'strict-dynamic'"
         [int](Invoke-ExlJs $script:Edge 'document.querySelectorAll("#viewport .grid-row").length') | Should -BeGreaterThan 0
@@ -609,7 +612,7 @@ Describe 'The portal page in a browser' -Tag Browser -Skip:$script:NoEdge {
         $copy = Join-Path (Split-Path $report.HtmlPath -Parent) 'injected.html'
         [IO.File]::WriteAllText($copy, [IO.File]::ReadAllText($report.HtmlPath).Replace('</body>', '<script>window.__injected = 1</script><img src="x" onerror="window.__injected2 = 1"></body>'))
         $script:Edge.Events.Clear()
-        Open-ExlPage $script:Edge ([Uri]::new($copy).AbsoluteUri)
+        Open-ExlPage $script:Edge ([Uri]::new($copy).AbsoluteUri + '#tab=sessions')
         Wait-ExlJs $script:Edge 'window.__exlStats && __exlStats.seq > 0' 60 | Should -BeTrue
         Start-Sleep -Milliseconds 500
         (Invoke-ExlJs $script:Edge 'typeof window.__injected + "," + typeof window.__injected2') | Should -BeExactly 'undefined,undefined'
@@ -697,7 +700,13 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
             foreach ($day in '&orderFrom=2026-10-14T00%3A00%3A00Z', '&orderTo=2026-10-14T00%3A00%3A00Z') {
                 $cursor = $null
                 do {
-                    $r = Invoke-RestMethod -Uri ("$($script:Remote.Url)$path/count?$query$day" + $(if ($cursor) { "&cursor=$cursor" } else { '' })) -Headers @{ 'X-Portal-Token' = $script:Remote.Token }
+                    $uri = "$($script:Remote.Url)$path/count?$query$day" + $(if ($cursor) { "&cursor=$cursor" } else { '' })
+                    $r = $null
+                    # The server refuses a request as busy while the page of the test is still being answered: it is asked again.
+                    for ($try = 0; -not $r; $try++) {
+                        try { $r = Invoke-RestMethod -Uri $uri -Headers @{ 'X-Portal-Token' = $script:Remote.Token } }
+                        catch { if ($try -ge 30 -or $_.Exception.Response.StatusCode -ne 429) { throw }; Start-Sleep -Milliseconds 500 }
+                    }
                     $total += [long]$r.total; $cursor = if ($r.complete) { $null } else { $r.scannedTo }
                 } while ($cursor)
             }
@@ -759,7 +768,7 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
 (() => {
   const b = document.querySelector("#tabs button.active");
   return { tab: b.firstChild.textContent, count: b.querySelector(".count").textContent, pill: b.querySelector(".mode").textContent, caption: document.getElementById("tab-caption").textContent,
-    result: document.getElementById("result-state").textContent, height: document.getElementById("spacer").getBoundingClientRect().height, period: document.querySelector(".period-bar").hidden,
+    result: document.getElementById("result-state").textContent, height: document.getElementById("spacer").getBoundingClientRect().height, period: document.getElementById("scope-bar").hidden,
     export: document.getElementById("export").disabled, exportTitle: document.getElementById("export").title, chips: [...document.querySelectorAll("#day-bar .day-chip")].map(c => `${c.dataset.day}=${c.querySelector(".n").textContent}`),
     chipTitle: document.querySelector("#day-bar .day-chip").title };
 })()
@@ -1031,6 +1040,42 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
         }
     }
 
+    It 'gives the text box back to a column that the first values counted made a list, once the lists show that it has too many values' {
+        # A test script lets the first value list request of the page through with three values of the User column and holds the others
+        # until the page has drawn that list: the case of a server that counts few rows in its first answer.
+        $hook = (Invoke-ExlCdp $script:Edge 'Page.addScriptToEvaluateOnNewDocument' @{ source = @'
+(() => {
+  if (location.protocol !== "http:" || sessionStorage.getItem("exl-test-few") !== "hold") return;
+  const real = window.fetch.bind(window), t = window.__exlFew = { first: false, released: false, flight: 0, listed: false };
+  let open; const gate = new Promise(r => { open = r; });
+  setInterval(() => { const heads = [...document.querySelectorAll("#grid-head div")].map(h => h.textContent), cell = document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")]; if (cell && cell.querySelector(".multi-button")) t.listed = true; }, 20);
+  window.fetch = async (input, init) => {
+    const url = String(typeof input === "string" ? input : input.url);
+    if (!/\/facets\?/.test(url)) return real(input, init);
+    t.flight++;
+    try {
+      if (t.first) { await gate; return await real(input, init); }
+      t.first = true;
+      const body = await (await real(input, init)).json();
+      body.columns.User = [["user1", 3], ["user2", 2], ["user3", 1]]; body.truncated = (body.truncated || []).filter(n => n !== "User");
+      setTimeout(() => { t.released = true; open(); }, 1500);
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    } finally { t.flight--; }
+  };
+})();
+'@ }).identifier
+        try {
+            Open-Remote 'tab=sessions' $script:Settled
+            [void](Invoke-ExlJs $script:Edge '(() => { sessionStorage.setItem("exl-test-few", "hold"); return true; })()')
+            Open-Remote 'tab=sessions' 'window.__exlFew && __exlFew.released && window.__exlStats && __exlStats.seq > 0'
+            Wait-ExlJs $script:Edge '(() => { const heads = [...document.querySelectorAll("#grid-head div")].map(h => h.textContent), cell = document.querySelectorAll("#grid-filter > div")[heads.indexOf("User")]; return !!(cell && cell.querySelector("input") && !cell.querySelector(".multi-button")); })()' 30 | Should -BeTrue -Because 'the column has far more values than a list holds'
+            Invoke-ExlJs $script:Edge '__exlFew.listed' | Should -BeTrue -Because 'the first values made the column a list'
+        } finally {
+            [void](Invoke-ExlJs $script:Edge '(() => { sessionStorage.removeItem("exl-test-few"); return true; })()')
+            [void](Invoke-ExlCdp $script:Edge 'Page.removeScriptToEvaluateOnNewDocument' @{ identifier = $hook })
+        }
+    }
+
     It 'keeps the last of three values typed in a row: the selection of an earlier one is not loaded' {
         Open-Remote 'tab=sessions' $script:Settled
         $result = Invoke-ExlJs $script:Edge @'
@@ -1184,6 +1229,25 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($server)) | Should -BeExactly ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($client)))
     }
 
+    It 'asks again for an export ticket that the server refuses for its concurrency limit, then downloads the export' {
+        $folder = Join-Path $script:RemoteWork 'downloads-busy'
+        Set-Downloads $folder
+        $hook = (Invoke-ExlCdp $script:Edge 'Page.addScriptToEvaluateOnNewDocument' @{ source = '(() => { if (location.protocol !== "http:") return; const real = window.fetch.bind(window), t = window.__exlTickets = { busy: 0, lines: [] }; setInterval(() => { const e = document.getElementById("result-state"); if (e && e.textContent && t.lines[t.lines.length - 1] !== e.textContent) t.lines.push(e.textContent); }, 5); window.fetch = async (input, init) => { const url = String(typeof input === "string" ? input : input.url); if (!/\/api\/export\/ticket$/.test(url) || t.busy++ >= 2) return real(input, init); return new Response(JSON.stringify({ error: { code: "Busy", message: "Concurrency limit reached; retry explicitly." } }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "1" } }); }; })();' }).identifier
+        try {
+            Open-Remote 'tab=sessions' $script:Settled
+            [void](Invoke-ExlJs $script:Edge '(() => { document.getElementById("export").click(); return true; })()')
+            $file = Wait-Download $folder 'sessions-2026-10-13-2026-10-14.csv'
+            @([IO.File]::ReadAllLines($file)).Count | Should -Be 12001
+            Wait-ExlJs $script:Edge '!document.getElementById("export").disabled && /^12,000 of 12,000 rows/.test(document.getElementById("result-state").textContent)' 30 | Should -BeTrue
+            $seen = Invoke-ExlJs $script:Edge '({ busy: __exlTickets.busy, lines: __exlTickets.lines })'
+            $seen.busy | Should -Be 3 -Because 'two refusals, then the ticket'
+            @($seen.lines) | Should -Contain 'Waiting for the server: other requests are in progress...'
+            @($seen.lines | Where-Object { $_ -match 'could not start|Concurrency limit|retry explicitly' }) | Should -BeNullOrEmpty
+        } finally {
+            [void](Invoke-ExlCdp $script:Edge 'Page.removeScriptToEvaluateOnNewDocument' @{ identifier = $hook })
+        }
+    }
+
     It 'shows the reason of the server when it issues no export ticket, at once' {
         # Sixteen tickets wait to be downloaded (tickets of an export without rows): the server issues no other one until a download.
         $none = 'from=2026-10-13T00%3A00%3A00Z&to=2026-10-15T00%3A00%3A00Z&f.Protocol=zzzz'
@@ -1196,23 +1260,16 @@ INSERT INTO access_usage(day,server,user,protocol,mailbox,requests,successes,cli
             $state = Invoke-ExlJs $script:Edge @'
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms)), text = () => document.getElementById("result-state").textContent;
-  // The server may still be answering the requests of the page that came before this one: a refusal for its concurrency limit is not the answer
-  // under test, and the click is repeated once those requests are done. The page itself never repeats a ticket request.
-  let attempts = 0, began = 0;
-  while (attempts < 30) {
-    attempts++; began = performance.now();
-    document.getElementById("export").click();
-    await sleep(300);
-    for (let i = 0; i < 100 && !/^The export could not start/.test(text()); i++) await sleep(50);
-    if (!/Concurrency limit/.test(text())) break;
-    await sleep(1000);
-  }
-  return { result: text(), ms: performance.now() - began, attempts };
+  document.getElementById("export").click();
+  for (let i = 0; i < 300 && !/^The export could not start/.test(text()); i++) await sleep(100);
+  return { result: text() };
 })()
 '@
             $state.result | Should -BeExactly 'The export could not start: 16 exports are waiting to be downloaded: export the view again in a minute.'
-            $state.ms | Should -BeLessThan 900 -Because 'the page does not retry a ticket refused for this reason'
-            @(Get-ExlRequests $script:Edge | Where-Object { $_ -match '/api/export/ticket$' }).Count | Should -Be $state.attempts
+            $asked = @(Get-ExlRequests $script:Edge | Where-Object { $_ -match '/api/export/ticket$' }).Count
+            $asked | Should -BeGreaterThan 0
+            Start-Sleep -Milliseconds 2500
+            @(Get-ExlRequests $script:Edge | Where-Object { $_ -match '/api/export/ticket$' }).Count | Should -Be $asked -Because 'the page does not ask again for a ticket refused for this reason'
         } finally {
             foreach ($url in $waiting) { Invoke-WebRequest -Uri ($script:Remote.Url + $url) -SkipHttpErrorCheck | Out-Null }
         }

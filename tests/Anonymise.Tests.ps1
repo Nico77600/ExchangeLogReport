@@ -470,6 +470,37 @@ Describe 'Closed on failure' {
         $message | Should -Not -Match 'secret-person'
     }
 
+    It 'accepts the size of the queue database: a server of the report keeps its name, another host is replaced, the figures are kept, a reason is dropped' {
+        $points = @(@(1767225600, 5000, 9000, 20000), @(1767229200, 6000, $null, $null))
+        $ext = @{ views = @{ queueDatabase = @{ available = $true; servers = @(@{ server = 'EX1'; since = 1767225600; stepHours = 1; latest = $points[1]; points = $points }, @{ server = 'stranger.example.net'; since = $null; stepHours = 1; latest = $null; points = @() }) } } }
+        $run = Invoke-Unit -Dataset 'daily' -Columns 'Day:text' -Rows @(, @('2026-11-18')) -Ext $ext -Servers @('EX1', 'EX2')
+        $answer = $run.Ext['views'].ToJsonString() | ConvertFrom-Json | Select-Object -ExpandProperty queueDatabase
+        $answer.servers[0].server | Should -Be 'EX1'
+        $answer.servers[1].server | Should -Not -Match 'stranger'
+        $answer.servers[1].server | Should -Not -BeNullOrEmpty
+        $answer.servers[0].points[0][1] | Should -Be 5000
+        $answer.servers[0].points[1][1] | Should -Be 6000
+        $answer.servers[0].latest[1] | Should -Be 6000
+        $answer.servers[0].since | Should -Be 1767225600
+        $off = Invoke-Unit -Dataset 'daily' -Columns 'Day:text' -Rows @(, @('2026-11-18')) -Ext @{ views = @{ queueDatabase = @{ available = $false; reason = 'Failed on contoso\secret-person' } } }
+        ($off.Ext['views'].ToJsonString()) | Should -Not -Match 'secret-person'
+    }
+
+    It 'accepts the databases of the Health view: a server of the report keeps its name, a database name is replaced, the figures are kept' {
+        $database = { param($server, $name) @{ server = $server; database = $name; day = 1767225600; bytes = 5000; free = 9000; total = 20000; logFree = 1; logTotal = 2; freePercent = 45; low = $false; readings = 8; growthPerWeek = 700; projection = 'Days'; daysLeft = 12; seriesStart = 1767225600; size = @(5000, $null, 6000); room = @(9000, $null, 8000) } }
+        $ext = @{ views = @{ databases = @{ available = $true; lowFreeSpacePercent = 15; minDays = 7; windowDays = 28; since = 1767225600; databases = @((& $database 'EX1' 'Sales mailboxes'), (& $database 'stranger.example.net' 'DB02')) } } }
+        $run = Invoke-Unit -Dataset 'daily' -Columns 'Day:text' -Rows @(, @('2026-11-18')) -Ext $ext -Servers @('EX1', 'EX2')
+        $answer = $run.Ext['views'].ToJsonString() | ConvertFrom-Json | Select-Object -ExpandProperty databases
+        $answer.databases[0].server | Should -Be 'EX1'
+        $answer.databases[1].server | Should -Not -Match 'stranger'
+        $answer.databases[0].database | Should -Not -Be 'Sales mailboxes'
+        $answer.databases[0].database | Should -Not -BeNullOrEmpty
+        $answer.databases[0].projection | Should -Be 'Days'
+        $answer.databases[0].growthPerWeek | Should -Be 700
+        $answer.databases[0].size[2] | Should -Be 6000
+        $answer.databases[0].size[1] | Should -BeNullOrEmpty
+    }
+
     It 'stops on a key file that is missing, empty or not a key, and writes no file' {
         $folder = New-Folder 'key'
         foreach ($case in @{ Name = 'missing'; Text = $null }, @{ Name = 'empty'; Text = '' }, @{ Name = 'short'; Text = 'ELR-ANON-KEY-1:AAAA' }, @{ Name = 'foreign'; Text = 'hello world' }) {
@@ -693,6 +724,19 @@ Describe 'The demonstration database' {
         Test-Path -LiteralPath (Join-Path $edge.Folder 'ExchangeLogs-SmtpDestinations.csv') | Should -BeTrue
     }
 
+    It 'does not carry the judgment of the servers to decommission in an export, whatever the list of the configuration holds' {
+        $listed = @{ DecommissionServers = [string[]]@($script:Servers[0]) }
+        $clear = Invoke-Report -Name 'decom-clear' -Detailed $false -Anonymise $false -Options $listed
+        $anon = Invoke-Report -Name 'decom-anon' -Detailed $false -Options $listed
+        $clearDecom = (Read-Meta $clear.Folder).Meta['ext']['decommission']
+        $clearDecom['available'] | Should -BeTrue
+        @($clearDecom['servers']).Count | Should -Be 1
+        $anonDecom = (Read-Meta $anon.Folder).Meta['ext']['decommission']
+        $anonDecom['available'] | Should -BeFalse
+        @($anonDecom.Keys | Where-Object { $_ -notin 'available', 'reason' }).Count | Should -Be 0
+        $anonDecom['reason'] | Should -BeNullOrEmpty
+    }
+
     It 'leaves nothing in the summary of the e-mail, in the notes or in the rows of the servers' {
         $text = ($script:Anon.Result.Highlights | ConvertTo-Json -Depth 8) + ($script:Anon.Result.Notes -join "`n") + ($script:Anon.Result.ServerRows | ConvertTo-Json -Depth 6) + ($script:Anon.Result.Warnings -join "`n")
         (Find-Values $text $script:Personal) | Should -BeNullOrEmpty
@@ -787,7 +831,7 @@ Describe 'The description of the modules' {
     }
 
     It 'stops when a text that is kept holds a value that was replaced' {
-        $ext = @{ onboarding = @{ available = $true; caution = 'See the account contoso\alice and the mail of alice@contoso.com.' } }
+        $ext = @{ views = @{ summary = @{ available = $true; caution = 'See the account contoso\alice and the mail of alice@contoso.com.' } } }
         $message = $null
         try { Invoke-Unit -Dataset 'users' -Columns 'User:text', 'Mailbox:text' -Rows @(, @('contoso\alice', 'alice@contoso.com')) -Ext $ext } catch { $message = $_.Exception.Message }
         $message | Should -Match 'holds a personal value'

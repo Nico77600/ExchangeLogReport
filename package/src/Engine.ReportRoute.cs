@@ -65,13 +65,6 @@ namespace ExchangeLogReport
                 public int Sub;
             }
 
-            static readonly Dictionary<string, double> Ranks = new Dictionary<string, double>(StringComparer.Ordinal) {
-                { "RECEIVE", 0 }, { "SUBMIT", 1 }, { "INITMESSAGECREATED", 1 }, { "RESUBMIT", 1.5 }, { "RESOLVE", 2 }, { "REDIRECT", 2 }, { "EXPAND", 2 },
-                { "DUPLICATEEXPAND", 2 }, { "DUPLICATEREDIRECT", 2 }, { "AGENTINFO", 3 }, { "TRANSFER", 4 }, { "DROP", 5 }, { "FAIL", 5 }, { "DEFER", 5 },
-                { "POISONMESSAGE", 5 }, { "DELIVERFAIL", 5.5 }, { "SEND", 6 }, { "SENDEXTERNAL", 6 }, { "DELIVER", 7 }, { "DUPLICATEDELIVER", 7 },
-                { "PROCESSMEETINGMESSAGE", 7.5 }, { "DSN", 8 }, { "BADMAIL", 8 }, { "MODERATIONEXPIRE", 8 } };
-            // An event the table does not know sits with the failures: after the routing, before the hand-over.
-            const double UnknownRank = 5;
             const int ListCap = 3;
 
             static readonly Regex HostnameRx = new Regex(@"Hostname=([^\],\s]+)", RegexOptions.Compiled);
@@ -238,9 +231,8 @@ namespace ExchangeLogReport
                 // ---- C1 order: (time, rank, sequence); the conversations of a front end are placed around the RECEIVE they caused.
                 foreach (var x in all)
                 {
-                    double rank;
                     x.K1 = x.Ms; x.K3 = x.Seq;
-                    x.K2 = !x.Tracking ? -1 : Ranks.TryGetValue(x.Event, out rank) ? rank : UnknownRank;
+                    x.K2 = !x.Tracking ? -1 : MessageEventOrder.RankOf(x.Event);
                 }
                 var receives = T.Where(x => x.Event == "RECEIVE").ToList();
                 var fronts = all.Where(x => !x.Tracking && x.Receive).ToList();

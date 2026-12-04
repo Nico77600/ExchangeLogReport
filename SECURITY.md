@@ -36,7 +36,7 @@ The steps below are the order of the work, not a schedule.
 
 ## Bundled components
 
-The release ZIP is self-contained and carries third-party components: PowerShell with its .NET runtime, SQLite (the command-line tools and the SQLite library), and the Microsoft.Data.Sqlite and SQLitePCLRaw libraries. Each release publishes an SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json`, next to the ZIP) that lists them with their versions and checksums.
+The release ZIP is self-contained and carries third-party components: PowerShell with its .NET runtime, SQLite (the command-line tools and the SQLite library), and the Microsoft.Data.Sqlite and SQLitePCLRaw libraries. Each release publishes an SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json` and `.cdx.json`, next to the ZIP) that lists them, and the engine library of the package, with their versions and checksums. The package builder changes one file of the PowerShell archive: it adds three runtime properties to `powershell\pwsh.runtimeconfig.json`, declared in `product.json` and named in `THIRD-PARTY-NOTICES.md`. One of them turns off .NET startup hooks for the tool's own processes.
 
 - They are watched automatically for new releases and published vulnerabilities.
 - When an upstream security fix affects what the tool uses (the local HTTP listener, TLS or SMTP, cryptography, parsing), a new release ships with the updated component.
@@ -49,6 +49,8 @@ Customers are told through GitHub only: new releases and published security advi
 ## Release integrity
 
 Obtain releases from the official Nico77600 repository. Verify available artifact attestations against the expected repository and verify any code signature against the expected publisher.
+
+The release ZIP carries the engine as C# sources and as an assembly built from them, `engine\ExchangeLogReport.Engine.dll`. The publisher signs the assembly, the ten PowerShell files and the manifest: twelve signatures. The attestation workflow rebuilds the assembly from the tagged sources with the pinned PowerShell and requires the same bytes, and compares the rest of the ZIP with the tagged source and the pinned binaries. When the tool starts it verifies the signatures and the hash of every file and loads the assembly from the bytes that it verified; if the assembly is missing, changed or not the one the signed manifest lists, it stops and compiles nothing instead. The SQLite native libraries and three of the SQLite managed assemblies carry no Authenticode signature: the signed manifest pins their hashes, and a library-control policy has to allow them by hash or by folder.
 
 A checksum alone does not authenticate a file if the checksum and the file can both be replaced. A valid signature or attestation proves integrity or provenance, not the absence of vulnerabilities.
 

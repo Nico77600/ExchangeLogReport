@@ -568,7 +568,22 @@ namespace ExchangeLogReport
     {
         static string H(object v) { return WebUtility.HtmlEncode(Convert.ToString(v, CultureInfo.InvariantCulture) ?? ""); }
         /// <summary>A share in whole percent, rounded half up as the overview tile of the report rounds it (62.5 % is 63).</summary>
-        internal static string Percent(long part, long whole) { return Math.Round(100.0 * part / whole, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture); }
+        /// <summary>The figures of ext.views.usage of the report (the page and the e-mail read the same ones), or false when the report has none for the users it counted.</summary>
+        static bool LegacyAuthentication(ReportResult report, out long users, out long legacy, out long basic, out long windows, out long kerberos)
+        {
+            users = legacy = basic = windows = kerberos = 0;
+            object views;
+            if (report.Ext == null || !report.Ext.TryGetValue("views", out views) || views == null) return false;
+            var usage = System.Text.Json.JsonSerializer.SerializeToNode(views) as System.Text.Json.Nodes.JsonObject;
+            usage = usage == null ? null : usage["usage"] as System.Text.Json.Nodes.JsonObject;
+            if (usage == null || usage["available"] == null || !usage["available"].GetValue<bool>()) return false;
+            var auth = usage["authentication"] as System.Text.Json.Nodes.JsonObject;
+            if (auth == null || auth["recorded"] == null || auth["recorded"].GetValue<long>() <= 0) return false;
+            users = usage["users"].GetValue<long>(); legacy = auth["legacy"].GetValue<long>(); basic = auth["basic"].GetValue<long>();
+            windows = auth["ntlm"].GetValue<long>(); kerberos = auth["kerberos"].GetValue<long>();
+            return true;
+        }
+
         static string N(object v) { return v == null ? "-" : Convert.ToInt64(v, CultureInfo.InvariantCulture).ToString("N0", CultureInfo.GetCultureInfo("en-US")); }
 
         /// <summary>
@@ -625,10 +640,14 @@ namespace ExchangeLogReport
             var figures = new List<KeyValuePair<string, string>>();
             bool edge = counts.ContainsKey("smtpdestinations");
             if (!edge) figures.Add(new KeyValuePair<string, string>("Real users", N(count("users"))));
-            // Users with a recorded authentication type: the share that used OAuth, and those still seen on Basic or Windows authentication.
-            if (!edge && count("usersWithAuth") > 0)
-                figures.Add(new KeyValuePair<string, string>("Authentication", Percent(count("usersOnOAuth"), count("usersWithAuth")) +
-                    " % of users on OAuth, " + N(count("usersOnBasic")) + " on Basic, " + N(count("usersOnIntegrated")) + " on Negotiate/NTLM/Kerberos"));
+            // The tile Users on legacy authentication of the Usage overview: the users that used Kerberos, NTLM, Negotiate or Basic, out of the real users.
+            if (!edge)
+            {
+                long users, legacy, basic, windows, kerberos;
+                if (LegacyAuthentication(report, out users, out legacy, out basic, out windows, out kerberos))
+                    figures.Add(new KeyValuePair<string, string>("Authentication", N(legacy) + " / " + N(users) + " users on legacy authentication (Basic " + N(basic) +
+                        ", Negotiate or NTLM " + N(windows) + ", Kerberos " + N(kerberos) + ")"));
+            }
             if (counts.ContainsKey("sessions")) figures.Add(new KeyValuePair<string, string>("Client sessions", N(count("sessions")) + " (" + N(count("sessionsWithFailures")) + " with failures)"));
             if (counts.ContainsKey("issues")) figures.Add(new KeyValuePair<string, string>("Failed or slow requests", N(count("issues"))));
             if (counts.ContainsKey("messages")) figures.Add(new KeyValuePair<string, string>("Messages", N(count("messages")) + " (" + N(count("smtp")) + " SMTP transactions)"));

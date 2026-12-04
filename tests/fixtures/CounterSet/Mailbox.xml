@@ -1,0 +1,254 @@
+<DataCollectorSet>
+  <Duration>3540</Duration>
+  <Description>ExchangeLogReport performance counters. Remove: logman stop ExchangeLogReport-Counters, then logman delete ExchangeLogReport-Counters</Description>
+  <SchedulesEnabled>-1</SchedulesEnabled>
+  <RootPath>%SystemRoot%\Logs\ExchangeLogReport</RootPath>
+  <Segment>0</Segment>
+  <SegmentMaxDuration>0</SegmentMaxDuration>
+  <SegmentMaxSize>4</SegmentMaxSize>
+  <SubdirectoryFormat>3</SubdirectoryFormat>
+  <SubdirectoryFormatPattern>yyyyMMdd\-NNNNNN</SubdirectoryFormatPattern>
+  <TaskRunAsSelf>0</TaskRunAsSelf>
+  <UserAccount>SYSTEM</UserAccount>
+  <StopOnCompletion>0</StopOnCompletion>
+  <PerformanceCounterDataCollector>
+    <DataCollectorType>0</DataCollectorType>
+    <Name>counters</Name>
+    <FileName>counters</FileName>
+    <FileNameFormat>0</FileNameFormat>
+    <LogAppend>0</LogAppend>
+    <LogCircular>0</LogCircular>
+    <LogOverwrite>0</LogOverwrite>
+    <SampleInterval>60</SampleInterval>
+    <SegmentMaxRecords>0</SegmentMaxRecords>
+    <LogFileFormat>0</LogFileFormat>
+    <Counter>\MSExchangeTransport Queues(_total)\Submission Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Poison Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Unreachable Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Internal Aggregate Delivery Queue Length (All Internal Queues)</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\External Aggregate Delivery Queue Length (All External Queues)</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Internal Largest Delivery Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\External Largest Delivery Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Retry Mailbox Delivery Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Internal Retry Remote Delivery Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\External Retry Remote Delivery Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Retry Non-Smtp Delivery Queue Length</Counter>
+    <Counter>\MSExchangeTransport Queues(_total)\Messages Queued For Delivery</Counter>
+    <Counter>\MSExchangeTransport ResourceThrottling(edgetransport)\Backpressure: Current Sustained Time in seconds</Counter>
+    <Counter>\MSExchangeTransport ResourceThrottling(msexchangefrontendtransport)\Backpressure: Current Sustained Time in seconds</Counter>
+    <Counter>\MSExchangeTransport ResourceThrottling(msexchangedelivery)\Backpressure: Current Sustained Time in seconds</Counter>
+    <Counter>\MSExchangeTransport ResourceThrottling(msexchangesubmission)\Backpressure: Current Sustained Time in seconds</Counter>
+    <Counter>\Processor(_Total)\% Processor Time</Counter>
+    <Counter>\System\Processor Queue Length</Counter>
+    <Counter>\Memory\Available MBytes</Counter>
+    <Counter>\Memory\% Committed Bytes In Use</Counter>
+    <Counter>\LogicalDisk(*)\% Free Space</Counter>
+    <Counter>\LogicalDisk(*)\Avg. Disk sec/Read</Counter>
+    <Counter>\LogicalDisk(*)\Avg. Disk sec/Write</Counter>
+    <Counter>\.NET CLR Memory(*)\% Time in GC</Counter>
+    <Counter>\MSExchange MapiHttp Emsmdb\Averaged Latency</Counter>
+    <Counter>\MSExchange MapiHttp Emsmdb\Active User Count</Counter>
+    <Counter>\MSExchange RpcClientAccess\RPC Averaged Latency</Counter>
+    <Counter>\MSExchange RpcClientAccess\RPC Requests</Counter>
+    <Counter>\MSExchange RpcClientAccess\Active User Count</Counter>
+    <Counter>\MSExchange HttpProxy(*)\Average ClientAccess Server Processing Latency</Counter>
+    <Counter>\MSExchange HttpProxy(*)\Outstanding Proxy Requests</Counter>
+    <Counter>\MSExchange HttpProxy(*)\Proxy Requests/Sec</Counter>
+    <Counter>\MSExchange ActiveSync\Average Request Time</Counter>
+    <Counter>\MSExchange ActiveSync\Requests/sec</Counter>
+    <Counter>\MSExchange OWA\Average Response Time</Counter>
+    <Counter>\MSExchange OWA\Requests/sec</Counter>
+    <Counter>\MSExchangeWS\Average Response Time</Counter>
+    <Counter>\ASP.NET\Requests Queued</Counter>
+    <Counter>\ASP.NET Applications(*)\Requests in Application Queue</Counter>
+    <Counter>\MSExchangeIS Store(*)\RPC Average Latency</Counter>
+    <Counter>\MSExchangeIS Store(*)\RPC Operations/sec</Counter>
+    <Counter>\MSExchange Database ==&gt; Instances(*)\I/O Database Reads (Attached) Average Latency</Counter>
+    <Counter>\MSExchange Database ==&gt; Instances(*)\I/O Log Writes Average Latency</Counter>
+    <Counter>\MSExchange ADAccess Domain Controllers(*)\LDAP Read Time</Counter>
+    <Counter>\MSExchange ADAccess Domain Controllers(*)\LDAP Search Time</Counter>
+    <Counter>\Netlogon(*)\Semaphore Waiters</Counter>
+    <Counter>\Netlogon(*)\Average Semaphore Hold Time</Counter>
+    <Counter>\MSExchange Replication(*)\CopyQueueLength</Counter>
+    <Counter>\MSExchange Replication(*)\ReplayQueueLength</Counter>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Submission Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Poison Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Unreachable Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Internal Aggregate Delivery Queue Length (All Internal Queues)</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\External Aggregate Delivery Queue Length (All External Queues)</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Internal Largest Delivery Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\External Largest Delivery Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Retry Mailbox Delivery Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Internal Retry Remote Delivery Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\External Retry Remote Delivery Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Retry Non-Smtp Delivery Queue Length</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport Queues(_total)\Messages Queued For Delivery</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport ResourceThrottling(edgetransport)\Backpressure: Current Sustained Time in seconds</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport ResourceThrottling(msexchangefrontendtransport)\Backpressure: Current Sustained Time in seconds</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport ResourceThrottling(msexchangedelivery)\Backpressure: Current Sustained Time in seconds</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeTransport ResourceThrottling(msexchangesubmission)\Backpressure: Current Sustained Time in seconds</CounterDisplayName>
+    <CounterDisplayName>\Processor(_Total)\% Processor Time</CounterDisplayName>
+    <CounterDisplayName>\System\Processor Queue Length</CounterDisplayName>
+    <CounterDisplayName>\Memory\Available MBytes</CounterDisplayName>
+    <CounterDisplayName>\Memory\% Committed Bytes In Use</CounterDisplayName>
+    <CounterDisplayName>\LogicalDisk(*)\% Free Space</CounterDisplayName>
+    <CounterDisplayName>\LogicalDisk(*)\Avg. Disk sec/Read</CounterDisplayName>
+    <CounterDisplayName>\LogicalDisk(*)\Avg. Disk sec/Write</CounterDisplayName>
+    <CounterDisplayName>\.NET CLR Memory(*)\% Time in GC</CounterDisplayName>
+    <CounterDisplayName>\MSExchange MapiHttp Emsmdb\Averaged Latency</CounterDisplayName>
+    <CounterDisplayName>\MSExchange MapiHttp Emsmdb\Active User Count</CounterDisplayName>
+    <CounterDisplayName>\MSExchange RpcClientAccess\RPC Averaged Latency</CounterDisplayName>
+    <CounterDisplayName>\MSExchange RpcClientAccess\RPC Requests</CounterDisplayName>
+    <CounterDisplayName>\MSExchange RpcClientAccess\Active User Count</CounterDisplayName>
+    <CounterDisplayName>\MSExchange HttpProxy(*)\Average ClientAccess Server Processing Latency</CounterDisplayName>
+    <CounterDisplayName>\MSExchange HttpProxy(*)\Outstanding Proxy Requests</CounterDisplayName>
+    <CounterDisplayName>\MSExchange HttpProxy(*)\Proxy Requests/Sec</CounterDisplayName>
+    <CounterDisplayName>\MSExchange ActiveSync\Average Request Time</CounterDisplayName>
+    <CounterDisplayName>\MSExchange ActiveSync\Requests/sec</CounterDisplayName>
+    <CounterDisplayName>\MSExchange OWA\Average Response Time</CounterDisplayName>
+    <CounterDisplayName>\MSExchange OWA\Requests/sec</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeWS\Average Response Time</CounterDisplayName>
+    <CounterDisplayName>\ASP.NET\Requests Queued</CounterDisplayName>
+    <CounterDisplayName>\ASP.NET Applications(*)\Requests in Application Queue</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeIS Store(*)\RPC Average Latency</CounterDisplayName>
+    <CounterDisplayName>\MSExchangeIS Store(*)\RPC Operations/sec</CounterDisplayName>
+    <CounterDisplayName>\MSExchange Database ==&gt; Instances(*)\I/O Database Reads (Attached) Average Latency</CounterDisplayName>
+    <CounterDisplayName>\MSExchange Database ==&gt; Instances(*)\I/O Log Writes Average Latency</CounterDisplayName>
+    <CounterDisplayName>\MSExchange ADAccess Domain Controllers(*)\LDAP Read Time</CounterDisplayName>
+    <CounterDisplayName>\MSExchange ADAccess Domain Controllers(*)\LDAP Search Time</CounterDisplayName>
+    <CounterDisplayName>\Netlogon(*)\Semaphore Waiters</CounterDisplayName>
+    <CounterDisplayName>\Netlogon(*)\Average Semaphore Hold Time</CounterDisplayName>
+    <CounterDisplayName>\MSExchange Replication(*)\CopyQueueLength</CounterDisplayName>
+    <CounterDisplayName>\MSExchange Replication(*)\ReplayQueueLength</CounterDisplayName>
+  </PerformanceCounterDataCollector>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>00:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>01:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>02:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>03:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>04:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>05:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>06:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>07:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>08:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>09:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>10:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>11:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>12:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>13:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>14:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>15:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>16:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>17:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>18:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>19:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>20:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>21:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>22:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <Schedule>
+    <StartDate>1/1/2026</StartDate>
+    <StartTime>23:00:00</StartTime>
+    <Days>127</Days>
+  </Schedule>
+  <DataManager>
+    <Enabled>-1</Enabled>
+    <CheckBeforeRunning>0</CheckBeforeRunning>
+    <MinFreeDisk>0</MinFreeDisk>
+    <MaxSize>64</MaxSize>
+    <MaxFolderCount>72</MaxFolderCount>
+    <ResourcePolicy>1</ResourcePolicy>
+    <ReportFileName>report.html</ReportFileName>
+    <RuleTargetFileName>report.xml</RuleTargetFileName>
+  </DataManager>
+</DataCollectorSet>

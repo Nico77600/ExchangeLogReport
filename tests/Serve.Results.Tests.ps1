@@ -80,6 +80,7 @@ INSERT INTO smtp_transaction(time_ms,end_ms,server,direction,session_id,message_
     function Request($HostInfo, [string]$Path) {
         Invoke-WebRequest -Uri ($HostInfo.Url + $Path) -Headers @{ 'X-Portal-Token' = $HostInfo.Token } -SkipHttpErrorCheck -TimeoutSec 20
     }
+    function Get-Deferrals($Store, [string]$Identity) { $Store.Scalar('SELECT defers FROM message_rollup WHERE identity=@i', @{ '@i' = $Identity }) }
     function Get-Rows($HostInfo, [string]$Query) {
         $r = Request $HostInfo "/api/messages?$script:Period$Query"
         if ($r.StatusCode -ne 200) { return @() }
@@ -132,6 +133,49 @@ Describe 'Stored results: the reconciliation' {
         $refused.Family | Should -Be 7; $refused.Code | Should -Be 700
     }
 
+    It 'counts the DEFER events of a message, and no other, when it writes its row' {
+        Get-Deferrals $script:Store '<deferred@invalid>' | Should -Be 1
+        foreach ($id in '<delivered@invalid>', '<failed@invalid>', '<silent@invalid>', '<relayed@invalid>', '<refused@invalid>') { Get-Deferrals $script:Store $id | Should -Be 0 -Because $id }
+        $s = New-ResultStore 'deferrals'
+        try {
+            Add-Results $s
+            Write-Sql $s @"
+INSERT INTO message_event(time_ms,server,event_id,message_id,internal_id,log_id,sender,recipients,recipient_count) VALUES
+(@t+2000,'EX1','RECEIVE','<many@invalid>','9','m1','alpha@invalid','a@invalid;b@invalid;c@invalid',3),
+(@t+2100,'EX1','DEFER','<many@invalid>','9','m2','alpha@invalid','a@invalid;b@invalid;c@invalid',3),
+(@t+2200,'EX1','DEFER','<many@invalid>','9','m3','alpha@invalid','a@invalid',1),
+(@t+2300,'EX1','DEFER',NULL,'9','m4','alpha@invalid','b@invalid',1),
+(@t+2400,'EX1','SUBMITDEFER','<many@invalid>','9','m5','alpha@invalid','b@invalid',1),
+(@t+2500,'EX1','RESUBMITDEFER','<many@invalid>','9','m6','alpha@invalid','b@invalid',1);
+"@ @{ t = $script:Epoch }
+            Reconcile $s
+            Get-Deferrals $s '<many@invalid>' | Should -Be 2 -Because 'one for each DEFER event of the message, whatever the recipients; the deferral without a Message-ID and the deferrals of the submission are not its own'
+            Write-Sql $s "INSERT INTO message_event(time_ms,server,event_id,message_id,internal_id,log_id,sender,recipients,recipient_count) VALUES(@t+3000,'EX1','DEFER','<many@invalid>','9','m7','alpha@invalid','c@invalid',1)" @{ t = $script:Epoch }
+            Reconcile $s
+            Get-Deferrals $s '<many@invalid>' | Should -Be 3
+            $s.VerifyServeRollups().Verified | Should -BeTrue
+        } finally { $s.Dispose() }
+    }
+
+    It 'counts the deferrals a collection reads, in the production path, from every line of the message and not from the lines it read last' {
+        $s = New-ResultStore 'deferral-collection'
+        $folder = Join-Path $script:Work 'deferral-logs'; [void][IO.Directory]::CreateDirectory($folder)
+        $file = Join-Path $folder 'tracking.log'
+        $head = '#Fields: date-time,event-id,message-id,internal-message-id,log-id,sender-address,recipient-address'
+        try {
+            [IO.File]::WriteAllLines($file, @($head,
+                "$(Get-Iso $script:Epoch),RECEIVE,<later@invalid>,1,w1,sender@invalid,r@invalid",
+                "$(Get-Iso ($script:Epoch + 1000)),DEFER,<later@invalid>,1,w2,sender@invalid,r@invalid",
+                "$(Get-Iso ($script:Epoch + 2000)),DEFER,<later@invalid>,1,w3,sender@invalid,r@invalid"))
+            Collect-Tracking $s $folder
+            Get-Deferrals $s '<later@invalid>' | Should -Be 2
+            [IO.File]::AppendAllText($file, "$(Get-Iso ($script:Epoch + 3000)),DEFER,<later@invalid>,1,w4,sender@invalid,r@invalid`r`n$(Get-Iso ($script:Epoch + 4000)),DELIVER,<later@invalid>,1,w5,sender@invalid,r@invalid`r`n")
+            Collect-Tracking $s $folder
+            Get-Deferrals $s '<later@invalid>' | Should -Be 3
+            $s.VerifyServeRollups().Verified | Should -BeTrue
+        } finally { $s.Dispose() }
+    }
+
     It 'gives the same result as the report' {
         $q = [ExchangeLogReport.ReportRequest]::new()
         $q.StartMs = $script:Epoch - 86400000; $q.EndMs = $script:Epoch + 86400000
@@ -159,6 +203,12 @@ Describe 'Stored results: the reconciliation' {
             Write-Sql $copy "UPDATE message_rollup SET result=100 WHERE identity='<delivered@invalid>'; UPDATE message_rollup SET marks=4 WHERE identity='<silent@invalid>'"
             { $copy.VerifyServeRollups() } | Should -Throw '*result of a message differs*'
             Write-Sql $copy "UPDATE message_rollup SET marks=0 WHERE identity='<silent@invalid>'"
+            $copy.VerifyServeRollups().Verified | Should -BeTrue
+            Write-Sql $copy "UPDATE message_rollup SET defers=2 WHERE identity='<deferred@invalid>'"
+            { $copy.VerifyServeRollups() } | Should -Throw '*result of a message differs*'
+            Write-Sql $copy "UPDATE message_rollup SET defers=0 WHERE identity='<deferred@invalid>'"
+            { $copy.VerifyServeRollups() } | Should -Throw '*result of a message differs*'
+            Write-Sql $copy "UPDATE message_rollup SET defers=1 WHERE identity='<deferred@invalid>'"
             $copy.VerifyServeRollups().Verified | Should -BeTrue
         } finally { $copy.Dispose() }
     }
@@ -213,6 +263,22 @@ Describe 'Stored results: the portal' {
         $by['<delivered@invalid>'].Status | Should -BeExactly 'Delivered'
         $by['<failed@invalid>'].Status | Should -BeExactly 'Failed'
         @($rows | Where-Object { -not $_.'Message ID' })[0].Family | Should -BeExactly 'Refused (SMTP)'
+    }
+
+    It 'lists the count of the deferrals as the last column, and filters on it' {
+        $list = (Request $script:Http "/api/messages?$script:Period").Content | ConvertFrom-Json
+        $list.columns[-1].name | Should -BeExactly 'Deferrals'
+        $list.columns[-1].kind | Should -BeExactly 'num'
+        @($list.columns.name)[0..22] -join '|' | Should -BeExactly 'First event|Last event|Duration|Status|Sender|Recipients|Recipient count|Delivered|Failed|Subject|Size (KB)|Direction|Servers|Events|SMTP sessions|Message ID|Kind|Events count|Family|Result code|Sendings|Marks|Result'
+        $by = @{}; foreach ($r in @(Get-Rows $script:Http '')) { $by[$(if ($r.'Message ID') { $r.'Message ID' } else { 'refused' })] = $r }
+        $by['<deferred@invalid>'].Deferrals | Should -Be 1
+        foreach ($id in '<delivered@invalid>', '<failed@invalid>', '<silent@invalid>', '<relayed@invalid>', 'refused') { $by[$id].Deferrals | Should -Be 0 -Because $id }
+        $rows = @(Get-Rows $script:Http '&f.Deferrals=%3E0')
+        $rows.Count | Should -Be 1
+        $rows[0].'Message ID' | Should -BeExactly '<deferred@invalid>'
+        $id = $script:Store.Scalar("SELECT id FROM message_rollup WHERE identity='<deferred@invalid>'", $null)
+        $detail = (Request $script:Http "/api/messages/$($id)?$script:Period").Content | ConvertFrom-Json
+        $detail.columns[-1].name | Should -BeExactly 'Deferrals'
     }
 
     It 'lists the result of each message as the word of its pill, and keeps the status as it was' {

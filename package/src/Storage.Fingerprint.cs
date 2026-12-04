@@ -24,10 +24,13 @@ internal sealed record LogicalDigest(string Name, long Rows, long ComparedRows, 
 // caller checks that it did not go backwards). RollupValueMaxId: only the message_rollup_value rows up to this id are compared (rows above it may be added).
 // AuthColumns: access_client.auth_type (an added seventh key column) and client_session.auth_modes are allowed added columns of a source without them;
 // both tables are compared on the source columns in the source key order, and every added value must be the folded one ('' and NULL).
-// Schema14Columns: the columns schema 14 adds to existing tables (Store.Schema14Columns) are allowed added columns; every table is compared on its source columns.
+// Schema14Columns, Schema15Columns: the columns schema 14 and schema 15 add to existing tables (Store.Schema14Columns, Store.Schema15Columns) are allowed added columns; every table is compared on its source columns.
+// RollupOrderMasked: the rule columns and the columns that depend on the order of the events (sender, subject, direction, servers, family, result, sendings, marks) of the tracking rows
+// (kind 0) are not part of the digest; every other column, every SMTP-only row, the ids and the key set are. The migration to schema 15 computes again the rows whose events of one
+// instant were stored in another order than MessageEventOrder gives, and the rollup verification checks them by exact recomputation.
 internal sealed record LogicalComparison(bool AllowAddedHash, string[] ExcludedMetadata, string[] AddedTables,
     bool AllowAddedRollupSequence = false, bool FieldsDictionary = false, bool RollupCodes = false, bool ClientId = false,
-    bool RollupRulesMasked = false, bool RollupSequenceAdvance = false, long? RollupValueMaxId = null, bool AuthColumns = false, bool Schema14Columns = false)
+    bool RollupRulesMasked = false, bool RollupSequenceAdvance = false, long? RollupValueMaxId = null, bool AuthColumns = false, bool Schema14Columns = false, bool Schema15Columns = false, bool RollupOrderMasked = false)
 {
     public static readonly LogicalComparison Strict = new(false, [], []);
 }
@@ -41,6 +44,8 @@ internal static class StorageFingerprint
 
     // The message_rollup columns a migration recomputes with the current recipient rules (tracking rows only).
     private static readonly HashSet<string> RuleColumns = new(StringComparer.Ordinal) { "status", "recipients", "recipient_count", "delivered", "failed", "events" };
+    // The columns of the tracking rows that depend on the order of their events, besides the rule columns: the first value of the sender, the subject and the direction, the path of the servers, the result of the model.
+    private static readonly HashSet<string> OrderColumns = new(StringComparer.Ordinal) { "sender", "subject", "direction", "servers", "family", "result", "sendings", "marks" };
 
     private static string Quote(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
 
@@ -105,7 +110,8 @@ internal static class StorageFingerprint
                 additional.Any(c => !(comparison.AllowAddedHash && c == "msg_hash" && table.Name is "message_event" or "smtp_transaction") &&
                     !(dictionary && c == "fields_id") && !(comparison.ClientId && c == "client_id" && table.Name == "smtp_transaction") &&
                     !(authKey && c == "auth_type") && !(authModes && c == "auth_modes") &&
-                    !(comparison.Schema14Columns && Store.Schema14Columns.Any(added => added[0] == table.Name && added[1] == c))))
+                    !(comparison.Schema14Columns && Store.Schema14Columns.Any(added => added[0] == table.Name && added[1] == c)) &&
+                    !(comparison.Schema15Columns && Store.Schema15Columns.Any(added => added[0] == table.Name && added[1] == c))))
                 throw new StorageFailure("Unexpected column changes; copy verification failed.");
             if ((authKey && actual.Columns.Contains("auth_type", StringComparer.Ordinal)) || (authModes && actual.Columns.Contains("auth_modes", StringComparer.Ordinal)))
             {
@@ -124,9 +130,10 @@ internal static class StorageFingerprint
             command.CommandTimeout = 0;
             bool rollupCodes = comparison.RollupCodes && table.Name == "message_rollup";
             bool rulesMasked = comparison.RollupRulesMasked && table.Name == "message_rollup";
+            bool orderMasked = comparison.RollupOrderMasked && table.Name == "message_rollup";
             command.CommandText = "SELECT " + string.Join(",", table.Columns.Select(column => dictionary && column == "fields"
                 ? "COALESCE((SELECT d.\"text\" FROM \"source_fields\" d WHERE d.\"id\"=" + Quote(table.Name) + ".\"fields_id\")," + Quote(column) + ")"
-                : rulesMasked && RuleColumns.Contains(column)
+                : (rulesMasked && RuleColumns.Contains(column)) || (orderMasked && (RuleColumns.Contains(column) || OrderColumns.Contains(column)))
                 ? "CASE WHEN \"message_rollup\".\"kind\" IN (0,'message') THEN NULL ELSE " + (rollupCodes ? RollupColumn(column) : Quote(column)) + " END"
                 : rollupCodes ? RollupColumn(column)
                 : Quote(column))) + " FROM " + Quote(table.Name);

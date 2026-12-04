@@ -47,7 +47,7 @@ namespace ExchangeLogReport
             new[] { "ix_rollup_status_last", "message_rollup", "CREATE INDEX ix_rollup_status_last ON message_rollup(status,member_last_ms,member_first_ms,events_count,kind,direction,servers)" },
             // Sessions overlapping a period: start_ms bounds the range, end_ms and requests are read from the index entries (counts without row reads).
             new[] { "ix_session_time", "client_session", "CREATE INDEX ix_session_time ON client_session(start_ms,end_ms,requests)" },
-            // Schema 10: the identity indexes hold the hash and the time only (the rowid id is the implicit last key, so ORDER BY time_ms,id needs no sorter).
+            // Schema 10: the identity indexes hold the hash and the time only (the rowid id is the implicit last key): the events of an identity come in time_ms order from the index, and only the events of one instant are sorted, by MessageEventOrder.
             // The hash is a lookup accelerator, never an identity: every lookup compares message_id COLLATE BINARY on the table row.
             new[] { "ix_msg_identity_time", "message_event", "CREATE INDEX ix_msg_identity_time ON message_event(msg_hash,time_ms)" },
             new[] { "ix_smtp_identity_time", "smtp_transaction", "CREATE INDEX ix_smtp_identity_time ON smtp_transaction(msg_hash,time_ms)" },
@@ -1020,10 +1020,20 @@ UPDATE source_file SET fields_id=(SELECT d.id FROM source_fields d WHERE d.text=
             if (ReadOnly) throw new InvalidOperationException("Rollup reconciliation requires a writable collection transaction.");
             if (transaction == null) throw new ArgumentNullException(nameof(transaction));
             LastReconciledKeys = 0;
-            if (messages.Length == 0 && smtp.Length == 0) return;
             long flipped;
             ForgetStatHours();
             var results = PrepareResults(transaction, out flipped);
+            if (messages.Length == 0 && smtp.Length == 0)
+            {
+                // A commit without keys still moves the end of the logs of its servers: the context is refreshed (as the queue path does), and the messages it made
+                // out of date are reconciled now.
+                if (flipped > 0)
+                {
+                    ReconcileMessageRollupsCore(transaction);
+                    RefreshSchema14Derived(transaction);
+                }
+                return;
+            }
             using (var reconciler = new RollupReconciler(this, transaction, results, held, true))
             {
                 reconciler.PrepareHeldCounts(messages, hashes);
@@ -1159,7 +1169,8 @@ UPDATE source_file SET fields_id=(SELECT d.id FROM source_fields d WHERE d.text=
             // The message_rollup table has the result columns of schema 14 (the migration steps before it reconcile through the same code), and the
             // connection runs without triggers: the rows it writes are queued for the hourly statistics here, as tr_message_rollup_stat_* would.
             // _updateInPlace: the recomputation of the stored rows of the upgrade to schema 14 (every key has its row).
-            readonly bool _results, _queueStats, _updateInPlace;
+            // _defers: the table has the count of the deferrals of schema 15, written with the result.
+            readonly bool _results, _queueStats, _updateInPlace, _defers;
             ReportBuilder.RollupReads _reads;   // the two reads of every message key, as raw statements (null: RawRollupReads off)
             object[] _current;
             long _currentKey;
@@ -1186,6 +1197,7 @@ UPDATE source_file SET fields_id=(SELECT d.id FROM source_fields d WHERE d.text=
                 using (var c = store.Command("SELECT id,text FROM message_rollup_value;", tx))
                 using (var r = c.ExecuteReader()) while (r.Read()) _codes[r.GetString(1)] = r.GetInt64(0);
                 _results = store.HasRollupResultColumns(tx);
+                _defers = _results && store.HasRollupDefersColumn(tx);
                 bool statTables = _results && store.TriggersOff && store.TableExists("mail_stat_dirty", tx);
                 _queueStats = statTables && !memoryStats;
                 _noteStats = statTables && memoryStats;
@@ -1278,7 +1290,7 @@ UPDATE source_file SET fields_id=(SELECT d.id FROM source_fields d WHERE d.text=
                 if (_reads != null) _reads.Hash = key[2];
                 long mark = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (_reads != null) { if (kind == "message") _reads.ChooseHeld(identity); else { _reads.EventsHeld = false; _reads.SmtpHeld = false; } }
-                var row = ReportBuilder.ReadServeRollupBounds(SourceFor, kind, identity, true, out events, out smtpFirst, out smtpLast, _reads, rules: _rules);
+                var row = ReportBuilder.ReadServeRollupBounds(SourceFor, kind, identity, true, out events, out smtpFirst, out smtpLast, _reads, rules: _rules, eventsOrder: MessageEventOrder.OrderByOf(_results));
                 long read = System.Diagnostics.Stopwatch.GetTimestamp();
                 _store.RollupReadTicks += read - mark;
                 var item = new Pending { Kind = kind, Identity = identity, Hash = key[2], ClearQueue = clearQueue, Row = row, Events = events, SmtpFirst = smtpFirst, SmtpLast = smtpLast };
@@ -1321,15 +1333,15 @@ UPDATE source_file SET fields_id=(SELECT d.id FROM source_fields d WHERE d.text=
                 _delete = new Prepared(_store, "DELETE FROM message_rollup WHERE kind=@p0 AND identity=@p1;", 2);
                 _clear = new Prepared(_store, "DELETE FROM message_rollup_dirty WHERE kind=@p0 AND identity=@p1;", 2);
                 // The result columns: the family, the code, the sendings and the marks of the result model.
-                _upsert = new Prepared(_store, @"INSERT INTO message_rollup(kind,identity,msg_hash,first_ms,last_ms,member_first_ms,member_last_ms,status,sender,recipients,recipient_count,delivered,failed,subject,size_kb,direction,servers,events,events_count,smtp_count" + (_results ? ",family,result,sendings,marks" : "") + @")
-VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,@p19" + (_results ? ",@p20,@p21,@p22,@p23" : "") + @")
+                _upsert = new Prepared(_store, @"INSERT INTO message_rollup(kind,identity,msg_hash,first_ms,last_ms,member_first_ms,member_last_ms,status,sender,recipients,recipient_count,delivered,failed,subject,size_kb,direction,servers,events,events_count,smtp_count" + (_results ? ",family,result,sendings,marks" + (_defers ? ",defers" : "") : "") + @")
+VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12,@p13,@p14,@p15,@p16,@p17,@p18,@p19" + (_results ? ",@p20,@p21,@p22,@p23" + (_defers ? ",@p24" : "") : "") + @")
 ON CONFLICT(kind,identity) DO UPDATE SET first_ms=excluded.first_ms,last_ms=excluded.last_ms,member_first_ms=excluded.member_first_ms,member_last_ms=excluded.member_last_ms,status=excluded.status,sender=excluded.sender,
 recipients=excluded.recipients,recipient_count=excluded.recipient_count,delivered=excluded.delivered,failed=excluded.failed,subject=excluded.subject,size_kb=excluded.size_kb,
 direction=excluded.direction,servers=excluded.servers,events=excluded.events,events_count=excluded.events_count,smtp_count=excluded.smtp_count" +
-                    (_results ? ",family=excluded.family,result=excluded.result,sendings=excluded.sendings,marks=excluded.marks" : "") + ";", _results ? 24 : 20);
+                    (_results ? ",family=excluded.family,result=excluded.result,sendings=excluded.sendings,marks=excluded.marks" + (_defers ? ",defers=excluded.defers" : "") : "") + ";", _results ? (_defers ? 25 : 24) : 20);
                 if (_updateInPlace)
                     _update = new Prepared(_store, @"UPDATE message_rollup SET first_ms=@p3,last_ms=@p4,member_first_ms=@p5,member_last_ms=@p6,status=@p7,sender=@p8,recipients=@p9,recipient_count=@p10,delivered=@p11,failed=@p12,
-subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@p18,smtp_count=@p19,family=@p20,result=@p21,sendings=@p22,marks=@p23 WHERE kind=@p0 AND identity=@p1;", 24);
+subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@p18,smtp_count=@p19,family=@p20,result=@p21,sendings=@p22,marks=@p23" + (_defers ? ",defers=@p24" : "") + " WHERE kind=@p0 AND identity=@p1;", _defers ? 25 : 24);
                 if (_noteStats) _statOld = new Prepared(_store, "SELECT member_last_ms,events_count FROM message_rollup WHERE kind=@p0 AND identity=@p1;", 2);
                 if (_queueStats) _statQueue = new Prepared(_store, "INSERT OR IGNORE INTO mail_stat_dirty SELECT id FROM message_rollup WHERE kind=@p0 AND identity=@p1;", 2);
                 if (RawRollupReads) _reads = new ReportBuilder.RollupReads(_store, _results) { Held = _held };
@@ -1393,7 +1405,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
                         u.Set(13, row[9] ?? DBNull.Value); u.Set(14, row[10] ?? DBNull.Value);
                         u.Set(15, direction); u.Set(16, servers); u.Set(17, eventCodes);
                         u.Set(18, events); u.Set(19, row[14] ?? DBNull.Value);
-                        if (_results) { u.Set(20, stored.Family); u.Set(21, stored.Code); u.Set(22, stored.Sendings); u.Set(23, stored.Marks); }
+                        if (_results) { u.Set(20, stored.Family); u.Set(21, stored.Code); u.Set(22, stored.Sendings); u.Set(23, stored.Marks); if (_defers) u.Set(24, stored.Defers); }
                     }
                     // The recomputation of the stored rows changes them in place: an upsert would take a sequence number for every row it only updates.
                     if (_update != null)
@@ -1757,10 +1769,10 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
         }
 
         /// <summary>The result stored in message_rollup for one key.</summary>
-        internal struct StoredResult { public long Family, Code, Sendings, Marks; }
+        internal struct StoredResult { public long Family, Code, Sendings, Marks, Defers; }
 
         /// <summary>
-        /// The stored result of a message (family, code, sendings, marks) from the events of its identity, through the result model with the context of
+        /// The stored result of a message (family, code, sendings, marks, deferrals) from the events of its identity, through the result model with the context of
         /// the store (the proof rules, the Discover snapshots, the end of the logs of each server, the expiry time). The same events and the same
         /// context as the report give the same result; the sentences are not built. An event without a Message-ID is not read, and the link of a
         /// message to the report of another message is not drawn: both are known to the report only.
@@ -1768,10 +1780,14 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
         internal sealed class ResultReads
         {
             // The columns of the events as the report reads them (the model's layout: index 21 network_id, 22 custom_data).
-            internal const string EventsSql = "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY ORDER BY time_ms,id;";
+            const string EventsFrom = "SELECT message_id,time_ms,server,event_id,source,internal_id,sender,recipients,recipient_status,recipient_count,total_bytes,subject,client_ip,client_host,server_host,connector,source_context,directionality,related_recipient,reference,server_ip,network_id,custom_data FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY";
+            internal static readonly string EventsSql = EventsFrom + MessageEventOrder.OrderBy;
+            /// <summary>The events in the order of their row ids, for the verification of a database written before their order was settled by content.</summary>
+            internal const string StoredEventsSql = EventsFrom + MessageEventOrder.StoredOrderBy;
             readonly ResultContext _context;
+            readonly string _eventsSql;
 
-            internal ResultReads(ResultContext context) { _context = context; }
+            internal ResultReads(ResultContext context, bool storedOrder = false) { _context = context; _eventsSql = storedOrder ? StoredEventsSql : EventsSql; }
 
             /// <summary>The code of an identity that has SMTP rows and no tracking event, from its 3.1 status (the family is the one of the status).</summary>
             static long SmtpOnlyCode(string status)
@@ -1811,7 +1827,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
                 }
                 if (events == 0) return new StoredResult { Family = Store.LegacyResultFamily(status), Code = SmtpOnlyCode(status), Sendings = 1, Marks = 0 };
                 var journey = new Journey();
-                foreach (var r in ServeRows(command, EventsSql, false))
+                foreach (var r in ServeRows(command, _eventsSql, false))
                 {
                     var row = new object[r.Length];
                     for (int i = 0; i < row.Length; i++) row[i] = r[i] == null ? null : Packed.Unpack(r[i]);
@@ -1830,8 +1846,8 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
             internal StoredResult FromJourney(Journey journey, string status)
             {
                 var result = ResultModel.ClassifyJourney(journey, _context);
-                if (result.Family == ResultFamily.None) return new StoredResult { Family = Store.LegacyResultFamily(status), Code = 0, Sendings = Math.Max(1, result.Sendings), Marks = (long)(int)result.Marks };
-                return new StoredResult { Family = (long)(int)result.Family, Code = (long)(int)result.Code, Sendings = result.Sendings, Marks = (long)(int)result.Marks };
+                if (result.Family == ResultFamily.None) return new StoredResult { Family = Store.LegacyResultFamily(status), Code = 0, Sendings = Math.Max(1, result.Sendings), Marks = (long)(int)result.Marks, Defers = result.Defers };
+                return new StoredResult { Family = (long)(int)result.Family, Code = (long)(int)result.Code, Sendings = result.Sendings, Marks = (long)(int)result.Marks, Defers = result.Defers };
             }
         }
 
@@ -1875,7 +1891,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
             {
                 WantRows = wantRows;
                 Events = new Prepared(store, "SELECT time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality,recipient_status,related_recipient,connector,server_host,server_ip" +
-                    (wantRows ? ",source,internal_id,source_context,reference,network_id,custom_data" : "") + " FROM message_event WHERE msg_hash=@p0 AND message_id=@p1 COLLATE BINARY ORDER BY time_ms,id;", 2);
+                    (wantRows ? ",source,internal_id,source_context,reference,network_id,custom_data" : "") + " FROM message_event WHERE msg_hash=@p0 AND message_id=@p1 COLLATE BINARY" + MessageEventOrder.OrderByOf(wantRows), 2);
                 Counter = new Prepared(store, "SELECT COUNT(*),MIN(time_ms),MAX(time_ms) FROM smtp_transaction WHERE msg_hash=@p0 AND message_id=@p1 COLLATE BINARY;", 2);
                 Smtp = new Prepared(store, "SELECT time_ms,end_ms,server,mail_from,rcpts,status,direction FROM smtp_transaction WHERE id=@p0 AND message_id IS NULL AND direction='Receive' AND (status IS NULL OR status<>'Accepted');", 1);
                 // The first row, the last row and the servers of a message that has SMTP rows and no tracking event.
@@ -2019,7 +2035,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
         /// through its raw statements, the rare other reads through command; the row then has no Duration (null, the reconciliation does not store it)
         /// and the empty route and transcript lists of reads. sentStatus: the status of an SMTP-only row (SmtpOnlyStatus). rules: the stored rules of the external status of the database (MailFlowRules.Read; Off for a schema-12 database).
         /// </summary>
-        internal static object[] ReadServeRollupBounds(Func<string, SqliteCommand> command, string kind, string identity, bool reuse, out long eventCount, out long? smtpFirstMs, out long? smtpLastMs, RollupReads reads = null, bool sentStatus = true, MailFlowRules rules = null)
+        internal static object[] ReadServeRollupBounds(Func<string, SqliteCommand> command, string kind, string identity, bool reuse, out long eventCount, out long? smtpFirstMs, out long? smtpLastMs, RollupReads reads = null, bool sentStatus = true, MailFlowRules rules = null, string eventsOrder = null)
         {
             // Retain recipient summary state, not the event history or SMTP conversation arrays.
             eventCount = 0; smtpFirstMs = null; smtpLastMs = null;
@@ -2088,7 +2104,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
                 if (reads.WantRows) reads.Journey = journey;
             }
             else if (kind == "message")
-            foreach (var row in ServeRows(command, "SELECT time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality,recipient_status,related_recipient,connector,server_host,server_ip FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY ORDER BY time_ms,id;", !reuse))
+            foreach (var row in ServeRows(command, "SELECT time_ms,server,event_id,sender,recipients,recipient_count,total_bytes,subject,directionality,recipient_status,related_recipient,connector,server_host,server_ip FROM message_event WHERE msg_hash=@h AND message_id=@m COLLATE BINARY" + (eventsOrder ?? MessageEventOrder.OrderBy), !reuse))
             {
                 journey = AccumulateEvent(journey, summary, identity, L(row[0]), S(row[1]), S(row[2]), S(row[3]), S(row[4]), L(row[5]), L(row[6]), S(row[7]), S(row[8]), S(row[9]), S(row[10]), S(row[11]), S(row[12]), S(row[13]));
                 eventCount++;
@@ -2186,7 +2202,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
         }
 
         /// <summary>
-        /// One tracking event of a journey (columns of the rollup event read, in time_ms,id order): the journey's first values, bounds, size and
+        /// One tracking event of a journey (columns of the rollup event read, in MessageEventOrder): the journey's first values, bounds, size and
         /// recipient count, and the recipient summary. Shared by the reads of one identity and by the merge-scan verification.
         /// </summary>
         internal static Journey AccumulateEvent(Journey journey, JourneySummary summary, string identity, long time, string server, string eventId, string sender,
@@ -2239,7 +2255,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
 
         /// <summary>
         /// The rules of the tracking rollup row, fed one identity at a time by the merge-scan verification: Begin, one Event per tracking row of the
-        /// identity (columns 2.. of RollupMergeScan.EventsSql, in time_ms,id order), then Row with the count of its SMTP rows. SentSmtpStatus: the status
+        /// identity (columns 2.. of RollupMergeScan.EventsSql, in MessageEventOrder), then Row with the count of its SMTP rows. SentSmtpStatus: the status
         /// of the identities without tracking event that the merge scan computes itself (SmtpOnlyStatus).
         /// </summary>
         internal abstract class RollupRules
@@ -2294,7 +2310,9 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
         internal sealed class HeldEvent
         {
             public long RowId, TimeMs, RecipientCount, TotalBytes;
-            public string Server, EventId, Source, InternalId, NetworkId, Sender, Recipients, RecipientStatus, Subject, ServerIp, ServerHost, Connector, SourceContext, Related, Reference, Directionality, CustomData;
+            /// <summary>The rank of the event in MessageEventOrder, read once when the row is held.</summary>
+            public double Rank;
+            public string Server, EventId, Source, InternalId, NetworkId, Sender, Recipients, RecipientStatus, Subject, ClientIp, ClientHost, ServerIp, ServerHost, Connector, SourceContext, Related, Reference, Directionality, CustomData;
         }
 
         /// <summary>The columns of an SMTP row that the rollup of an SMTP-only identity reads.</summary>
@@ -2306,14 +2324,11 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
             public List<HeldEvent> Events;
             public List<HeldSmtp> Smtp;
 
-            static readonly Comparison<HeldEvent> ByTime = (a, b) =>
-            {
-                return a.TimeMs != b.TimeMs ? (a.TimeMs < b.TimeMs ? -1 : 1) : a.RowId < b.RowId ? -1 : a.RowId > b.RowId ? 1 : 0;
-            };
+            static readonly Comparison<HeldEvent> ByTime = MessageEventOrder.Compare;
 
             static readonly Comparison<HeldSmtp> SmtpByTime = (a, b) => a.TimeMs != b.TimeMs ? (a.TimeMs < b.TimeMs ? -1 : 1) : a.RowId < b.RowId ? -1 : a.RowId > b.RowId ? 1 : 0;
 
-            /// <summary>The events in the order of ORDER BY time_ms,id.</summary>
+            /// <summary>The events in the order of MessageEventOrder.</summary>
             public List<HeldEvent> OrderedEvents() { if (Events.Count > 1) Events.Sort(ByTime); return Events; }
 
             /// <summary>The SMTP rows in the order of ORDER BY time_ms,id.</summary>
@@ -2360,7 +2375,7 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
             return text.AsSpan().IndexOf('\0') < 0 && text.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF') < 0;
         }
 
-        static readonly int[] EventTextCells = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 18, 19, 20, 21, 26 };
+        static readonly int[] EventTextCells = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 26 };
 
         Key KeyOf(string identity)
         {
@@ -2381,8 +2396,8 @@ subject=@p13,size_kb=@p14,direction=@p15,servers=@p16,events=@p17,events_count=@
             var key = KeyOf(identity);
             if (key.Events == null) key.Events = new List<HeldEvent>(4);
             key.Events.Add(new HeldEvent {
-                RowId = rowId, TimeMs = (long)row[0], RecipientCount = (long)row[10], TotalBytes = (long)row[11], Server = (string)row[1], EventId = (string)row[2], Source = (string)row[3], InternalId = (string)row[5],
-                NetworkId = (string)row[6], Sender = (string)row[7], Recipients = (string)row[8], RecipientStatus = (string)row[9], Subject = (string)row[12], ServerIp = (string)row[15], ServerHost = (string)row[16],
+                RowId = rowId, TimeMs = (long)row[0], Rank = MessageEventOrder.RankOf((string)row[2]), RecipientCount = (long)row[10], TotalBytes = (long)row[11], Server = (string)row[1], EventId = (string)row[2], Source = (string)row[3], InternalId = (string)row[5],
+                NetworkId = (string)row[6], Sender = (string)row[7], Recipients = (string)row[8], RecipientStatus = (string)row[9], Subject = (string)row[12], ClientIp = (string)row[13], ClientHost = (string)row[14], ServerIp = (string)row[15], ServerHost = (string)row[16],
                 Connector = (string)row[17], SourceContext = (string)row[18], Related = (string)row[19], Reference = (string)row[20], Directionality = (string)row[21], CustomData = (string)row[26] });
             int n; _eventsByHash.TryGetValue(hash, out n); _eventsByHash[hash] = n + 1;
             _rows++;

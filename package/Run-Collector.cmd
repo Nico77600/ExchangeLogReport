@@ -6,6 +6,9 @@ rem Server garbage collector with 4 heaps not tied to processors: fewer, shorter
 set DOTNET_gcServer=1
 set DOTNET_GCHeapCount=4
 set DOTNET_GCNoAffinitize=1
+rem The runtime settings of the bundled PowerShell (profile-guided optimization off, a generation 0 budget of 32 MB, startup hooks off) are in powershell\pwsh.runtimeconfig.json.
+rem The server collector keeps the generation 0 budget that it computes for itself: the environment wins over that file, and 0 asks for the computed value.
+set DOTNET_GCgen0MaxBudget=0
 if not exist "%~dp0powershell\pwsh.exe" (
   echo The bundled PowerShell runtime is missing. Extract the complete package.
   exit /b 1

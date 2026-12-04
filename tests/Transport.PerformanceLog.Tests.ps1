@@ -302,6 +302,33 @@ Describe 'The managed reader of the CSV' {
             $r.Partial | Should -BeFalse
         }
     }
+    It 'refuses a segment whose creation time is after its first sample: no server is more than 12 hours behind UTC' {
+        $csv = Join-Path $TestDrive 'created-late.csv'
+        # The source is in UTC: the first sample says T0, and the file was created 13 hours later.
+        Write-PerfCsv $csv @($script:Sub) (New-Rows 5 { param($i) @(1) }) $script:T0 0
+        $late = Read-Csv $csv $script:T0.AddHours(13) $script:T0.AddHours(14)
+        $late.Problem | Should -Be 'the creation time of the segment is after its first sample'
+        $late.Rows | Should -Be 0
+        # The same file created 11 hours after its first sample is a server of the Pacific, whose clock is 11 hours behind UTC: read.
+        (Read-Csv $csv $script:T0.AddHours(11) $script:T0.AddHours(12)).Problem | Should -BeNullOrEmpty
+        # A clock 12 hours behind UTC (the last zone) is read, one 13 hours behind is not a zone.
+        Write-PerfCsv $csv @($script:Sub) (New-Rows 5 { param($i) @(1) }) $script:T0 720
+        (Read-Csv $csv $script:T0 $script:T0.AddHours(1)).Problem | Should -BeNullOrEmpty
+        Write-PerfCsv $csv @($script:Sub) (New-Rows 5 { param($i) @(1) }) $script:T0 780
+        (Read-Csv $csv $script:T0 $script:T0.AddHours(1)).Problem | Should -Be 'the creation time of the segment is after its first sample'
+        # A creation time long before the first sample is not refused.
+        Write-PerfCsv $csv @($script:Sub) (New-Rows 5 { param($i) @(1) }) $script:T0 0
+        (Read-Csv $csv $script:T0.AddHours(-30) $script:T0.AddHours(-29)).Problem | Should -BeNullOrEmpty
+    }
+    It 'refuses a segment whose creation time is after its last write, and reads one created at the instant of its last write' {
+        $csv = Join-Path $TestDrive 'created-after-write.csv'
+        Write-PerfCsv $csv @($script:Sub) (New-Rows 5 { param($i) @(1) }) $script:T0 -60
+        $r = Read-Csv $csv $script:T0.AddMinutes(61) $script:T0.AddMinutes(60)
+        $r.Problem | Should -Be 'the creation time of the segment is after its last write'
+        $r.Rows | Should -Be 0
+        (Read-Csv $csv $script:T0 $script:T0).Problem | Should -BeNullOrEmpty
+        (Read-Csv $csv $script:T0.AddMinutes(60) $script:T0.AddMinutes(60)).Problem | Should -BeNullOrEmpty
+    }
     It 'refuses a header without the performance CSV title, and a file with nothing usable; an offset in the header is not needed' {
         $csv = Join-Path $TestDrive 'bad.csv'
         [IO.File]::WriteAllText($csv, "`"Time`",`"\\X\MSExchangeTransport Queues(_total)\Submission Queue Length`"`r`n`"11/20/2026 08:00:00.000`",`"1`"`r`n")
@@ -595,6 +622,19 @@ Describe 'Which segments are never read' -Skip:(-not $script:HasRelog) {
         Invoke-PerfRun $lab | Out-Null
         (Get-Starts) | Should -Be $starts
     }
+    It 'never reads a segment created after its last write (a copy or a restore), with one warning, and starts nothing for it' {
+        $lab = New-PerfLab 'created-late'
+        $path = New-Segment $lab.Folder (Get-SegmentName $script:T0) $script:T0 20
+        [IO.File]::SetCreationTimeUtc($path, $script:T0.AddHours(2))
+        New-Segment $lab.Folder (Get-SegmentName $script:T0.AddHours(5)) $script:T0.AddHours(5) 10 -Active | Out-Null
+        $starts = Get-Starts
+        $run = Invoke-PerfRun $lab
+        (Get-Starts) | Should -Be $starts
+        $run.Text | Should -Match 'WARN\|EXCH01 ExchangeDiagnosticsDailyPerformanceLog_\d{8}\.blg: the performance log segment is skipped \(created after its last write\)'
+        $run.Job.Errors | Should -Be 1
+        (Get-Value $lab.Database "SELECT COUNT(*) FROM queue_stat_hour") | Should -Be 0
+        (Invoke-PerfRun $lab).Text | Should -Not -Match 'skipped'
+    }
     It 'reads nothing and starts nothing when the folder has no segment, or does not exist' {
         $lab = New-PerfLab 'none'
         $starts = Get-Starts
@@ -771,6 +811,27 @@ Describe 'Relog as a child process' -Skip:(-not $script:HasRelog) {
         $run = Invoke-PerfRun $lab @{ PerfLogWorkFileBytes = 4503599627370496 }
         (Get-Starts) | Should -Be $starts
         $run.Text | Should -Match 'has less than \d+ MB free'
+        $run.Text | Should -Match 'twice the limit of the work file'
+        $run.Text | Should -Match 'the free space of the volume is what bounds it, and it is checked before every segment'
+    }
+    It 'refuses a work folder that is below a link, at any depth up to the root of the volume, and reads one that is not' {
+        $real = Join-Path $TestDrive 'parents-real'; [void][IO.Directory]::CreateDirectory((Join-Path $real 'one\two'))
+        $link = Join-Path $TestDrive 'parents-link'
+        New-Item -ItemType Junction -Path $link -Target $real | Out-Null
+        $starts = Get-Starts
+        foreach ($deep in 'work', 'one\two\work', 'not-created\work') {
+            $run = Invoke-PerfRun (& $script:Fresh ('parent-' + $deep.Length)) @{ PerfLogWorkFolder = (Join-Path $link $deep) }
+            (Get-Starts) | Should -Be $starts -Because $deep
+            $run.Text | Should -Match ([regex]::Escape("a folder above the work folder is a link that is not accepted ($link)")) -Because $deep
+        }
+        Test-Path -LiteralPath (Join-Path $real 'not-created') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $real 'work') | Should -BeFalse
+        # Nothing was changed for a folder whose parents are plain folders.
+        $lab = & $script:Fresh 'parent-plain'
+        Set-RelogProgram (New-FakeRelog 'plainparent' 0 1)
+        Invoke-PerfRun $lab @{ PerfLogWorkFolder = (Join-Path $lab.Dir 'one\two\work') } | Out-Null
+        (Get-Starts) | Should -Be ($starts + 1)
+        Remove-Item -LiteralPath $link -Force
     }
     It 'writes the work file in the folder given by the options, never in the temporary folder, and refuses a reparse point' {
         $lab = & $script:Fresh 'folder'
@@ -905,6 +966,17 @@ Describe 'Segments through a stand-in for relog' {
         $again = Invoke-PerfRun $lab
         (Get-Starts) | Should -Be ($starts + 1)
         $again.Text | Should -BeNullOrEmpty
+    }
+    It 'does not read a segment whose creation time is after its first sample: a failure of the segment, tried once more, then skipped' {
+        $lab = & $script:StandIn 'created-before-sample'
+        $csv = Join-Path $TestDrive 'created-before-sample.csv'
+        Write-PerfCsv $csv $script:Columns (New-Rows 10 { param($i) @(1, 1) }) $script:T0 780
+        Set-RelogProgram (New-CsvRelog 'createdlate' $csv)
+        $run = Invoke-PerfRun $lab
+        $run.Text | Should -Match 'performance log not read \(the creation time of the segment is after its first sample\), 4096 bytes, [\d.]+ s, try 1 of 2'
+        (Get-Value $lab.Database "SELECT COUNT(*) FROM queue_stat_hour") | Should -Be 0
+        (Invoke-PerfRun $lab).Text | Should -Match 'try 2 of 2: skipped'
+        (Invoke-PerfRun $lab).Text | Should -BeNullOrEmpty
     }
     It 'takes relog exit 0x800007D5 (no selected counter in the segment) as no data: one information line, read once, never retried, no warning, no error' {
         $lab = & $script:StandIn 'nocounter'

@@ -45,11 +45,15 @@ namespace ExchangeLogReport
         public string Front, Back, Action, Detail, RequestId, Source = "FE", Needle, Needle2;
         public int Status, Count = 1, Failures;
         public bool Batch;
+        public byte Soft;   // not 0: the step is kept for a reason that depends on the other requests of the session; the session settles it when it is written
         public Dictionary<string, int> BatchActions;
     }
 
-    /// <summary>Steps of one session written for one log file (MaxSessionSteps applies per file).</summary>
-    sealed class FileSteps { public int Count; public SessionStep Last; }
+    /// <summary>
+    /// Steps of one session written for one log file (MaxSessionSteps applies per file). First: the step of the first request of the file in the session.
+    /// LastT and LastFailed: the time and the outcome of the latest request of the file in the session.
+    /// </summary>
+    sealed class FileSteps { public int Count; public SessionStep Last, First; public long LastT; public bool LastFailed; }
 
     sealed class ClientSession
     {
@@ -60,13 +64,19 @@ namespace ExchangeLogReport
         public SortedSet<string> Fronts = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         public SortedSet<string> Backs = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         public List<string> Ips = new List<string>();
+        // The time of the request each value comes from (the values that are the first or the last of the session are chosen by it, not by the order the files are applied).
+        public long MailboxMs, AgentMs, DeviceMs, DeviceTypeMs, SoftwareMs, ModeMs;
+        public List<long> IpMs = new List<long>();
         public Dictionary<string, long> Actions = new Dictionary<string, long>(StringComparer.Ordinal);
         public Dictionary<string, long> Statuses = new Dictionary<string, long>(StringComparer.Ordinal);
         public Dictionary<string, long> Auths = new Dictionary<string, long>(StringComparer.Ordinal);   // authentication type tokens of the front-end requests
         public List<SessionStep> Steps = new List<SessionStep>();
         public Dictionary<long, FileSteps> PerFile = new Dictionary<long, FileSteps>();
         public List<long> Absorbed = new List<long>();
-        public bool LastWasFailure, Dead;
+        public bool Dead, SoftPending;
+        // The times of the first SessionDetailRequests requests of the session, in order (HeadCount of them): a request is in the detail of the timeline when its time is among them.
+        public long[] Head;
+        public int HeadCount;
     }
 
     /// <summary>A MAPI or ActiveSync back-end line of a real user, as read by a parse thread.</summary>
@@ -79,377 +89,6 @@ namespace ExchangeLogReport
         public string Upn;   // MAPI back end: the UPN of the authenticated user (SID evidence)
         public string Mailbox;   // ActiveSync back end: the address of the mailbox the line opened (SmtpAdrs), read only when its user is a SID
         public string Agent, Device, Error, Access, Needle, Needle2, HasCmd;
-    }
-
-    /// <summary>What the logs say of one security identifier: one row of identity_map.</summary>
-    sealed class IdentityEntry
-    {
-        public string Sid, User, Status = IdentityMap.Unresolved;
-        public readonly Dictionary<string, Dictionary<string, long>> Names = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);   // kind -> name -> lines
-        public readonly Dictionary<string, long[]> Days = new Dictionary<string, long[]>(StringComparer.Ordinal);   // back-end kind -> first and last UTC day of its lines
-        public readonly Dictionary<string, long> Hints = new Dictionary<string, long>(StringComparer.Ordinal);   // account the device reported (or "eas-backend:" account of its device) -> lines
-        public long Lines, FirstMs, LastMs;
-        public long? ResolvedMs, AppliedMs;
-        public bool Dirty;
-        public bool System;     // User matches Noise.SystemUserPatterns
-        public bool Unmerged;   // merged with User, then no longer resolved in this collection (the merge stays)
-        public string Ignored;  // the mapping file entry the logs contradict (null: none)
-        public bool Literal;    // resolved to an address kept as logged: no account form is made of it
-        public string RenameFrom;   // the address the rows were merged with, while only a back-end log named the SID, and stronger evidence now names an account
-
-        /// <summary>The account the rows of the SID were merged with while it was resolved, for a SID no longer resolved (null otherwise).</summary>
-        public string MergedWith { get { return Status != IdentityMap.Resolved && AppliedMs != null ? User : null; } }
-    }
-
-    /// <summary>
-    /// Evidence of the security identifiers (SIDs) Exchange logs as the user of token (OAuth) requests, and their resolution: a SID resolves
-    /// to an account only when every line that pairs it with a name names that account. Within one kind of evidence every name must be the
-    /// same account (same bare name, same domain when both have one), and the kinds must agree with each other; any disagreement makes the SID
-    /// ambiguous: it stays as logged. The anchor kind (the account's own ActiveSync, OWA or ECP lines) resolves at once; the mapi-backend kind
-    /// (a join of the back end with the front end) resolves alone only when its lines span two days at least, or with a mapping file entry that
-    /// names the same account. The eas-mailbox kind (the address the ActiveSync back end logs next to the SID) and the ews-backend kind (the
-    /// address the EWS back end logs for the same request) rank after both: they are used only when no other log evidence names the SID, only
-    /// when every line of both gives the same address, and they never make a SID ambiguous against the stronger kinds.
-    /// The manual mapping file ranks last and never overrides the anchor and mapi-backend evidence; a file entry wins over the address kinds without
-    /// being reported as contradicted. Resolution takes effect in two steps: the
-    /// collection writes the requests of the SIDs resolved when it started under their account (Freeze), and its evidence is applied to the
-    /// stored rows by the pass at its end, once every file's evidence is in.
-    /// </summary>
-    sealed class IdentityMap
-    {
-        public const string Resolved = "resolved", Ambiguous = "ambiguous", Unresolved = "unresolved";
-        public const string Anchor = "anchor", MapiBackEnd = "mapi-backend", EasMailbox = "eas-mailbox", EwsBackEnd = "ews-backend", File = "file";
-        /// <summary>
-        /// What a SID named only by eas-mailbox or ews-backend evidence resolves to. true: the address as logged; its rows merge only with the rows stored under
-        /// exactly that address, and stronger evidence later moves them to the account. false: the account the bare-name rule gives ("sam@suffix"
-        /// to the known "domain\sam"), which is wrong when another account has that name.
-        /// </summary>
-        static readonly bool EasMailboxKeepsAddress = true;
-        /// <summary>Prefix of a hint: the account the ActiveSync back end logged for a device the front end saw under the SID (never used to merge).</summary>
-        public const string EasBackEnd = "eas-backend";
-        const string DaysKind = "days";
-        static readonly string[] LogKinds = { Anchor, MapiBackEnd };
-        internal static readonly string[] Kinds = { Anchor, MapiBackEnd, EasMailbox, EwsBackEnd, File };
-        /// <summary>The kinds that name an address as logged, ranked after the others: eas-mailbox, then ews-backend. Together they must name one address.</summary>
-        static readonly string[] AddressKinds = { EasMailbox, EwsBackEnd };
-        public const int MaxNames = 8, MaxHints = 4;
-        const long DayMs = 86400000L;
-
-        readonly Dictionary<string, IdentityEntry> _entries = new Dictionary<string, IdentityEntry>(StringComparer.Ordinal);
-        Dictionary<string, string> _frozen = new Dictionary<string, string>(StringComparer.Ordinal);   // SID -> account when the collection started (null: system account)
-        HashSet<string> _frozenLiteral = new HashSet<string>(StringComparer.Ordinal);   // the SIDs of _frozen that resolved to an address kept as logged
-        readonly Func<string, string> _canonical;
-        readonly Func<string, bool> _system;
-
-        /// <summary>canonical: the account form of a name ("sam@suffix" to the known "domain\sam"); system: the SystemUserPatterns test.</summary>
-        public IdentityMap(Func<string, string> canonical, Func<string, bool> system) { _canonical = canonical; _system = system; }
-
-        public IEnumerable<IdentityEntry> Entries { get { return _entries.Values; } }
-        public bool Has(string sid) { return _entries.ContainsKey(sid); }
-
-        public void Load(IdentityEntry e)
-        {
-            e.System = e.User != null && _system(e.User);
-            _entries[e.Sid] = e;
-        }
-
-        IdentityEntry Get(string sid, long t)
-        {
-            IdentityEntry e;
-            if (!_entries.TryGetValue(sid, out e)) { e = new IdentityEntry { Sid = sid, FirstMs = t, LastMs = t, Dirty = true }; _entries[sid] = e; }
-            return e;
-        }
-
-        static void Span(IdentityEntry e, long first, long last)
-        {
-            if (first < e.FirstMs) e.FirstMs = first;
-            if (last > e.LastMs) e.LastMs = last;
-        }
-
-        /// <summary>The SIDs resolved now are the ones TryResolve answers until the next call (the start of a collection).</summary>
-        public void Freeze()
-        {
-            var frozen = new Dictionary<string, string>(StringComparer.Ordinal);
-            var literal = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var e in _entries.Values)
-                if (e.Status == Resolved && e.User != null)
-                {
-                    frozen[e.Sid] = e.System ? null : e.User;
-                    if (e.Literal) literal.Add(e.Sid);
-                }
-            _frozen = frozen;
-            _frozenLiteral = literal;
-        }
-
-        /// <summary>The SID resolved to an address kept as logged (Freeze): the account of its rows is that address, not an account form of it.</summary>
-        public bool IsLiteral(string sid) { return _frozenLiteral.Contains(sid); }
-
-        /// <summary>Lines of one kind of evidence (first and last time) that pair the SID with a name (lower case, as logged); re-evaluates the SID.</summary>
-        public void Add(string sid, string kind, string name, long lines, long first, long last, long now)
-        {
-            if (string.IsNullOrEmpty(name) || Identity.IsSid(name)) return;
-            name = name.Replace(';', ',');
-            var e = Get(sid, first);
-            Dictionary<string, long> names;
-            if (!e.Names.TryGetValue(kind, out names)) { names = new Dictionary<string, long>(StringComparer.Ordinal); e.Names[kind] = names; }
-            long n;
-            bool known = names.TryGetValue(name, out n);
-            if (!known && names.Count >= MaxNames) return;
-            names[name] = n + lines;
-            Span(e, first, last);
-            // A further line with an address already recorded only counts: it changes no verdict, and the back end logs one such line per token request.
-            if (known && (kind == EasMailbox || kind == EwsBackEnd)) { e.Dirty = true; return; }
-            if (kind == MapiBackEnd)
-            {
-                long d0 = first / DayMs, d1 = last / DayMs;
-                long[] days;
-                if (!e.Days.TryGetValue(kind, out days)) e.Days[kind] = new[] { d0, d1 };
-                else { days[0] = Math.Min(days[0], d0); days[1] = Math.Max(days[1], d1); }
-            }
-            e.Dirty = true;
-            Evaluate(e, now);
-        }
-
-        /// <summary>An account seen with the SID that is not evidence (ActiveSync User=, or the eas-backend account of its device): a hint, never used to merge.</summary>
-        public void Hint(string sid, string value, long lines, long first, long last)
-        {
-            if (string.IsNullOrEmpty(value)) return;
-            value = value.Replace(';', ',');
-            var e = Get(sid, first);
-            long n;
-            if (!e.Hints.TryGetValue(value, out n) && e.Hints.Count >= MaxHints) return;
-            e.Hints[value] = n + lines;
-            Span(e, first, last);
-            e.Dirty = true;
-        }
-
-        /// <summary>A request recorded under the SID.</summary>
-        public void Observe(string sid, long t)
-        {
-            var e = Get(sid, t);
-            e.Lines++;
-            Span(e, t, t);
-            // The requests of a SID resolved to a system account are written under the SID and removed by the next pass.
-            if (e.Status == Resolved && e.System) e.AppliedMs = null;
-            e.Dirty = true;
-        }
-
-        /// <summary>
-        /// The account of a SID resolved when the collection started (Freeze); false for any other SID and for a SID resolved to a system account
-        /// (its rows become noise).
-        /// </summary>
-        public bool TryResolve(string sid, out string user)
-        {
-            return _frozen.TryGetValue(sid, out user) && user != null;
-        }
-
-        public static string Domain(string name)
-        {
-            int b = name.IndexOf('\\');
-            return b > 0 ? name.Substring(0, b) : null;
-        }
-
-        /// <summary>Two names of one account: the same bare name, and the same domain when both have one.</summary>
-        public static bool SameAccount(string a, string b)
-        {
-            if (!string.Equals(Identity.Bare(a), Identity.Bare(b), StringComparison.Ordinal)) return false;
-            string da = Domain(a), db = Domain(b);
-            return da == null || db == null || string.Equals(da, db, StringComparison.Ordinal);
-        }
-
-        static bool Agree(Dictionary<string, long> names)
-        {
-            var list = names.Keys.ToList();
-            for (int i = 0; i < list.Count; i++)
-                for (int j = i + 1; j < list.Count; j++)
-                    if (!SameAccount(list[i], list[j])) return false;
-            return true;
-        }
-
-        /// <summary>The name of an agreeing kind: the "domain\sam" form first, then the most lines, then the ordinal order.</summary>
-        static string Pick(Dictionary<string, long> names)
-        {
-            return names.OrderBy(x => x.Key.IndexOf('\\') > 0 ? 0 : 1).ThenByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal).First().Key;
-        }
-
-        /// <summary>The lines of a back-end kind fall on two different days at least.</summary>
-        static bool TwoDays(IdentityEntry e, string kind)
-        {
-            long[] days;
-            return e.Days.TryGetValue(kind, out days) && days[1] > days[0];
-        }
-
-        /// <summary>
-        /// The one address the back-end logs name for the SID (the ActiveSync back end, then the EWS back end, together); null when none, or when
-        /// the lines give more than one: two addresses, from one kind or from two, are no evidence at all.
-        /// </summary>
-        public static string BackEndAddress(IdentityEntry e)
-        {
-            string address = null;
-            foreach (var kind in AddressKinds)
-            {
-                Dictionary<string, long> names;
-                if (!e.Names.TryGetValue(kind, out names)) continue;
-                foreach (var name in names.Keys)
-                {
-                    if (address == null) address = name;
-                    else if (!string.Equals(address, name, StringComparison.Ordinal)) return null;
-                }
-            }
-            return address;
-        }
-
-        /// <summary>The rows of the SID were merged with an address a back-end log named, as logged.</summary>
-        static bool MergedWithAddress(IdentityEntry e)
-        {
-            if (e.AppliedMs == null || e.User == null || e.User.IndexOf('@') <= 0 || e.User.IndexOf('\\') >= 0) return false;
-            foreach (var kind in AddressKinds)
-            {
-                Dictionary<string, long> names;
-                if (e.Names.TryGetValue(kind, out names) && names.ContainsKey(e.User)) return true;
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// The SID still needs evidence: no stronger evidence, no mapping file entry and no address resolved it, and it is not ambiguous. The EWS
-        /// back end is read for the requests of such a SID only.
-        /// </summary>
-        public bool NeedsEvidence(string sid)
-        {
-            IdentityEntry e;
-            return _entries.TryGetValue(sid, out e) && e.Status == Unresolved;
-        }
-
-        /// <summary>
-        /// The status and account of a SID from its evidence. A SID whose rows were merged with an account keeps that account (MergedWith) when
-        /// later evidence makes it ambiguous or unresolved: the merge is not undone, and Unmerged marks the change for the collection log.
-        /// </summary>
-        public void Evaluate(IdentityEntry e, long now)
-        {
-            string best = null, bestKind = null;
-            bool ambiguous = false;
-            var picks = new List<string>();
-            foreach (var kind in LogKinds)
-            {
-                Dictionary<string, long> names;
-                if (!e.Names.TryGetValue(kind, out names) || names.Count == 0) continue;
-                if (!Agree(names)) { ambiguous = true; continue; }
-                string pick = Pick(names);
-                if (picks.Any(p => !SameAccount(p, pick))) ambiguous = true;
-                picks.Add(pick);
-                if (best == null) { best = pick; bestKind = kind; }
-            }
-            Dictionary<string, long> file;
-            string manual = e.Names.TryGetValue(File, out file) && file.Count > 0 ? Pick(file) : null;
-            string status, user = null;
-            bool literal = false;
-            e.Ignored = null;
-            if (ambiguous) { status = Ambiguous; if (manual != null) e.Ignored = manual; }
-            else if (best != null)
-            {
-                bool contradicted = manual != null && !SameAccount(manual, best);
-                if (contradicted) e.Ignored = manual;
-                if (bestKind == Anchor || TwoDays(e, bestKind) || (manual != null && !contradicted)) { status = Resolved; user = best; }
-                else status = Unresolved;
-            }
-            else if (manual != null) { status = Resolved; user = manual; }
-            else
-            {
-                // The weakest log evidence: considered only when no other kind names the SID. Several addresses are no evidence at all.
-                string address = BackEndAddress(e);
-                if (address != null) { status = Resolved; user = address; literal = EasMailboxKeepsAddress; }
-                else status = Unresolved;
-            }
-            if (user != null && !literal) user = _canonical(user);
-            if (status == Resolved && user != null && !string.Equals(user, e.User, StringComparison.Ordinal) && MergedWithAddress(e)) e.RenameFrom = e.User;
-            if (status != Resolved && e.AppliedMs != null && e.User != null)
-            {
-                // Rows already merged with e.User stay with it.
-                if (status == e.Status) return;
-                if (e.Status == Resolved) e.Unmerged = true;
-                e.Status = status;
-                e.Dirty = true;
-                return;
-            }
-            if (status == e.Status && string.Equals(user, e.User, StringComparison.Ordinal)) { e.Literal = literal; return; }
-            if (status == Resolved) { e.ResolvedMs = now; e.AppliedMs = null; }
-            e.Status = status;
-            e.User = user;
-            e.Literal = literal;
-            e.System = user != null && _system(user);
-            e.Dirty = true;
-        }
-
-        /// <summary>
-        /// "anchor:contoso\hank=312;mapi-backend:hank@contoso.test=40;days:mapi-backend=20390-20391": the evidence by kind rank, then most lines,
-        /// then name; then the first and last day of each back-end kind.
-        /// </summary>
-        public static string NamesText(IdentityEntry e)
-        {
-            var parts = new List<string>();
-            foreach (var kind in Kinds)
-            {
-                Dictionary<string, long> names;
-                if (!e.Names.TryGetValue(kind, out names)) continue;
-                foreach (var kv in names.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal))
-                    parts.Add(kind + ":" + kv.Key + "=" + kv.Value.ToString(CultureInfo.InvariantCulture));
-            }
-            foreach (var kv in e.Days.OrderBy(x => x.Key, StringComparer.Ordinal))
-                parts.Add(DaysKind + ":" + kv.Key + "=" + kv.Value[0].ToString(CultureInfo.InvariantCulture) + "-" + kv.Value[1].ToString(CultureInfo.InvariantCulture));
-            return parts.Count == 0 ? null : string.Join(";", parts);
-        }
-
-        /// <summary>The names text as shown to the operator: the evidence, without the days of the back-end kinds.</summary>
-        public static string EvidenceText(string names)
-        {
-            if (string.IsNullOrEmpty(names)) return names;
-            var parts = names.Split(';').Where(p => !p.StartsWith(DaysKind + ":", StringComparison.Ordinal)).ToArray();
-            return parts.Length == 0 ? null : string.Join(";", parts);
-        }
-
-        public static string HintsText(IdentityEntry e)
-        {
-            if (e.Hints.Count == 0) return null;
-            return string.Join(";", e.Hints.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value.ToString(CultureInfo.InvariantCulture)));
-        }
-
-        /// <summary>The names text read back (the kind "file" is left out: the mapping file is read again at every collection; unknown kinds too).</summary>
-        public static void ParseNames(string text, IdentityEntry e)
-        {
-            if (string.IsNullOrEmpty(text)) return;
-            foreach (var part in text.Split(';'))
-            {
-                int colon = part.IndexOf(':'), eq = part.LastIndexOf('=');
-                if (colon <= 0 || eq <= colon) continue;
-                string kind = part.Substring(0, colon), value = part.Substring(eq + 1);
-                if (kind == DaysKind)
-                {
-                    int dash = value.IndexOf('-');
-                    long d0, d1;
-                    if (dash > 0 && long.TryParse(value.Substring(0, dash), NumberStyles.Integer, CultureInfo.InvariantCulture, out d0)
-                        && long.TryParse(value.Substring(dash + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out d1))
-                        e.Days[part.Substring(colon + 1, eq - colon - 1)] = new[] { d0, d1 };
-                    continue;
-                }
-                long n;
-                if (kind == File || Array.IndexOf(Kinds, kind) < 0 || !long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) continue;
-                Dictionary<string, long> names;
-                if (!e.Names.TryGetValue(kind, out names)) { names = new Dictionary<string, long>(StringComparer.Ordinal); e.Names[kind] = names; }
-                names[part.Substring(colon + 1, eq - colon - 1)] = n;
-            }
-        }
-
-        public static void ParseHints(string text, IdentityEntry e)
-        {
-            if (string.IsNullOrEmpty(text)) return;
-            foreach (var part in text.Split(';'))
-            {
-                int eq = part.LastIndexOf('=');
-                long n;
-                if (eq > 0 && long.TryParse(part.Substring(eq + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) e.Hints[part.Substring(0, eq)] = n;
-            }
-        }
     }
 
     /// <summary>
@@ -469,6 +108,10 @@ namespace ExchangeLogReport
         readonly Dictionary<string, string> _accounts = new Dictionary<string, string>(StringComparer.Ordinal);
         readonly List<DeferredBackEnd> _deferred = new List<DeferredBackEnd>();
         SqliteTransaction _tx;   // transaction in progress (session lookups must run inside it)
+
+        // What keeps a soft step: its place among the first requests of the session (SoftHead), or being the first request of its log file in the session (SoftStart).
+        // SoftOpen marks the step as soft whatever remains of its reasons.
+        const byte SoftHead = 1, SoftStart = 2, SoftOpen = 4;
 
         static readonly HashSet<string> Milestones = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -1247,7 +890,7 @@ namespace ExchangeLogReport
             }
             // Daily usage: the rows of the SID added to the account's by the writer's own upsert (sums, minimum, maximum, the client of the later row).
             using (var c = cmd("INSERT INTO access_usage(" + Writer.UsageColumns + ") SELECT day,server,@n,protocol,mailbox,requests,successes,client_errors,server_errors,bytes_in,bytes_out," +
-                "total_ms,max_ms,first_ms,last_ms,last_success_ms,last_failure_ms,client_ip,user_agent,slow FROM access_usage WHERE user=@x ORDER BY day,server,protocol " + Writer.UsageMerge))
+                "total_ms,max_ms,first_ms,last_ms,last_success_ms,last_failure_ms,client_ip,user_agent,slow,client_ms,mailbox_ms FROM access_usage WHERE user=@x ORDER BY day,server,protocol " + Writer.UsageMerge))
                 counts.Usage += c.ExecuteNonQuery();
             using (var c = cmd("DELETE FROM access_usage WHERE user=@x;")) c.ExecuteNonQuery();
             RenameClients(tx, from, to, counts);
@@ -1291,6 +934,7 @@ namespace ExchangeLogReport
                     object deviceType = x[6] is DBNull ? t[0] : x[6];
                     var servers = (t[6] as string ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
                     foreach (var s in (x[12] as string ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) if (!servers.Contains(s, StringComparer.Ordinal)) servers.Add(s);
+                    servers.Sort(StringComparer.Ordinal);
                     using (var c = _store.Command("UPDATE access_client SET requests=requests+@r, failures=failures+@f, device_type=@dt, software=COALESCE(software,@sw), first_ms=MIN(first_ms,@fm), last_ms=MAX(last_ms,@lm), servers=@s" + key, tx))
                     {
                         bind(c, x, to);
@@ -1488,6 +1132,8 @@ namespace ExchangeLogReport
         void Merge(ClientSession into, ClientSession from)
         {
             if (ReferenceEquals(into, from)) return;
+            int detail = _o.SessionDetailRequests;
+            if (detail > 0) { EnsureHead(into, detail); EnsureHead(from, detail); }
             from.Dead = true;
             if (from.Id > 0) into.Absorbed.Add(from.Id);
             into.Absorbed.AddRange(from.Absorbed);
@@ -1496,19 +1142,34 @@ namespace ExchangeLogReport
             into.TotalMs += from.TotalMs; into.MaxMs = Math.Max(into.MaxMs, from.MaxMs); into.BytesIn += from.BytesIn; into.BytesOut += from.BytesOut;
             into.Connections += from.Connections; into.BackEndErrors += from.BackEndErrors;
             into.FirstSuccess = MinPositive(into.FirstSuccess, from.FirstSuccess); into.LastSuccess = Math.Max(into.LastSuccess, from.LastSuccess);
-            if (from.FirstFailure > 0 && (into.FirstFailure == 0 || from.FirstFailure < into.FirstFailure)) { into.FirstFailure = from.FirstFailure; into.FirstError = from.FirstError ?? into.FirstError; }
-            if (from.LastFailure > into.LastFailure) { into.LastFailure = from.LastFailure; into.LastError = from.LastError ?? into.LastError; }
+            if (from.FirstFailure > 0) NoteFirstFailure(ref into.FirstFailure, ref into.FirstError, from.FirstFailure, from.FirstError);
+            if (from.LastFailure > 0) NoteLastFailure(ref into.LastFailure, ref into.LastError, from.LastFailure, from.LastError);
             foreach (var x in from.Fronts) into.Fronts.Add(x);
             foreach (var x in from.Backs) into.Backs.Add(x);
-            foreach (var x in from.Ips) if (!into.Ips.Contains(x)) into.Ips.Add(x);
+            for (int i = 0; i < from.Ips.Count; i++) NoteIp(into, from.Ips[i], from.IpMs[i]);
             foreach (var kv in from.Actions) Inc(into.Actions, kv.Key, kv.Value);
             foreach (var kv in from.Statuses) Inc(into.Statuses, kv.Key, kv.Value);
             foreach (var kv in from.Auths) Inc(into.Auths, kv.Key, kv.Value);
-            into.Mailbox = into.Mailbox ?? from.Mailbox; into.UserAgent = into.UserAgent ?? from.UserAgent; into.DeviceId = into.DeviceId ?? from.DeviceId;
-            into.DeviceType = into.DeviceType ?? from.DeviceType; into.Software = into.Software ?? from.Software; into.Mode = into.Mode ?? from.Mode;
+            NoteFirst(ref into.Mailbox, ref into.MailboxMs, from.Mailbox, from.MailboxMs); NoteFirst(ref into.UserAgent, ref into.AgentMs, from.UserAgent, from.AgentMs);
+            NoteFirst(ref into.DeviceId, ref into.DeviceMs, from.DeviceId, from.DeviceMs); NoteFirst(ref into.DeviceType, ref into.DeviceTypeMs, from.DeviceType, from.DeviceTypeMs);
+            if (SoftwareIsFirst(into.Protocol)) NoteFirst(ref into.Software, ref into.SoftwareMs, from.Software, from.SoftwareMs);
+            else NoteLast(ref into.Software, ref into.SoftwareMs, from.Software, from.SoftwareMs);
+            NoteLast(ref into.Mode, ref into.ModeMs, from.Mode, from.ModeMs);
             into.BackEndNote = into.BackEndNote ?? from.BackEndNote;
             into.Steps.AddRange(from.Steps);
             from.Steps.Clear();
+            if (from.SoftPending) into.SoftPending = true;
+            // The merged session has the first requests of both, and the first request of a log file in it is the earlier of the two.
+            for (int i = 0; i < from.HeadCount; i++) TakeHeadPlace(into, from.Head[i]);
+            foreach (var kv in from.PerFile)
+            {
+                FileSteps mine;
+                if (!into.PerFile.TryGetValue(kv.Key, out mine)) { into.PerFile[kv.Key] = kv.Value; continue; }
+                var a = mine.First;
+                var b = kv.Value.First;
+                if (a != null && b != null) { var later = a.T >= b.T ? a : b; later.Soft = (byte)(later.Soft & ~SoftStart); }
+                if (kv.Value.LastT > mine.LastT) { mine.LastT = kv.Value.LastT; mine.LastFailed = kv.Value.LastFailed; }
+            }
             if (_batch != null) { _batch.Touched.Remove(from); _batch.Touched.Add(into); }
         }
 
@@ -1572,7 +1233,7 @@ namespace ExchangeLogReport
             {
                 _loadSessions = _store.Command(@"SELECT id,day,start_ms,end_ms,user,protocol,mailbox,client_ip,user_agent,device_id,device_type,software,client_mode,front_ends,back_ends,
 requests,successes,failures,slow,first_success_ms,last_success_ms,first_failure_ms,last_failure_ms,total_ms,max_ms,bytes_in,bytes_out,actions,statuses,
-first_error,last_error,backend,connections,auth_modes FROM client_session WHERE skey=@k;");
+first_error,last_error,backend,connections,auth_modes,field_ms FROM client_session WHERE skey=@k;");
                 _loadSessions.Parameters.Add("@k", SqliteType.Text);
             }
             var c = _loadSessions;
@@ -1592,7 +1253,8 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                         TotalMs = r.GetInt64(23), MaxMs = r.GetInt64(24), BytesIn = r.GetInt64(25), BytesOut = r.GetInt64(26),
                         FirstError = s(29), LastError = s(30), Connections = r.GetInt64(32)
                     };
-                    foreach (var ip in (s(7) ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) x.Ips.Add(ip.Trim());
+                    foreach (var ip in (s(7) ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) { x.Ips.Add(ip.Trim()); x.IpMs.Add(x.Start); }
+                    ReadFieldTimes(x, s(34));
                     foreach (var f in (s(13) ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) x.Fronts.Add(f.Trim());
                     foreach (var b in (s(14) ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) x.Backs.Add(b.Trim());
                     Split(s(27), x.Actions); Split(s(28), x.Statuses); Split(s(33), x.Auths);
@@ -1608,6 +1270,66 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 }
             }
             return list;
+        }
+
+        static bool SoftwareIsFirst(string protocol) { return !string.Equals(protocol, "Eas", StringComparison.OrdinalIgnoreCase); }
+
+        // The time of the request each value of a session comes from is stored as the milliseconds after the start of the session, in the order
+        // mailbox, agent, device, device type, software, mode, then one per stored address: "m,a,d,t,s,o;i,i". A value at the start of the session
+        // (or without a time, as the sessions of earlier versions) has an empty field; a session whose values all come from its first request has no text.
+        readonly StringBuilder _fieldText = new StringBuilder();
+
+        static long OffsetOf(string value, long ms, long start) { return value != null && ms > start ? ms - start : 0; }
+
+        string FieldTimes(ClientSession s)
+        {
+            long start = s.Start;
+            Span<long> offsets = stackalloc long[6];
+            offsets[0] = OffsetOf(s.Mailbox, s.MailboxMs, start); offsets[1] = OffsetOf(s.UserAgent, s.AgentMs, start); offsets[2] = OffsetOf(s.DeviceId, s.DeviceMs, start);
+            offsets[3] = OffsetOf(s.DeviceType, s.DeviceTypeMs, start); offsets[4] = OffsetOf(s.Software, s.SoftwareMs, start); offsets[5] = OffsetOf(s.Mode, s.ModeMs, start);
+            bool any = false;
+            for (int i = 0; i < offsets.Length; i++) if (offsets[i] > 0) any = true;
+            int lastIp = -1;
+            for (int i = 0; i < s.Ips.Count && i < IpsStored; i++) if (s.IpMs[i] > start) lastIp = i;
+            if (!any && lastIp < 0) return null;
+            var text = _fieldText.Clear();
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                if (i > 0) text.Append(',');
+                if (offsets[i] > 0) text.Append(offsets[i].ToString(CultureInfo.InvariantCulture));
+            }
+            if (lastIp >= 0)
+            {
+                text.Append(';');
+                for (int i = 0; i <= lastIp; i++)
+                {
+                    if (i > 0) text.Append(',');
+                    if (s.IpMs[i] > start) text.Append((s.IpMs[i] - start).ToString(CultureInfo.InvariantCulture));
+                }
+            }
+            return text.ToString();
+        }
+
+        static long TimeAt(string[] parts, int i, long start)
+        {
+            long offset;
+            return i < parts.Length && long.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out offset) ? start + offset : start;
+        }
+
+        /// <summary>The times of the values of a session read from its field_ms text; a session without the text has every value at its start.</summary>
+        static void ReadFieldTimes(ClientSession x, string text)
+        {
+            long start = x.Start;
+            string[] fields = new string[0], ips = new string[0];
+            if (!string.IsNullOrEmpty(text))
+            {
+                int semi = text.IndexOf(';');
+                fields = (semi < 0 ? text : text.Substring(0, semi)).Split(',');
+                if (semi >= 0) ips = text.Substring(semi + 1).Split(',');
+            }
+            x.MailboxMs = TimeAt(fields, 0, start); x.AgentMs = TimeAt(fields, 1, start); x.DeviceMs = TimeAt(fields, 2, start);
+            x.DeviceTypeMs = TimeAt(fields, 3, start); x.SoftwareMs = TimeAt(fields, 4, start); x.ModeMs = TimeAt(fields, 5, start);
+            for (int i = 0; i < x.IpMs.Count; i++) x.IpMs[i] = TimeAt(ips, i, start);
         }
 
         /// <summary>
@@ -1673,6 +1395,85 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             if (t > s.End) s.End = t;
         }
 
+        // ================================================================ the first and the last of a session
+        // What a session keeps of the first or the last request (the error texts, the client, the device, the software, the mode, the addresses)
+        // is chosen by the time of the request in the logs, then by the ordinal text: the same for any order in which the files are applied.
+
+        static bool EarlierThan(long t, string value, long heldMs, string held)
+        {
+            return held == null || t < heldMs || (t == heldMs && string.CompareOrdinal(value, held) < 0);
+        }
+
+        static bool LaterThan(long t, string value, long heldMs, string held)
+        {
+            return held == null || t > heldMs || (t == heldMs && string.CompareOrdinal(value, held) < 0);
+        }
+
+        static void NoteFirst(ref string held, ref long heldMs, string value, long t)
+        {
+            if (value != null && EarlierThan(t, value, heldMs, held)) { held = value; heldMs = t; }
+        }
+
+        static void NoteLast(ref string held, ref long heldMs, string value, long t)
+        {
+            if (value != null && LaterThan(t, value, heldMs, held)) { held = value; heldMs = t; }
+        }
+
+        /// <summary>The text a back end gives of a failed request (MAPI status, ActiveSync error or device access): more specific than the HTTP status of the front end.</summary>
+        static bool BackEndError(string text)
+        {
+            if (text == null) return false;
+            if (text.StartsWith("MAPI ", StringComparison.Ordinal)) return text.IndexOf(": MAPI failed (", StringComparison.Ordinal) > 0;
+            return text.IndexOf(": ActiveSync error ", StringComparison.Ordinal) > 0 || (text.EndsWith(")", StringComparison.Ordinal) && text.IndexOf(" (device access ", StringComparison.Ordinal) > 0);
+        }
+
+        /// <summary>At the same time the text of a back end wins over the one of a front end, then the smaller ordinal text.</summary>
+        static bool ErrorPreferred(string text, string held)
+        {
+            if (held == null) return true;
+            if (text == null) return false;
+            bool back = BackEndError(text), heldBack = BackEndError(held);
+            return back != heldBack ? back : string.CompareOrdinal(text, held) < 0;
+        }
+
+        /// <summary>The first failure of a session: the earliest time; at the same time the preferred text.</summary>
+        static void NoteFirstFailure(ref long heldMs, ref string held, long t, string text)
+        {
+            if (heldMs == 0 || t < heldMs) { heldMs = t; if (text != null) held = text; }
+            else if (t == heldMs && text != null && ErrorPreferred(text, held)) held = text;
+        }
+
+        /// <summary>The last failure of a session: the latest time; at the same time the preferred text.</summary>
+        static void NoteLastFailure(ref long heldMs, ref string held, long t, string text)
+        {
+            if (t > heldMs) { heldMs = t; if (text != null) held = text; }
+            else if (t == heldMs && text != null && ErrorPreferred(text, held)) held = text;
+        }
+
+        const int IpsKept = 20, IpsStored = 10;
+
+        /// <summary>
+        /// An address of the session, in the order of the time it was first seen, then its text; the earliest IpsKept are kept. An address seen again
+        /// at an earlier time moves to that time.
+        /// </summary>
+        static void NoteIp(ClientSession s, string ip, long t)
+        {
+            var ips = s.Ips;
+            var times = s.IpMs;
+            for (int i = 0; i < ips.Count; i++)
+            {
+                if (!string.Equals(ips[i], ip, StringComparison.Ordinal)) continue;
+                if (t >= times[i]) return;
+                ips.RemoveAt(i); times.RemoveAt(i);
+                break;
+            }
+            int at = ips.Count;
+            while (at > 0 && (times[at - 1] > t || (times[at - 1] == t && string.CompareOrdinal(ips[at - 1], ip) > 0))) at--;
+            if (at >= IpsKept) return;
+            ips.Insert(at, ip); times.Insert(at, t);
+            if (ips.Count > IpsKept) { ips.RemoveAt(IpsKept); times.RemoveAt(IpsKept); }
+        }
+
         void Touch(ClientSession s) { _batch.Touched.Add(s); }
 
         void AddToSession(ApplyFile f, AccessRecord r, bool failure, bool slow)
@@ -1687,13 +1488,17 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             }
             Touch(s);
             Extend(s, r.TimeMs);
+            bool head = TakeHeadPlace(s, r.TimeMs);
             s.Requests++;
             if (failure)
             {
                 s.Failures++;
-                string why = r.Why;
-                if (s.FirstFailure == 0 || r.TimeMs < s.FirstFailure) { s.FirstFailure = r.TimeMs; s.FirstError = (r.Action + ": " + why).Trim(' ', ':'); }
-                if (r.TimeMs >= s.LastFailure) { s.LastFailure = r.TimeMs; s.LastError = (r.Action + ": " + why).Trim(' ', ':'); }
+                if (s.FirstFailure == 0 || r.TimeMs <= s.FirstFailure || r.TimeMs >= s.LastFailure)
+                {
+                    string error = Identity.Cap((r.Action + ": " + r.Why).Trim(' ', ':'), 400);
+                    NoteFirstFailure(ref s.FirstFailure, ref s.FirstError, r.TimeMs, error);
+                    NoteLastFailure(ref s.LastFailure, ref s.LastError, r.TimeMs, error);
+                }
             }
             else
             {
@@ -1707,18 +1512,26 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             string back = r.Back;
             if (front != null) s.Fronts.Add(front);
             if (back != null) s.Backs.Add(back);
-            if (!r.FromBackEnd && r.ClientIp != null && s.Ips.Count < 20 && !s.Ips.Contains(r.ClientIp)) s.Ips.Add(r.ClientIp);
-            if (s.UserAgent == null && r.UserAgent != null) s.UserAgent = r.Agent;
-            if (s.DeviceId == null && r.DeviceId != null) s.DeviceId = r.DeviceId;
-            if (s.DeviceType == null && r.DeviceType != null) s.DeviceType = r.DeviceType;
-            if (s.Mailbox == null && r.Mailbox != null) s.Mailbox = r.Mailbox;
+            if (!r.FromBackEnd && r.ClientIp != null) NoteIp(s, r.ClientIp, r.TimeMs);
+            if (r.UserAgent != null) NoteFirst(ref s.UserAgent, ref s.AgentMs, r.Agent, r.TimeMs);
+            if (r.DeviceId != null) NoteFirst(ref s.DeviceId, ref s.DeviceMs, r.DeviceId, r.TimeMs);
+            if (r.DeviceType != null) NoteFirst(ref s.DeviceType, ref s.DeviceTypeMs, r.DeviceType, r.TimeMs);
+            if (r.Mailbox != null) NoteFirst(ref s.Mailbox, ref s.MailboxMs, r.Mailbox, r.TimeMs);
             Inc(s.Actions, r.Action ?? "?", 1);
             Inc(s.Statuses, StatusLabel(r), 1);
             if (!r.FromBackEnd) Inc(s.Auths, r.AuthToken, 1);
             string action = r.Action ?? "?";
-            bool notable = failure || slow || s.Requests <= _o.SessionDetailRequests || Milestones.Contains(action) || s.LastWasFailure || r.Detail != null;
+            FileSteps fs;
+            bool starts = !s.PerFile.TryGetValue(f.FileId, out fs);
+            if (starts) { fs = new FileSteps(); s.PerFile[f.FileId] = fs; }
+            // What decides whether a request is kept in detail is the request, the session by time and the log file it is in, never the order in which the files are applied:
+            // its own outcome, its action, the request before it in its file, its place among the first requests of the session (the times kept in Head), and the start of the file
+            // in the session. The last two depend on the requests of the other files: they keep the step, and the session settles it when it is written (SettleSoftSteps).
+            bool kept = failure || slow || Milestones.Contains(action) || fs.LastFailed || r.Detail != null;
+            bool soft = !kept && (head || starts);
+            bool notable = kept || soft;
             // Most requests of a long session are folded into the last batch step: the step object is created only when it is kept.
-            if (!FoldStep(s, f.FileId, r.TimeMs, front, back, action, failure ? 1 : 0, r.DurationMs, notable))
+            if (!FoldStep(s, fs, r.TimeMs, front, back, action, failure ? 1 : 0, r.DurationMs, notable))
             {
                 var step = new SessionStep
                 {
@@ -1726,19 +1539,68 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                     Failures = failure ? 1 : 0, Detail = failure ? r.Why : slow ? "Slow request" : r.Detail, RequestId = r.RequestId, Source = r.FromBackEnd ? "BE" : "FE",
                     FileId = f.FileId, Needle = r.Needle ?? r.RequestId, Needle2 = r.Needle2
                 };
-                AddStep(s, step, notable);
+                if (soft) { step.Soft = (byte)(SoftOpen | (head ? SoftHead : 0) | (starts ? SoftStart : 0)); s.SoftPending = true; }
+                AddStep(s, fs, step, notable);
+                if (starts) fs.First = step;
             }
-            s.LastWasFailure = failure;
+            fs.LastT = r.TimeMs;
+            fs.LastFailed = failure;
+        }
+
+        /// <summary>
+        /// Whether the request at time t is among the first SessionDetailRequests requests of its session by time (the times of those requests are kept in Head, in order, with those of the
+        /// requests of an earlier collection counted as the earliest). A request that is earlier than the latest of them takes its place, and the latest leaves: the steps that only that place kept
+        /// are released.
+        /// </summary>
+        bool TakeHeadPlace(ClientSession s, long t)
+        {
+            int n = _o.SessionDetailRequests;
+            if (n <= 0) return false;
+            EnsureHead(s, n);
+            long[] a = s.Head;
+            int c = s.HeadCount;
+            if (c < n)
+            {
+                if (c == a.Length) { Array.Resize(ref a, Math.Min(n, a.Length * 2)); s.Head = a; }
+                int i = c;
+                while (i > 0 && a[i - 1] > t) { a[i] = a[i - 1]; i--; }
+                a[i] = t;
+                s.HeadCount = c + 1;
+                return true;
+            }
+            long latest = a[c - 1];
+            if (t > latest) return false;
+            if (t == latest) return true;
+            int p = c - 1;
+            while (p > 0 && a[p - 1] > t) { a[p] = a[p - 1]; p--; }
+            a[p] = t;
+            if (latest > a[c - 1]) ReleaseHead(s, latest);
+            return true;
+        }
+
+        /// <summary>The times of a session that was stored by an earlier collection are not known: its requests are counted at the earliest time, so that they keep their places.</summary>
+        static void EnsureHead(ClientSession s, int n)
+        {
+            if (s.Head != null) return;
+            int stored = (int)Math.Min(s.Requests, n);
+            s.Head = new long[Math.Min(n, Math.Max(8, stored))];
+            for (int i = 0; i < stored; i++) s.Head[i] = long.MinValue;
+            s.HeadCount = stored;
+        }
+
+        /// <summary>The soft steps of the session at the time that left its first requests no longer have that place.</summary>
+        static void ReleaseHead(ClientSession s, long t)
+        {
+            foreach (var x in s.Steps)
+                if ((x.Soft & SoftHead) != 0 && x.T == t) x.Soft = (byte)(x.Soft & ~SoftHead);
         }
 
         /// <summary>
         /// The folding of AddStep for a step of one request (count 1) that is not created yet: true when the request was added to the last
         /// batch step of its file, false when AddStep must be called with the step (same rules, same order).
         /// </summary>
-        bool FoldStep(ClientSession s, long fileId, long t, string front, string back, string action, int failures, long ms, bool notable)
+        bool FoldStep(ClientSession s, FileSteps fs, long t, string front, string back, string action, int failures, long ms, bool notable)
         {
-            FileSteps fs;
-            if (!s.PerFile.TryGetValue(fileId, out fs)) return false;
             var last = fs.Last;
             bool full = fs.Count >= _o.MaxSegmentSteps && !(failures > 0 && fs.Count < 2 * _o.MaxSegmentSteps);
             if (notable && !full) return false;
@@ -1767,6 +1629,11 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
         {
             FileSteps fs;
             if (!s.PerFile.TryGetValue(step.FileId, out fs)) { fs = new FileSteps(); s.PerFile[step.FileId] = fs; }
+            AddStep(s, fs, step, notable);
+        }
+
+        void AddStep(ClientSession s, FileSteps fs, SessionStep step, bool notable)
+        {
             var last = fs.Last;
             bool full = fs.Count >= _o.MaxSegmentSteps && !(step.Failures > 0 && fs.Count < 2 * _o.MaxSegmentSteps);
             if (!notable || full)
@@ -1778,13 +1645,68 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                     int n; last.BatchActions.TryGetValue(step.Action, out n); last.BatchActions[step.Action] = n + step.Count;
                     return;
                 }
-                step.Batch = true;
-                step.BatchActions = new Dictionary<string, int>(StringComparer.Ordinal) { { step.Action, step.Count } };
-                step.Detail = null; step.RequestId = null; step.Needle = null; step.Needle2 = null;
+                MakeBatch(step);
             }
             s.Steps.Add(step);
             fs.Count++;
             fs.Last = step;
+        }
+
+        /// <summary>The step of one request becomes a batch step of one request.</summary>
+        static void MakeBatch(SessionStep step)
+        {
+            step.Batch = true;
+            step.BatchActions = new Dictionary<string, int>(StringComparer.Ordinal) { { step.Action, step.Count } };
+            step.Detail = null; step.RequestId = null; step.Needle = null; step.Needle2 = null;
+            step.Soft = 0;
+        }
+
+        /// <summary>
+        /// The steps that the places among the first requests and the starts of log files keep, once everything the commit holds of the session is known. The first request of a log file is
+        /// kept when the latest request that precedes it by time among the last requests of the other files failed; a request that is not kept for either reason is folded as it would have
+        /// been when it was applied: into the batch step before it, which then takes the batch step after it too, when the rules of folding allow it.
+        /// </summary>
+        void SettleSoftSteps(ClientSession s)
+        {
+            s.SoftPending = false;
+            var files = s.PerFile;
+            foreach (var fs in files.Values)
+            {
+                var first = fs.First;
+                if (first == null || (first.Soft & SoftStart) == 0) continue;
+                FileSteps before = null;
+                if (files.Count > 1)
+                    foreach (var other in files.Values)
+                    {
+                        if (ReferenceEquals(other, fs) || other.LastT > first.T) continue;
+                        if (before == null || other.LastT > before.LastT || (other.LastT == before.LastT && other.LastFailed && !before.LastFailed)) before = other;
+                    }
+                if (before == null || !before.LastFailed) first.Soft = (byte)(first.Soft & ~SoftStart);
+            }
+            var steps = s.Steps;
+            int kept = 0;
+            for (int i = 0; i < steps.Count; i++)
+            {
+                var x = steps[i];
+                if ((x.Soft & SoftOpen) != 0)
+                {
+                    if ((x.Soft & (SoftHead | SoftStart)) == 0) MakeBatch(x);
+                    x.Soft = 0;
+                }
+                if (kept > 0 && x.Batch)
+                {
+                    var p = steps[kept - 1];
+                    if (p.Batch && p.FileId == x.FileId && p.Front == x.Front && p.Back == x.Back && x.T >= p.T && x.T - p.T2 <= 900000)
+                    {
+                        if (x.T2 > p.T2) p.T2 = x.T2;
+                        p.Count += x.Count; p.Failures += x.Failures; p.TotalMs += x.TotalMs; p.MaxMs = Math.Max(p.MaxMs, x.MaxMs);
+                        foreach (var kv in x.BatchActions) { int n; p.BatchActions.TryGetValue(kv.Key, out n); p.BatchActions[kv.Key] = n + kv.Value; }
+                        continue;
+                    }
+                }
+                steps[kept++] = x;
+            }
+            steps.RemoveRange(kept, steps.Count - kept);
         }
 
         // ================================================================ sessions in the database
@@ -1798,7 +1720,7 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 if (s.Dead) continue;
                 var cmd = s.Id == 0 ? _writer.SessionInsert : _writer.SessionUpdate;
                 cmd.Set(0, s.Key); cmd.Set(1, s.Day); cmd.Set(2, s.Start); cmd.Set(3, s.End); cmd.Set(4, s.User); cmd.Set(5, s.Protocol); cmd.Set(6, s.Mailbox);
-                cmd.Set(7, s.Ips.Count == 0 ? null : string.Join(",", s.Ips.Take(10)));
+                cmd.Set(7, s.Ips.Count == 0 ? null : string.Join(",", s.Ips.Take(IpsStored)));
                 cmd.Set(8, s.UserAgent); cmd.Set(9, s.DeviceId); cmd.Set(10, s.DeviceType); cmd.Set(11, s.Software); cmd.Set(12, s.Mode);
                 cmd.Set(13, s.Fronts.Count == 0 ? null : string.Join(",", s.Fronts));
                 cmd.Set(14, s.Backs.Count == 0 ? null : string.Join(",", s.Backs));
@@ -1808,9 +1730,9 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 cmd.Set(27, Adaptive(Join(s.Actions))); cmd.Set(28, Adaptive(Join(s.Statuses)));
                 cmd.Set(29, Identity.Cap(s.FirstError, 400)); cmd.Set(30, Identity.Cap(s.LastError, 400));
                 cmd.Set(31, s.BackEndErrors > 0 || s.BackEndNote != null ? (object)(s.BackEndErrors.ToString(CultureInfo.InvariantCulture) + "|" + (s.BackEndNote ?? "")) : null);
-                cmd.Set(32, s.Connections); cmd.Set(33, now); cmd.Set(34, Adaptive(Join(s.Auths)));
+                cmd.Set(32, s.Connections); cmd.Set(33, now); cmd.Set(34, Adaptive(Join(s.Auths))); cmd.Set(35, FieldTimes(s));
                 if (s.Id == 0) s.Id = Convert.ToInt64(cmd.Scalar(), CultureInfo.InvariantCulture);
-                else { cmd.Set(35, s.Id); cmd.Run(); }
+                else { cmd.Set(36, s.Id); cmd.Run(); }
                 _store.NoteSessionSpan(s.End - s.Start);
                 foreach (var old in s.Absorbed)
                 {
@@ -1818,6 +1740,7 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                     _writer.SessionDelete.Set(0, old); _writer.SessionDelete.Run();
                 }
                 s.Absorbed.Clear();
+                if (s.SoftPending) SettleSoftSteps(s);
                 if (s.Steps.Count > 0)
                 {
                     long first = long.MaxValue;
@@ -2007,17 +1930,15 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             Touch(s);
             Extend(s, b.T);
             s.Backs.Add(f.Server);
-            if (b.Ip != null && s.Ips.Count < 20 && !s.Ips.Contains(b.Ip)) s.Ips.Add(b.Ip);
-            if (b.Software != null && s.Software == null) s.Software = b.Software + (b.Version != null ? " " + b.Version : "");
-            if (b.Mode != null) s.Mode = b.Mode;
+            if (b.Ip != null) NoteIp(s, b.Ip, b.T);
+            if (b.Software != null) NoteFirst(ref s.Software, ref s.SoftwareMs, b.Software + (b.Version != null ? " " + b.Version : ""), b.T);
+            if (b.Mode != null) NoteLast(ref s.Mode, ref s.ModeMs, b.Mode, b.T);
             if (b.Failed)
             {
                 s.BackEndErrors++;
-                string e = "MAPI " + b.Type + ": " + b.Text;
-                if (s.FirstError == null) s.FirstError = e;
-                s.LastError = e;
-                if (s.FirstFailure == 0 || b.T < s.FirstFailure) s.FirstFailure = b.T;
-                if (b.T > s.LastFailure) s.LastFailure = b.T;
+                string e = Identity.Cap("MAPI " + b.Type + ": " + b.Text, 400);
+                NoteFirstFailure(ref s.FirstFailure, ref s.FirstError, b.T, e);
+                NoteLastFailure(ref s.LastFailure, ref s.LastError, b.T, e);
             }
             if (b.Failed || Milestones.Contains(b.Type))
             {
@@ -2199,18 +2120,16 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             Touch(s);
             Extend(s, b.T);
             s.Backs.Add(f.Server);
-            if (b.Version != null) s.Software = "ActiveSync " + b.Version;
-            if (b.Access != null) s.Mode = "Access " + b.Access;
-            if (s.DeviceId == null && b.Device != null) s.DeviceId = b.Device;
+            if (b.Version != null) NoteLast(ref s.Software, ref s.SoftwareMs, "ActiveSync " + b.Version, b.T);
+            if (b.Access != null) NoteLast(ref s.Mode, ref s.ModeMs, "Access " + b.Access, b.T);
+            if (b.Device != null) NoteFirst(ref s.DeviceId, ref s.DeviceMs, b.Device, b.T);
             if (b.Error != null || b.Status >= 400)
             {
                 s.BackEndErrors++;
                 string text = (b.Error != null ? "ActiveSync error " + b.Error : "HTTP " + b.Status) + (b.Access != null ? " (device access " + b.Access + ")" : "");
-                string e = b.Type + ": " + text;
-                if (s.FirstError == null) s.FirstError = e;
-                s.LastError = e;
-                if (s.FirstFailure == 0 || b.T < s.FirstFailure) s.FirstFailure = b.T;
-                if (b.T > s.LastFailure) s.LastFailure = b.T;
+                string e = Identity.Cap(b.Type + ": " + text, 400);
+                NoteFirstFailure(ref s.FirstFailure, ref s.FirstError, b.T, e);
+                NoteLastFailure(ref s.LastFailure, ref s.LastError, b.T, e);
                 AddStep(s, new SessionStep
                 {
                     T = b.T, T2 = b.T, Back = f.Server, Action = b.Type, Status = b.Status, TotalMs = b.Ms, MaxMs = b.Ms, Failures = 1, Detail = text, Source = "BE",
@@ -2226,7 +2145,7 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
         sealed class PiConnection
         {
             public string Id, ClientIp, User, BackEnd;
-            public long Start, Last, StartOffset, EndOffset;
+            public long Start, Last, StartOffset, EndOffset, LinesBefore;   // LinesBefore: the lines counted before its first line
             public int Lines;
             public bool Closed;   // LOGOUT / QUIT seen: complete even if CloseSession is not written yet
             public List<PiLine> Commands = new List<PiLine>();
@@ -2254,6 +2173,9 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             c.PopImapBackEnd = backEnd;
             var open = new Dictionary<string, PiConnection>(StringComparer.Ordinal);
             var done = new List<PiConnection>();
+            // The lines are counted when the read position leaves them behind (see SmtpCounting): the noise lines that start while a connection is open wait for the position.
+            var waiting = new List<SmtpCounting.Waiting>();
+            Action<long, string> lineNoise = (at, reason) => { if (open.Count > 0) waiting.Add(new SmtpCounting.Waiting { Start = at, Reason = reason, Lines = 1 }); else Noise(c, reason, 1); };
             long offset = c.StartOffset, lineStart = offset, fileLastMs = 0;
             int iTime = -1, iSess = -1, iClient = -1, iUser = -1, iDur = -1, iIn = -1, iOut = -1, iCmd = -1, iParams = -1, iCtx = -1;
             Action bind = () =>
@@ -2268,18 +2190,21 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 long start = lineStart;
                 lineStart = line.NextOffset;
                 offset = line.NextOffset;
-                c.Result.Lines++;
-                if (line.Length == 0) { Noise(c, line.Oversized ? LogLine.TooLong : "Empty line", 1); continue; }
+                // A file read again from its start counts again neither the lines of the earlier read nor the lines it logged no later than its latest time.
+                bool counted = start >= c.ConnectionsCountedTo;
+                if (counted) c.Result.Lines++;
+                if (line.Length == 0) { if (counted) lineNoise(start, line.Oversized ? LogLine.TooLong : "Empty line"); continue; }
                 if (line.First == '#')
                 {
                     if (line.StartsWith("#Fields:")) { string text = line.Text(); c.Map.Load(text); c.Fields = text; bind(); }
-                    Noise(c, "Header", 1);
+                    if (counted) lineNoise(start, "Header");
                     continue;
                 }
-                if (iTime < 0 || iSess < 0) { Noise(c, "No #Fields header", 1); continue; }
+                if (iTime < 0 || iSess < 0) { if (counted) lineNoise(start, "No #Fields header"); continue; }
                 c.Split.Split(line, ',');
                 long t;
-                if (!c.Split.TryTime(iTime, out t)) { Noise(c, "Unreadable line", 1); continue; }
+                if (!c.Split.TryTime(iTime, out t)) { if (counted) lineNoise(start, "Unreadable line"); continue; }
+                if (!counted && t > c.ConnectionsCountedToMs) { counted = true; c.Result.Lines++; }
                 Seen(c, t);
                 if (t > fileLastMs) fileLastMs = t;
                 string sid = c.Split.Get(iSess) ?? "", cmd = c.Split.Get(iCmd) ?? "";
@@ -2288,7 +2213,7 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                 {
                     // Session ids restart with the service: a new OpenSession closes the previous connection of that id.
                     if (open.TryGetValue(sid, out x)) { x.Closed = true; done.Add(x); }
-                    x = new PiConnection { Id = sid, Start = t, StartOffset = start, ClientIp = Identity.Host(c.Split.Get(iClient)) };
+                    x = new PiConnection { Id = sid, Start = t, StartOffset = start, ClientIp = Identity.Host(c.Split.Get(iClient)), LinesBefore = c.Result.Lines - (counted ? 1 : 0) };
                     open[sid] = x;
                 }
                 x.Lines++;
@@ -2320,10 +2245,11 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             }
             bool active = _o.NowMs - c.LastWriteMs < _o.SmtpIdleMs;
             long safe = offset;
+            PiConnection holding = null;
             foreach (var x in open.Values)
             {
                 // Still open and recently active: it can receive lines after the end of the file.
-                if (active && !x.Closed && fileLastMs - x.Last < _o.SmtpIdleMs) safe = Math.Min(safe, x.StartOffset);
+                if (active && !x.Closed && fileLastMs - x.Last < _o.SmtpIdleMs) { if (x.StartOffset < safe) { safe = x.StartOffset; holding = x; } }
                 else done.Add(x);
             }
             // A finished connection that has lines after the read position would be read again in part:
@@ -2333,22 +2259,26 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
             {
                 moved = false;
                 foreach (var x in done)
-                    if (x.StartOffset < safe && x.EndOffset > safe) { safe = x.StartOffset; moved = true; }
+                    if (x.StartOffset < safe && x.EndOffset > safe) { safe = x.StartOffset; holding = x; moved = true; }
             }
+            // The next read starts at the position: it counts what starts there or later; this one counts what starts before.
+            foreach (var w in waiting) if (w.Start < safe) Noise(c, w.Reason, w.Lines);
+            if (holding != null) c.Result.Lines = holding.LinesBefore;
             foreach (var x in done)
             {
                 if (x.EndOffset > safe) continue;
+                bool already = x.StartOffset < c.ConnectionsCountedTo && x.Start <= c.ConnectionsCountedToMs;
                 // Noise is decided here (no shared state needed): connections without logon and probes.
                 string user = Identity.User(x.User);
                 if (user == null)
                 {
                     bool logonFailed = x.Commands.Any(l => PiFailed(l.Result) && (l.Command.Equals("login", StringComparison.OrdinalIgnoreCase) || l.Command.Equals("authenticate", StringComparison.OrdinalIgnoreCase) || l.Command.Equals("pass", StringComparison.OrdinalIgnoreCase) || l.Command.Equals("user", StringComparison.OrdinalIgnoreCase)));
-                    Noise(c, logonFailed ? protocol + " logon failed (the account is not logged)" : protocol + " connection without logon", x.Lines);
+                    if (!already) Noise(c, logonFailed ? protocol + " logon failed (the account is not logged)" : protocol + " connection without logon", x.Lines);
                     continue;
                 }
                 string why = ClientNoise(c.Memo, user, null, null, backEnd ? null : x.ClientIp, null, 200);
-                if (why != null) { Noise(c, why, x.Lines); continue; }
-                c.Result.Kept += x.Lines;
+                if (why != null) { if (!already) Noise(c, why, x.Lines); continue; }
+                if (!already) c.Result.Kept += x.Lines;
                 c.PopImap.Add(x);
             }
             return safe;
@@ -2430,9 +2360,9 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                     if (failed)
                     {
                         deferred.Failures++;
-                        string e = r.Action + ": " + l.Result;
-                        if (deferred.FirstFailure == 0) { deferred.FirstFailure = l.T; deferred.FirstError = e; }
-                        deferred.LastFailure = l.T; deferred.LastError = e;
+                        string e = Identity.Cap(r.Action + ": " + l.Result, 400);
+                        NoteFirstFailure(ref deferred.FirstFailure, ref deferred.FirstError, l.T, e);
+                        NoteLastFailure(ref deferred.LastFailure, ref deferred.LastError, l.T, e);
                     }
                     else { deferred.Successes++; deferred.FirstSuccess = MinPositive(deferred.FirstSuccess, l.T); deferred.LastSuccess = Math.Max(deferred.LastSuccess, l.T); }
                     if (slow) deferred.Slow++;
@@ -2489,7 +2419,7 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                         {
                             string key = d.Day + "|" + d.User + "|" + d.Protocol + "|via:" + d.FrontIp;
                             s = FindSession(key, d.Start, () => NewSession(key, d.Day, d.User, d.Protocol));
-                            if (s.Ips.Count == 0 && d.FrontIp != null) s.Ips.Add(d.FrontIp + " (front end)");
+                            if (s.Ips.Count == 0 && d.FrontIp != null) NoteIp(s, d.FrontIp + " (front end)", d.Start);
                         }
                         touched.Add(s);
                         Extend(s, d.Start); Extend(s, d.End);
@@ -2497,8 +2427,8 @@ first_error,last_error,backend,connections,auth_modes FROM client_session WHERE 
                         s.Requests += d.Requests; s.Successes += d.Successes; s.Failures += d.Failures; s.Slow += d.Slow;
                         s.TotalMs += d.TotalMs; s.MaxMs = Math.Max(s.MaxMs, d.MaxMs); s.BytesIn += d.BytesIn; s.BytesOut += d.BytesOut;
                         s.FirstSuccess = MinPositive(s.FirstSuccess, d.FirstSuccess); s.LastSuccess = Math.Max(s.LastSuccess, d.LastSuccess);
-                        if (d.FirstFailure > 0 && (s.FirstFailure == 0 || d.FirstFailure < s.FirstFailure)) { s.FirstFailure = d.FirstFailure; s.FirstError = d.FirstError; }
-                        if (d.LastFailure > s.LastFailure) { s.LastFailure = d.LastFailure; s.LastError = d.LastError; }
+                        if (d.FirstFailure > 0) NoteFirstFailure(ref s.FirstFailure, ref s.FirstError, d.FirstFailure, d.FirstError);
+                        if (d.LastFailure > 0) NoteLastFailure(ref s.LastFailure, ref s.LastError, d.LastFailure, d.LastError);
                         foreach (var kv in d.Actions) Inc(s.Actions, kv.Key, kv.Value);
                         foreach (var step in d.Steps) AddStep(s, step, true);
                     }

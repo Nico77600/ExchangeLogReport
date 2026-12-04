@@ -470,7 +470,7 @@ Describe 'Fixtures are synthetic and deterministic' {
     It 'is exactly what the builder writes' {
         $target = Join-Path $TestDrive 'rebuilt'
         & $script:Builder -Destination $target *> $null
-        $committed = @(Get-ChildItem -LiteralPath $script:FixtureRoot -Recurse -File | Where-Object { $_.FullName -notmatch '\\(builders|Synthetic|VulnerabilityWatch|Chronology|F3|P03|P04|P06|P10)\\' -and $_.Name -notin 'New-FixtureFiles.ps1' } | ForEach-Object { $_.FullName.Substring($script:FixtureRoot.Length + 1) } | Sort-Object)
+        $committed = @(Get-ChildItem -LiteralPath $script:FixtureRoot -Recurse -File | Where-Object { $_.FullName -notmatch '\\(builders|Synthetic|VulnerabilityWatch|Chronology|F3|P03|P04|P06|P10|QueryPlans|CounterSet)\\' -and $_.Name -notin 'New-FixtureFiles.ps1' } | ForEach-Object { $_.FullName.Substring($script:FixtureRoot.Length + 1) } | Sort-Object)
         $rebuilt = @(Get-ChildItem -LiteralPath $target -Recurse -File | ForEach-Object { $_.FullName.Substring($target.Length + 1) } | Sort-Object)
         $rebuilt | Should -Be $committed
         foreach ($relative in $rebuilt) {

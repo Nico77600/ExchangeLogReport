@@ -2,6 +2,7 @@
 setlocal
 set POWERSHELL_TELEMETRY_OPTOUT=1
 set POWERSHELL_UPDATECHECK=Off
+rem The runtime settings of the bundled PowerShell (profile-guided optimization off, a generation 0 budget of 32 MB, startup hooks off) are in powershell\pwsh.runtimeconfig.json.
 if not exist "%~dp0powershell\pwsh.exe" (
   echo The portable PowerShell runtime is missing. Extract the complete package before starting it.
   pause

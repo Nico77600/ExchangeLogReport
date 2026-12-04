@@ -816,7 +816,7 @@ Describe 'Message results: the report' {
         $columns[0..14] | Should -Be @('First event', 'Last event', 'Duration', 'Status', 'Sender', 'Recipients', 'Recipient count', 'Delivered', 'Failed', 'Subject', 'Size (KB)', 'Direction', 'Servers', 'Events', 'SMTP sessions')
         $columns | Should -Contain 'Message ID'
         $columns | Should -Contain 'Route'
-        @($columns | Select-Object -Last 8) | Should -Be @('Result', 'Family', 'Result code', 'Sendings', 'Marks', 'Status (3.1)', 'Report of', 'Reported by')
+        @($columns | Select-Object -Last 9) | Should -Be @('Result', 'Family', 'Result code', 'Sendings', 'Marks', 'Status (3.1)', 'Report of', 'Reported by', 'Deferrals')
         $r = $lab.Rows['<r-delivered-mailbox.1@mail.fabrikam.example>']
         $r.Status | Should -Be 'Delivered'
         $r.Family | Should -Be 'Delivered'
@@ -825,6 +825,19 @@ Describe 'Message results: the report' {
         $r.Sendings | Should -Be '1'
         $r.'Status (3.1)' | Should -Be 'Delivered'
         $r.Recipients | Should -Be 'alice@contoso.com'
+        $r.Deferrals | Should -Be '0'
+    }
+    It 'counts the deferrals of a message in the last column: its DEFER events, as the stored count does' -ForEach @(
+        @{ Id = 'p-deferral-ended'; Count = 3 }, @{ Id = 'r-delayed-in-queue'; Count = 4 }, @{ Id = 'r-expired'; Count = 3 },
+        @{ Id = 's-submit-delayed'; Count = 0 }, @{ Id = 'i-no-message-id'; Count = 0 }
+    ) {
+        $lab = New-ResultLab $Id
+        $first = (Get-Content -LiteralPath (Join-Path $lab.Folder 'ExchangeLogs-Messages.csv') -TotalCount 1).TrimStart([char]0xFEFF)
+        $first.Split(';')[-1] | Should -Be 'Deferrals'
+        $r = $lab.Rows["<$Id.1@mail.fabrikam.example>"]
+        $r.Deferrals | Should -Be ([string]$Count) -Because 'a submission that is delayed and a deferral that carries no Message-ID are not counted'
+        $store = Open-ExlStore -Settings $lab.Settings -ReadOnly
+        try { $store.Scalar("SELECT defers FROM message_rollup WHERE identity='<$Id.1@mail.fabrikam.example>'", $null) | Should -Be $Count } finally { $store.Dispose() }
     }
     It 'shows the final result as the status, the earlier status beside it, and the recipient with its pill' {
         $lab = New-ResultLab 'r-next-hop-outside'
