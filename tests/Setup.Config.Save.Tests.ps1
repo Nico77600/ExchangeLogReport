@@ -60,6 +60,7 @@ BeforeAll {
         $masks = @{}
         foreach ($rule in (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
             if ($Inheritable -and -not ($rule.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit)) { continue }
+            if ($Inheritable -and $rule.IdentityReference.Value -eq 'S-1-3-0') { continue }
             $bits = [long][BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$rule.FileSystemRights), 0)
             $mask = $bits -band 0x1FFFFF
             foreach ($key in $generic.Keys) { if ($bits -band $key) { $mask = $mask -bor $generic[$key] } }
@@ -174,6 +175,7 @@ Describe 'Saving the configuration' {
         foreach ($days in 61..73) {
             $result = Save-SetupConfig -Snapshot $snapshot -Changes @{ 'Storage.RetentionDays' = $days } -Root $folder.Root
             $snapshot = $result.Snapshot
+            Start-Sleep -Milliseconds 120
         }
         $names = @(Get-BackupName $folder.Config)
         $names.Count | Should -Be 10

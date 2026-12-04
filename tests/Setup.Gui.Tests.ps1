@@ -309,7 +309,8 @@ Describe 'The launcher and the entry script' {
             '    [pscustomobject]@{ InstallationType = [string]$f.InstallationType; Interactive = [bool]$f.Interactive; Remote = [bool]$f.Remote; LanguageMode = [string]$f.LanguageMode; Apartment = [string]$f.Apartment }'
             '}'
         ) -join "`r`n"
-        [IO.File]::AppendAllText($model, "`r`n" + $override + "`r`n")
+        $rawModel = [IO.File]::ReadAllText($model) -replace '(?s)\r?\n# SIG # Begin signature block.*$', ''
+        [IO.File]::WriteAllText($model, $rawModel + "`r`n" + $override + "`r`n")
         $cases = @(
             @{ Fact = @{ Apartment = 'MTA'; InstallationType = 'Server Core'; Interactive = $false; Remote = $true; LanguageMode = 'ConstrainedLanguage' }; Words = 'single-threaded apartment' }
             @{ Fact = @{ Apartment = 'STA'; InstallationType = 'Server Core'; Interactive = $false; Remote = $true; LanguageMode = 'ConstrainedLanguage' }; Words = 'Server Core' }

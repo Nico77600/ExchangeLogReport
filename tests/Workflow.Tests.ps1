@@ -146,7 +146,7 @@ Describe 'Public workflow contracts' {
         $script:Ci.concurrency.'cancel-in-progress' | Should -BeExactly 'true'
         @($script:Ci.jobs.PSObject.Properties.Name) | Should -Be @('validate')
         $validate = $script:Ci.jobs.validate
-        $validate.'timeout-minutes' | Should -BeExactly '45'
+        $validate.'timeout-minutes' | Should -BeExactly '90'
         $validate.strategy.'fail-fast' | Should -BeExactly 'false'
         @($validate.strategy.matrix.PSObject.Properties.Name) | Should -Be @('include')
         # The publication gate reads this exact one-line JSON include and the matrix name template.
