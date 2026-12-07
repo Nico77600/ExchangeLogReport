@@ -2,19 +2,19 @@
 
 - Repository: https://github.com/Nico77600/ExchangeLogReport
 - Default branch: `main`
-- Release: `v3.2.0` (`ExchangeLogReport-3.2.0-win-x64.zip`)
-- Base of the release branch: public `main` at `502361d21a2c301eb1fba2547311027a3f373622` (merge of pull request #14, 2026-11-23, after tag `v3.1.0`)
-- Audited revision: `4fd26d8a315973d6b7bdd9a3d73ed92c8caf5109` (merge of pull request #15, the commit tagged `v3.2.0`, which carries the release content of `release/3.2.0`; this provenance record is the next commit and changes no other file)
-- Audit date: 2026-11-30
-- Public commits inspected across branches and tags: 56 (52 before the release branch, on `main`, the 10 other public branches and the tags `v1.3.1`, `v1.4.0`, `v1.6.1`, `v2.0.0`, `v2.1.0`, `v2.1.1`, `v3.0.0`, `v3.0.1` and `v3.1.0`, plus the 3 commits of the release, the 2 of its branch and the merge of pull request #15, plus the 1 commit of the Dependabot branch of the open pull request #13, which is not merged)
-- `Co-authored-by: Copilot` findings: none (no `Co-authored-by` trailer at all in the 56 commits)
-- Previous audit: `83021c0abf853d55707089773dd9e6a152efb2e1`, 2026-11-17, 45 public commits, no `Co-authored-by: Copilot` finding
+- Release: `v3.3.0` (`ExchangeLogReport-3.3.0-win-x64.zip`)
+- Base of the release branch: public `main` at `1d522303e8e7c73c81f33648d92992f99f37460d` (merge of pull request #16, 2026-11-30, after tag `v3.2.0`)
+- Audited revision: `0f8b596b92532a30f6f768425163416caf722f42` (merge of pull request #17, the commit tagged `v3.3.0`, which carries the release content of `release/3.3.0`; this provenance record is the next commit and changes no other file)
+- Audit date: 2026-12-07
+- Public commits inspected across branches and tags: 62 (57 before the release branch, on `main`, the 11 other public branches and the tags `v1.3.1`, `v1.4.0`, `v1.6.1`, `v2.0.0`, `v2.1.0`, `v2.1.1`, `v3.0.0`, `v3.0.1`, `v3.1.0` and `v3.2.0`, plus the 3 commits of the release branch and the merge of pull request #17, plus the 1 commit of the Dependabot branch of the open pull request #13, which is not merged)
+- `Co-authored-by: Copilot` findings: none (no `Co-authored-by` trailer at all in the 62 commits)
+- Previous audit: `4fd26d8a315973d6b7bdd9a3d73ed92c8caf5109`, 2026-11-30, 56 public commits, no `Co-authored-by: Copilot` finding
 
-This declaration records the public commit-history audit at the revision above. It was written after the release and added to `main` only: the tag `v3.2.0` carries the previous declaration. It is not a cryptographic signature and does not make claims about how source code was authored. Release assets are covered by the GitHub Actions workflow in `.github/workflows/attest-release.yml`; run it manually for an existing release when needed.
+This declaration records the public commit-history audit at the revision above. It was written after the release and added to `main` only: the tag `v3.3.0` carries the previous declaration. It is not a cryptographic signature and does not make claims about how source code was authored. Release assets are covered by the GitHub Actions workflow in `.github/workflows/attest-release.yml`; run it manually for an existing release when needed.
 
 ## Package integrity
 
-The release ZIP (`ExchangeLogReport-3.0.1-win-x64.zip`, built by `tools/Build-Standalone.ps1`) is the user deliverable; the source archives of a release are not.
+The release ZIP (`ExchangeLogReport-3.3.0-win-x64.zip`, built by `tools/Build-Standalone.ps1`) is the user deliverable; the source archives of a release are not.
 
 - Twelve files carry the owner's Authenticode signature with a trusted timestamp: the ten PowerShell files (`Invoke-ExchangeLogReport.ps1`, `Database-Storage.ps1`, `ExchangeLogReport.psm1`, `ExchangeLogReport.psd1`, `src/Test-PackageIntegrity.ps1`, `src/Get-ExlExchangeSettings.ps1`, `Start-Setup.ps1`, `src/Setup.Config.ps1`, `src/Setup.Model.ps1`, `src/Setup.Gui.ps1`), the engine library `engine/ExchangeLogReport.Engine.dll` and the manifest `PackageIntegrity.psd1`. The verifier hard-codes the signer thumbprint (`0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6`).
 - The manifest lists the SHA-256 of every other protected file in two groups: `Files` (present in the package, and in the repository except for the engine library and its record: the engine library and its build record, the C# sources that it is built from, the SQLite libraries, the report template, the HTML guides, the launchers, the README and notices) and `DistributionFiles` (built binaries that exist in the package only: the PowerShell runtime `powershell/` and the SQLite tool `sqlite-tools/`). These are hash-protected by the signed manifest, not signed by the owner. The launchers (`.cmd`) cannot carry an Authenticode signature: the manifest protects them by hash.
