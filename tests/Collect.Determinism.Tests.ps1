@@ -251,7 +251,7 @@ BeforeAll {
 
     # Requests that belong to one session of a user, logged by two servers at the same millisecond as one request of that session, with other texts,
     # clients and results (and the line of the back end that goes with one of them): what a session and a day keep of them must not depend on which
-    # file is applied first. The lines are copies of a request of the logs, in files of their own.
+    # file is applied first. The lines are copies of an Execute request of the logs, in files of their own.
     function Add-TieRequests([string]$Generated) {
         $bom = [Text.UTF8Encoding]::new($true)
         $proxy = Join-Path $Generated 'DET01\Exchange\Logging\HttpProxy\Mapi'
@@ -264,7 +264,7 @@ BeforeAll {
                 if ($line.StartsWith('#', [StringComparison]::Ordinal) -or $line.StartsWith('DateTime,', [StringComparison]::Ordinal)) { continue }
                 $cells = $line.Split(',')
                 if ($cells.Count -ne $names.Count) { continue }
-                if ($cells[[array]::IndexOf($names, 'AuthenticatedUser')] -like 'CONTOSO\user*' -and $cells[[array]::IndexOf($names, 'HttpStatus')] -eq '200') {
+                if ($cells[[array]::IndexOf($names, 'AuthenticatedUser')] -like 'CONTOSO\user*' -and $cells[[array]::IndexOf($names, 'HttpStatus')] -eq '200' -and $cells[[array]::IndexOf($names, 'ClientRequestId')] -like '*;RT:Execute;*') {
                     $base = @{ File = $file; Lines = $lines; Names = $names; Cells = $cells }
                     break
                 }
