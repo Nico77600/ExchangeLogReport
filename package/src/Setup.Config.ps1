@@ -1007,7 +1007,15 @@ function New-SetupBackup {
     try { [void][IO.Directory]::CreateDirectory($folder) } catch { throw (New-SetupError 'BackupFailed' "The backup folder cannot be created (Windows error $(Get-SetupWindowsError $_.Exception))." -Inner $_.Exception) }
     Assert-SetupNotReparse $folder 'The backup folder'
     $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-    for ($number = 0; $number -lt 100; $number++) {
+    $first = 0
+    $sameStamp = '^' + [regex]::Escape($script:SetupBackupName) + '\.' + $stamp + '(?:-(?<n>[0-9]{2}))?\.psd1$'
+    foreach ($existing in Get-ChildItem -LiteralPath $folder -Force -File -ErrorAction SilentlyContinue) {
+        $match = [regex]::Match($existing.Name, $sameStamp, [Text.RegularExpressions.RegexOptions]::None)
+        if (-not $match.Success) { continue }
+        $taken = if ($match.Groups['n'].Success) { [int]::Parse($match.Groups['n'].Value, [Globalization.CultureInfo]::InvariantCulture) } else { 0 }
+        if ($taken + 1 -gt $first) { $first = $taken + 1 }
+    }
+    for ($number = $first; $number -lt 100; $number++) {
         $name = if ($number -eq 0) { "$($script:SetupBackupName).$stamp.psd1" } else { "$($script:SetupBackupName).$stamp-$($number.ToString('00', [Globalization.CultureInfo]::InvariantCulture)).psd1" }
         $path = Join-Path $folder $name
         try { $stream = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
