@@ -5,11 +5,7 @@ Author: Nicolas Fabert.
 
 ## [3.3.1] — 2026-12-08
 
-A patch release for the setup console.
-
-### Fixed
-
-- **Configuration backups.** When the configuration is saved many times within one second (the setup console), the newest backup is no longer the one removed.
+Minor fixes, no functional change.
 
 ### Upgrade from 3.3.0
 
