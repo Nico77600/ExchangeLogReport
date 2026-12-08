@@ -488,7 +488,7 @@ Describe 'Serve actual HttpListener endpoints' {
         $m = $r.Content | ConvertFrom-Json
         $m.schemaVersion | Should -Be 15
         $m.supportedSchemaVersion | Should -Be 15
-        $m.version | Should -BeExactly '3.3.0'
+        $m.version | Should -BeExactly '3.3.1'
         $m.readOnly | Should -BeTrue
         $m.mode | Should -BeExactly 'Serve'
         $r.Headers['Cache-Control'] | Should -Contain 'no-store'

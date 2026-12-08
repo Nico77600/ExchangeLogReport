@@ -245,7 +245,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.0
+    Version : 3.3.1
     Exit codes : 0 = success, 1 = failure, 2 = finished with warnings (a server, a folder or a file could not
                  be read, a source is stale, the IIS log folders changed since -Mode Discover, or the report
                  could not be sent by e-mail).

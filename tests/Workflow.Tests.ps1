@@ -93,7 +93,7 @@ Describe 'Public workflow contracts' {
         $product.visibility | Should -BeExactly 'public'
         $product.status | Should -BeExactly 'release'
         $product.name | Should -BeExactly 'ExchangeLogReport'
-        $product.version | Should -BeExactly '3.3.0'
+        $product.version | Should -BeExactly '3.3.1'
     }
 
     It 'declares the actual package runtime and existing validation paths without inventing required checks' {

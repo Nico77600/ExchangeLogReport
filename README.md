@@ -20,10 +20,10 @@
 </p>
 
 **Author:** Nicolas Fabert  
-**Version:** 3.3.0
+**Version:** 3.3.1
 
 > [!TIP]
-> **Download the latest release.** Open the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest) and download **`ExchangeLogReport-3.3.0-win-x64.zip`** under *Assets* (its SHA-256 is in the release notes). That ZIP is the whole signed tool: its own PowerShell, the portal, SQLite and the guides. Nothing else is installed. Do not use the **Source code** archives or the green **Code** button: they hold the scripts only, without the PowerShell runtime or the SQLite tools. Check the download before you extract it: the publisher thumbprint (`0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6`), `gh attestation verify <zip> --repo Nico77600/ExchangeLogReport` and the SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json`, next to the ZIP) are described in the [developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download). To hear about new releases and security advisories, watch the repository on GitHub (Watch, then Custom, then Releases and Security alerts); see [SECURITY](SECURITY.md).
+> **Download the latest release.** Open the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest) and download **`ExchangeLogReport-3.3.1-win-x64.zip`** under *Assets* (its SHA-256 is in the release notes). That ZIP is the whole signed tool: its own PowerShell, the portal, SQLite and the guides. Nothing else is installed. Do not use the **Source code** archives or the green **Code** button: they hold the scripts only, without the PowerShell runtime or the SQLite tools. Check the download before you extract it: the publisher thumbprint (`0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6`), `gh attestation verify <zip> --repo Nico77600/ExchangeLogReport` and the SBOM (`ExchangeLogReport-<version>-win-x64.zip.spdx.json`, next to the ZIP) are described in the [developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download). To hear about new releases and security advisories, watch the repository on GitHub (Watch, then Custom, then Releases and Security alerts); see [SECURITY](SECURITY.md).
 
 > [!IMPORTANT]
 > Windows marks files downloaded from the Internet. After you extract the ZIP, check the publisher first (right-click a `.ps1`, for example `Invoke-ExchangeLogReport.ps1`, Properties, Digital Signatures: `Nicolas Fabert`), then unblock the extracted folder once:
@@ -351,13 +351,13 @@ A distribution list replaced by its members is shown as *(Expanded)* and not cou
 
 ## Quick start
 
-1. Download `ExchangeLogReport-3.3.0-win-x64.zip` from the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest), check it ([developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download)) and extract it to a local folder that only the administrators can change, preferably under `%ProgramFiles%` (`C:\Program Files\ExchangeLogReport`, the folder of every example of the guides), check the publisher and unblock the folder (see *Important* above), then lock the folder down ([developer guide, 5.2](package/docs/ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)).
+1. Download `ExchangeLogReport-3.3.1-win-x64.zip` from the [latest release](https://github.com/Nico77600/ExchangeLogReport/releases/latest), check it ([developer guide, 5.3](package/docs/ExchangeLogReport-Guide.md#53-verify-the-download)) and extract it to a local folder that only the administrators can change, preferably under `%ProgramFiles%` (`C:\Program Files\ExchangeLogReport`, the folder of every example of the guides), check the publisher and unblock the folder (see *Important* above), then lock the folder down ([developer guide, 5.2](package/docs/ExchangeLogReport-Guide.md#52-lock-down-the-installation-folder)).
 2. Open Windows PowerShell as administrator in that folder and follow *Set up once · 1 to 4* in [Get started](#get-started): start the setup console (`Start-Setup.cmd`), list the servers and what they do, save, then use its Next steps page to create the tasks and run the first collection, and check with `-Mode Status`.
 3. Take branch A, B or C of [Get started](#get-started).
 
 ## Package layout
 
-The ZIP has one top folder, `ExchangeLogReport-3.3.0-win-x64`:
+The ZIP has one top folder, `ExchangeLogReport-3.3.1-win-x64`:
 
 ```text
 Run-Collector.cmd  Start-Portal.cmd  Start-Setup.cmd  Database-Storage.cmd   launchers: verify the package, then start the bundled PowerShell

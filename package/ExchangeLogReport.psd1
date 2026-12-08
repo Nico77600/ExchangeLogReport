@@ -8,7 +8,7 @@
 #
 @{
     RootModule        = 'ExchangeLogReport.psm1'
-    ModuleVersion     = '3.3.0'
+    ModuleVersion     = '3.3.1'
     GUID              = '7b1cdb50-cb32-4c85-8c8d-9d7a7c8eec14'
     Author            = 'Nicolas Fabert'
     Description       = 'Exchange Log Report: collects the IIS / HTTP Proxy, SMTP protocol and message tracking logs of Exchange Server SE (on-premises) into a local SQLite database, without the noise of system mailboxes and probes, and produces usage and troubleshooting reports (CSV and HTML), sent by e-mail on request.'

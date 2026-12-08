@@ -41,7 +41,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.0
+    Version : 3.3.1
 #>
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Root, [switch]$Distribution, [switch]$DevelopmentMode, [switch]$SuppressTrustWarning)

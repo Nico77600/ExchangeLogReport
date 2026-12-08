@@ -3,6 +3,18 @@
 All notable changes are listed here. Versions follow MAJOR.MINOR.PATCH (see the developer guide, Annex C).
 Author: Nicolas Fabert.
 
+## [3.3.1] — 2026-12-08
+
+A patch release for the setup console.
+
+### Fixed
+
+- **Configuration backups.** When the configuration is saved many times within one second (the setup console), the newest backup is no longer the one removed.
+
+### Upgrade from 3.3.0
+
+Stop the Portal and wait for any running collection to finish, replace the package folder, and keep `config` and `data`. The database is unchanged.
+
 ## [3.3.0] — 2026-12-04
 
 Five views of the same history, the size and health of your servers, and a console to get started. The database is upgraded once, by itself (see the upgrade notes below).

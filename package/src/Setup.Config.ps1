@@ -28,7 +28,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.0
+    Version : 3.3.1
 #>
 
 $script:SetupConfigMaxBytes = 1MB

@@ -18,7 +18,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.0
+    Version : 3.3.1
     Exit codes : 0 = done, 2 = refused or failed (the message is on the error stream and in the JSON on stdout).
 
     This Script is a Personal project.

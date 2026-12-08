@@ -21,7 +21,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.0
+    Version : 3.3.1
     History : see CHANGELOG.md
 
     This Script is a Personal project.
@@ -32,7 +32,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:ToolVersion = '3.3.0'
+$script:ToolVersion = '3.3.1'
 $script:ToolRoot = $PSScriptRoot
 # The owner certificate pinned by the verifier (src\Test-PackageIntegrity.ps1) and by the entry script; PackageVerified is set once the
 # verifier has accepted the tree in this process. VerifiedManifest then holds what the verifier returned: the root, the SHA256 that the signed

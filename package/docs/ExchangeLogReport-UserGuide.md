@@ -1,9 +1,9 @@
 ---
 title: Exchange Log Report
 subtitle: User guide
-version: 3.3.0
+version: 3.3.1
 author: Nicolas Fabert
-updated: 2026-12-04
+updated: 2026-12-08
 ---
 
 # Exchange Log Report — User guide
