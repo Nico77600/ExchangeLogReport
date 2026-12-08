@@ -175,7 +175,6 @@ Describe 'Saving the configuration' {
         foreach ($days in 61..73) {
             $result = Save-SetupConfig -Snapshot $snapshot -Changes @{ 'Storage.RetentionDays' = $days } -Root $folder.Root
             $snapshot = $result.Snapshot
-            Start-Sleep -Milliseconds 120
         }
         $names = @(Get-BackupName $folder.Config)
         $names.Count | Should -Be 10
@@ -183,6 +182,27 @@ Describe 'Saving the configuration' {
         # The backups are the files before each of the last ten saves: 63 to 72 days.
         $kept = @($names | ForEach-Object { (Open-SetupConfig -Path (Join-Path $folder.Config "backup\$_")).Data.Storage.RetentionDays } | Sort-Object)
         $kept | Should -Be @(63..72)
+    }
+
+    It 'keeps the newest backup when thirteen backups are made in the same second' {
+        $directory = Join-Path $TestDrive ('same-second-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+        [void][IO.Directory]::CreateDirectory($directory)
+        $now = [DateTime]::UtcNow
+        if ($now.Millisecond -gt 300) { Start-Sleep -Milliseconds (1020 - $now.Millisecond) }
+        $stamps = [Collections.Generic.HashSet[string]]::new()
+        $last = $null
+        foreach ($number in 1..13) {
+            $last = New-SetupBackup -Directory $directory -Bytes ([byte[]]@($number))
+            [void]$stamps.Add(([regex]::Match([IO.Path]::GetFileName($last), '\.(\d{8}T\d{6}Z)').Groups[1].Value))
+            [void](Remove-SetupOldBackup -Directory $directory)
+        }
+        if ($stamps.Count -ne 1) { Set-ItResult -Skipped -Because 'this computer was too slow to make thirteen backups within one second'; return }
+        [IO.File]::Exists($last) | Should -BeTrue
+        $names = @(Get-BackupName $directory)
+        $names.Count | Should -Be 10
+        $kept = @($names | ForEach-Object { [IO.File]::ReadAllBytes((Join-Path $directory "backup\$_"))[0] } | Sort-Object)
+        $kept | Should -Be @(4..13)
+        [IO.File]::ReadAllBytes($last)[0] | Should -Be 13
     }
 
     It 'refuses a file that was edited since it was opened, and writes nothing' -ForEach @(

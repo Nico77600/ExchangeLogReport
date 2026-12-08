@@ -28,7 +28,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.0
+    Version : 3.3.1
 #>
 
 $script:SetupConfigMaxBytes = 1MB
@@ -1007,7 +1007,15 @@ function New-SetupBackup {
     try { [void][IO.Directory]::CreateDirectory($folder) } catch { throw (New-SetupError 'BackupFailed' "The backup folder cannot be created (Windows error $(Get-SetupWindowsError $_.Exception))." -Inner $_.Exception) }
     Assert-SetupNotReparse $folder 'The backup folder'
     $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-    for ($number = 0; $number -lt 100; $number++) {
+    $first = 0
+    $sameStamp = '^' + [regex]::Escape($script:SetupBackupName) + '\.' + $stamp + '(?:-(?<n>[0-9]{2}))?\.psd1$'
+    foreach ($existing in Get-ChildItem -LiteralPath $folder -Force -File -ErrorAction SilentlyContinue) {
+        $match = [regex]::Match($existing.Name, $sameStamp, [Text.RegularExpressions.RegexOptions]::None)
+        if (-not $match.Success) { continue }
+        $taken = if ($match.Groups['n'].Success) { [int]::Parse($match.Groups['n'].Value, [Globalization.CultureInfo]::InvariantCulture) } else { 0 }
+        if ($taken + 1 -gt $first) { $first = $taken + 1 }
+    }
+    for ($number = $first; $number -lt 100; $number++) {
         $name = if ($number -eq 0) { "$($script:SetupBackupName).$stamp.psd1" } else { "$($script:SetupBackupName).$stamp-$($number.ToString('00', [Globalization.CultureInfo]::InvariantCulture)).psd1" }
         $path = Join-Path $folder $name
         try { $stream = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
@@ -1282,8 +1290,8 @@ function Assert-SetupSaveAllowed {
 # SIG # Begin signature block
 # MIImKwYJKoZIhvcNAQcCoIImHDCCJhgCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCDoDj2IkJ9SG89k
-# mJBLV0+95FxFmrF2NAvN4G1ueGdA+qCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCBdd8jMaw6avTnb
+# t2YFAAAh20ke+abdgl5mQ7LEuRy4EKCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
 # CDANBgkqhkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMx
 # EDAOBgNVBAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8G
 # A1UEAwwoU1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAe
@@ -1360,23 +1368,23 @@ function Assert-SetupSaveAllowed {
 # A1UEAwwrU1NMLmNvbSBDb2RlIFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBS
 # MQIQBof4ljXihJpmCqqt2mhAWzANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3
 # AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisG
-# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCDIqowdePyR
-# JVsF7BQ7fe538SdPPMIGoFyoIwLd/Ma4azANBgkqhkiG9w0BAQEFAASCAgBGpr48
-# ABXV1XndCxZyJy10OvSYDBMIr/ccvvPdAU0E8XMo4TWi4GmuEUMxNALHCk/3Jpes
-# mfwC0I1ZA2/vhr8hDYrkRBR4u7scsv8Py0Xfd0rqZiOjUnqCCs4rtOP0+TkPE1aR
-# kgH3kdFNpDa7u1eF8WnVgOeFAFj6P6nTsLdLRcam4ajhMKV0tpOba4fn46Pa1j4Y
-# P5T6oR1I0QFATP5EXY4+9MYPXnZbtWlCGOwJYAWexkIIOa/bDMF7As02G2r46GJ/
-# w6VV9ZTHv2gCY2goKG67R21q1DW9nsQ9G2igs64lBA/j+joqBE+YwUUVzzs6n/wD
-# wyyKcuJTPWj82k5OYLbX1uWKcSPNVoMIrPLFmU1Cg/Nkm1QuXtyZ4QsOvs9l9C7b
-# kjJOYr3dq5R/a/hDSPmTw5oN3I/+7EUKo49ppJKRSYX/dvwjvxJ2mksPDCoj9bmA
-# LBMsXMc8pwuGLqbC3v+aWH4cv/1YHeYnRw2jvNsPdTMYDOcw1euw6+jBRxEbwgTj
-# mF8PtDhV/Lr8mu5bUcVdRO8rJ9WnmOZxMtKXSkAcrGFbW9ylDaI5+G9b1zO/b5Gp
-# wfsQhQYdasYP4zI58lt+NglB9Nn6bjF6Nee3o3ZmInb2WQLN8ZHGzmQ3sZe2tKvI
-# GBLczDh/j2dJf5V+rItoGcyWF/5DxKmCEpMVyaGCFM8wghTLBgorBgEEAYI3AwMB
+# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCBSgv98X7TB
+# NP7QGm2kvFmTO43EwwN/IwpBgDfNDjNXoTANBgkqhkiG9w0BAQEFAASCAgBmJdYH
+# c20o8e6fpb39aNIko2P7z2iaStHMC2h+Ukk5XavSTl9Sm2i3o6/rNdDUEZrIoxm1
+# Ty3eteoypOYXqWMDGKft3b9eiE8oMNvdfYyCWvuDE9kcSr5AP6rrXlxSElkgQbDM
+# g4cR9mCxHiQCUPUIdl9qw6+fT3qu8/vU3QHHBSdq6QXpKZTvFw/u/JllHic4bcsF
+# K5gsLoYowQqSv3bwrgXbjuVRa7eH8Qo07lgI2YJSwyykvqmCohSefWBi+3iNdXuT
+# h+ei2UQwQpoUNynMb4gd/hs52/JkH1vNCOz8K+0pX0dOxHlOI1Hrax0cBwnJr91b
+# LvJj7I3DVkZ5mk3N/xV8re2/OGgLIjvoTIHsDARjUmHfV4M6tLokTFhIqHf1sOta
+# B9ArUKtJxGHEIcz8B8ytXpXdTJPGy2CqTjWVF/ch8GYPVebU2BfN1Uoz2lWwua69
+# QRTL8PYyH+R8ySpIREcobx+gpxOFqS43djFI/CuC41nRnUtcuX9kKx9P/f/hKQjV
+# 29Egz0Syj8mwJ8ukAnCLjbhiGvQb7jAefybiDBePlmFXvtSrOm9W0emBsZ08p1Tf
+# 4Bo3FDCPNHnf4/GWgrJZVideMJ3bSyXvbzN+8LY/PYXD9PaY+PbjSu4ogSQohgMV
+# bgoPF4k1dTcCSnYNAmgj937IH1xy/1EdJs4O/6GCFM8wghTLBgorBgEEAYI3AwMB
 # MYIUuzCCFLcGCSqGSIb3DQEHAqCCFKgwghSkAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
 # BgsqhkiG9w0BCRABBKB6BHgwdgIBAQYMKwYBBAGCqTABAwYBMDEwDQYJYIZIAWUD
-# BAIBBQAEIArB7BEaEKBp8S7X0ZDznzhc/ljQZEMbajNga2RSubK1Agh2K82Ufgci
-# kBgPMjAyNjEyMDQxMzM1MTdaMAMCAQECED86Y+s3awm8htQUKPQQoPKgghGnMIIE
+# BAIBBQAEIGZJ0cO/ZGNiywNME0KHfOe3y/klLfEzpDOXpBc1pZIzAggkr7c7kLit
+# FRgPMjAyNjEyMDgxMjIxMjlaMAMCAQECEC2QwBoB3gL5ifQZ2djEN96gghGnMIIE
 # 8zCCAtugAwIBAgIQVEP4N71a7hgBhHK4XNqO4zANBgkqhkiG9w0BAQsFADByMQsw
 # CQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24xETAP
 # BgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFtcGluZyBJ
@@ -1475,13 +1483,13 @@ function Assert-SetupSaveAllowed {
 # czEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMM
 # JVNTTC5jb20gVGltZXN0YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4Y
 # AYRyuFzajuMwCwYJYIZIAWUDBAIBoIIBYDAaBgkqhkiG9w0BCQMxDQYLKoZIhvcN
-# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwNDEzMzUxN1owKAYJKoZIhvcNAQk0
-# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEILoZ
-# mW25jcEGlI3fiwA5r0cjI+mmO79E3B10sYSAQKrbMIHIBgsqhkiG9w0BCRACLzGB
+# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwODEyMjEyOVowKAYJKoZIhvcNAQk0
+# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEIEPJ
+# PteoMQR6saTz1p9NtIH1//O8qejm5bNMYgObL9M0MIHIBgsqhkiG9w0BCRACLzGB
 # uDCBtTCBsjCBrwQgV0/qF6r6XnxqK5sIyZixc15FCzhzykTmokygkw5j87AwgYow
 # dqR0MHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91
 # c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMMJVNTTC5jb20gVGltZXN0
 # YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4YAYRyuFzajuMwCgYIKoZI
-# zj0EAwIESDBGAiEAnhVn0HAzi1DFAjcjrx2iwaxWabQY0FHwKQjlYhRc6WYCIQCu
-# L6hEw4PnzXF1YkhVQiWlG9KTYrDX6PQ6TI4CWYADgQ==
+# zj0EAwIESDBGAiEAl+JMUuYxsiBgIuBITKvokNT39KMQ6/WoMgF7Ahn6SOsCIQDj
+# uT1xkcyNOw1WtAgQLWpBmsp1r+sJVm/KVSnZcB5TCA==
 # SIG # End signature block

@@ -3,6 +3,14 @@
 All notable changes are listed here. Versions follow MAJOR.MINOR.PATCH (see the developer guide, Annex C).
 Author: Nicolas Fabert.
 
+## [3.3.1] — 2026-12-08
+
+Minor fixes, no functional change.
+
+### Upgrade from 3.3.0
+
+Stop the Portal and wait for any running collection to finish, replace the package folder, and keep `config` and `data`. The database is unchanged.
+
 ## [3.3.0] — 2026-12-04
 
 Five views of the same history, the size and health of your servers, and a console to get started. The database is upgraded once, by itself (see the upgrade notes below).
@@ -660,7 +668,7 @@ A new collection engine: every server and every source is read at the same time,
   - the database is 2,116 MB instead of 2,562 MB;
   - the next collection with nothing new takes under 1 s.
 - **A second production-scale log set** (4 servers × 14 days, 33.3 GB, 76.2 million lines; in production 1.6.1 took 6 h 36 min for 31.6 GB): 2.0.0 collects it in **13 min 18 s** on the PC, database 4.6 GB.
-- **Lab, 1.6.1 against 2.0.0 on the same collector** (EXMBX1: 4 vCPU, 16 GB, Standard HDD; logs of 2 servers × 14 days through `E$`, 14.6 GB, 33.1 million lines; file cache emptied before each cold measure):
+- **Lab, 1.6.1 against 2.0.0 on the same collector** (lab collector: 4 vCPU, 16 GB, Standard HDD; logs of 2 servers × 14 days through `E$`, 14.6 GB, 33.1 million lines; file cache emptied before each cold measure):
   - first collection: **4 h 55 min 49 s → 6 min 02 s** (× 49), database 2,522 → 2,212 MB;
   - next collection with nothing new: 7 min 17 s → 2.6 s;
   - Usage report, 30 days: **14 min 57 s → 2 min 30 s** cold, 27 s → 18 s warm;

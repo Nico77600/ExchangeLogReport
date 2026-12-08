@@ -196,7 +196,7 @@ BeforeAll {
         $settings = New-Settings $Name $Logs $Parallelism
         $store = Open-ExlStore -Settings $settings
         try {
-            $run = $store.StartRun('Collect', 'DET', 'DET', '3.3.0')
+            $run = $store.StartRun('Collect', 'DET', 'DET', '3.3.1')
             $result = Invoke-ExlCollection -Store $store -Settings $settings -RunId $run 6>$null
             if ($result.Errors -or $result.Unreachable.Count) { throw "The synthetic collection $Name did not complete." }
             $store.EndRun($run, 'Completed', $result.Files, $result.Bytes, $result.Lines, $result.Kept, $result.Noise, $null)

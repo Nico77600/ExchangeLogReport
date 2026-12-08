@@ -11,10 +11,12 @@ A release carries twelve signatures, each by the owner certificate and each with
 3. `engine\ExchangeLogReport.Engine.dll`, in the built folder, by the step that hashes the file first:
 
    ```powershell
-   .\tools\Build-Standalone.ps1 -SignEngine <built folder> -EngineSha256 <the value printed by the build> -TimestampServer <timestamp server URL> -Certificate (Get-Item 'Cert:\CurrentUser\My\0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6')
+   .\tools\Build-Standalone.ps1 -SignEngine <built folder> -EngineSha256 <the value printed by the build> -Certificate (Get-Item 'Cert:\CurrentUser\My\0F28E442889F17B5F4D251E8F96E7CC6E2C9C6D6')
    ```
 
    The step hashes the file in front of it and stops, with the key untouched, unless the value is the one the build printed, the file is the assembly of its record and the sources of the record are the sources of the folder. It is the first use of the key for this file; the key asks for the owner as it does for the scripts. It prints the SHA-256 of the signed file and the one before signing.
+
+   `-TimestampServer` only works with a server of the legacy Authenticode protocol; with an RFC 3161 server, sign without it and add the RFC 3161 timestamp to the signature before step 4, as for the scripts.
 4. `.\tools\Build-Standalone.ps1 -Manifest <built folder>` requires the signature and the timestamp on the assembly, takes the signature off a copy, compares it with the record, requires the sources, the libraries, the compiler and the reference assemblies of the record to be those of the folder, and writes the unsigned manifest.
 5. `PackageIntegrity.psd1`, the manifest, copied to `package\` once signed.
 6. `.\tools\Build-Standalone.ps1 -Seal <built folder>` verifies the folder as a distribution, writes the ZIP and both SBOMs.
@@ -26,7 +28,7 @@ A signed assembly cannot be produced again byte for byte: keep the signed file a
 Before the tag, on the release pull request:
 
 - The CI step that builds the unsigned package builds the engine library twice, from two folders, and requires the same bytes. It must say `Matches the committed manifest`: the record it wrote is the one the signed manifest lists. `NotApplicable` on a release commit means the manifest does not describe these sources: stop.
-- `.	ools\Build-Standalone.ps1 -Manifest <built folder>` requires `powershell\pwsh.runtimeconfig.json` to be the file of the pinned archive plus the properties that `product.json` declares, and nothing else. A change of those properties is measured first on a test computer: the portal, the Detailed and Usage reports and the hourly task, started by the launchers and directly.
+- `.\tools\Build-Standalone.ps1 -Manifest <built folder>` requires `powershell\pwsh.runtimeconfig.json` to be the file of the pinned archive plus the properties that `product.json` declares, and nothing else. A change of those properties is measured first on a test computer: the portal, the Detailed and Usage reports and the hourly task, started by the launchers and directly.
 
 After publication the attestation workflow runs `compare` (the ZIP against the tag and the pins, no code of the tag; it prints `engine_digest`), `rebuild` (the library rebuilt from the tag with the pinned PowerShell; the only job that runs code of the tag) and `attest` (needs both, and equal digests). If one fails again after a rerun, the release is suspect: do not announce it and publish a corrected version. Keep the `SHA-256 before signing` line, the CI run and the `engine_digest` with the release evidence.
 

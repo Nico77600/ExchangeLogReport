@@ -62,7 +62,7 @@ Initialize-ExlEngine -Root $Root 3>$null
 $settings = Import-ExlConfiguration -Path $config -Root $Root
 $store = Open-ExlStore -Settings $settings
 try {
-    $runId = $store.StartRun('Collect', 'PLAN', 'PLAN', '3.3.0')
+    $runId = $store.StartRun('Collect', 'PLAN', 'PLAN', '3.3.1')
     $collection = Invoke-ExlCollection -Store $store -Settings $settings -RunId $runId
     if ($collection.Errors -or $collection.Unreachable.Count) { throw 'The synthetic collection did not complete.' }
     $store.EndRun($runId, 'Completed', $collection.Files, $collection.Bytes, $collection.Lines, $collection.Kept, $collection.Noise, $null)

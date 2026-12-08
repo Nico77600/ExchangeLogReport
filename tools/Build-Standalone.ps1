@@ -19,6 +19,9 @@
     -SignEngine <package folder>: signs the engine assembly with the certificate that is handed to it, after it has hashed the file in front of it, required the
     SHA-256 that the build printed (-EngineSha256) and the record, and required that the sources of the record are the sources of the package. Nothing of the
     certificate is read before those checks pass. After the signature the file is judged again.
+    -TimestampServer (optional with -SignEngine) is handed to Set-AuthenticodeSignature, which speaks the legacy Authenticode timestamp protocol only: use it with a
+    server of that protocol. With an RFC 3161 server, leave it out: the assembly is then signed without a timestamp, which the script says, and the RFC 3161 timestamp must
+    be added to that signature before -Manifest, which requires it.
     -Manifest <package folder>: requires the engine assembly to be signed by the owner, to be the assembly that its record describes once its signature is removed,
     and the record to describe the sources and the libraries of the folder; hashes the built folder and writes an unsigned PackageIntegrity.psd1. The owner signs it.
     -Seal <package folder>: verifies the signed manifest on the built folder and on package\ (the bytes of the
@@ -41,7 +44,7 @@ param(
     [Parameter(ParameterSetName = 'Build')][switch]$Unsigned,
     [Parameter(ParameterSetName = 'SignEngine', Mandatory)][string]$SignEngine,
     [Parameter(ParameterSetName = 'SignEngine', Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$EngineSha256,
-    [Parameter(ParameterSetName = 'SignEngine', Mandatory)][ValidatePattern('^https?://\S+$')][string]$TimestampServer,
+    [Parameter(ParameterSetName = 'SignEngine')][ValidatePattern('^https?://\S+$')][string]$TimestampServer,
     [Parameter(ParameterSetName = 'SignEngine', Mandatory)][Security.Cryptography.X509Certificates.X509Certificate2]$Certificate,
     [Parameter(ParameterSetName = 'Manifest', Mandatory)][string]$Manifest,
     [Parameter(ParameterSetName = 'Seal', Mandatory)][string]$Seal
@@ -63,10 +66,10 @@ $binaryFolders = @('powershell', 'sqlite-tools')
 function Get-RelativeFile([string]$Base) {
     Get-ChildItem -LiteralPath $Base -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($Base.Length + 1) } | Sort-Object { $_ } -CaseSensitive
 }
-function Assert-OwnerSigned([string]$Path) {
+function Assert-OwnerSigned([string]$Path, [switch]$WithoutTimestamp) {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ([string]$signature.Status -cne 'Valid' -or $null -eq $signature.SignerCertificate -or
-        $signature.SignerCertificate.Thumbprint -cne $signer -or $null -eq $signature.TimeStamperCertificate) {
+        $signature.SignerCertificate.Thumbprint -cne $signer -or (-not $WithoutTimestamp -and $null -eq $signature.TimeStamperCertificate)) {
         throw "Not signed with the trusted, timestamped owner certificate ($($signature.Status)): $Path"
     }
 }
@@ -205,7 +208,7 @@ function Invoke-EngineSigning {
     if ($TimestampServer) { $arguments['TimestampServer'] = $TimestampServer }
     [void](Set-AuthenticodeSignature @arguments)
     $after = Get-EngineFiles $Package
-    Assert-OwnerSigned $after.Path
+    if ($TimestampServer) { Assert-OwnerSigned $after.Path } else { Assert-OwnerSigned $after.Path -WithoutTimestamp }
     Assert-EngineDescribedByRecord $after $Package -Signed
     $after
 }
@@ -248,6 +251,9 @@ if ($PSCmdlet.ParameterSetName -eq 'SignEngine') {
     Write-Output "Engine assembly signed: $($signedEngine.Path)"
     Write-Output "  SHA-256 of the signed file: $($signedEngine.Sha256)"
     Write-Output "  SHA-256 before signing:     $($signedEngine.Facts.UnsignedSha256)"
+    if (-not $TimestampServer) {
+        Write-Output "The signature has no timestamp yet: add an RFC 3161 timestamp to it before -Manifest, which requires it."
+    }
     Write-Output "Next: .\tools\Build-Standalone.ps1 -Manifest `"$SignEngine`""
     return
 }
@@ -488,5 +494,5 @@ Write-Output "Package built (no manifest yet): $destination"
 Write-Output "Engine assembly, not signed yet: $(Join-Path $destination $signedLibrary)"
 Write-Output "  SHA-256 before signing: $($engineResult.Sha256)"
 Write-Output "Next: sign the engine assembly with the owner certificate, then write the manifest:"
-Write-Output "  .\tools\Build-Standalone.ps1 -SignEngine `"$destination`" -EngineSha256 $($engineResult.Sha256) -TimestampServer <timestamp server URL> -Certificate <owner certificate>"
+Write-Output "  .\tools\Build-Standalone.ps1 -SignEngine `"$destination`" -EngineSha256 $($engineResult.Sha256) -Certificate <owner certificate>"
 Write-Output "  .\tools\Build-Standalone.ps1 -Manifest `"$destination`""

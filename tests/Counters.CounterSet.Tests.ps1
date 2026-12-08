@@ -729,6 +729,30 @@ Describe 'The blocks, run in Windows PowerShell 5.1 against a stand-in logman.ex
         }
     }
 
+    It 'Create judges the default permissions of the Windows folder Logs as Windows 11 and Windows Server give them, on any computer: <Case>' -ForEach @(
+        @{
+            Case     = 'the folder is left to the administrators'
+            Accepted = $true
+            Sddl     = 'O:SYG:SYD:AI(A;ID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;CIIOID;GA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;ID;FA;;;SY)(A;OICIIOID;GA;;;SY)(A;ID;FA;;;BA)(A;OICIIOID;GA;;;BA)(A;ID;0x1200a9;;;BU)(A;OICIIOID;GXGR;;;BU)(A;OICIIOID;GA;;;CO)(A;ID;0x1200a9;;;AC)(A;OICIIOID;GXGR;;;AC)(A;ID;0x1200a9;;;S-1-15-2-2)(A;OICIIOID;GXGR;;;S-1-15-2-2)'
+        }
+        @{
+            Case     = 'the users are given the right to write'
+            Accepted = $false
+            Sddl     = 'O:SYG:SYD:AI(A;ID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;CIIOID;GA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;ID;FA;;;SY)(A;OICIIOID;GA;;;SY)(A;ID;FA;;;BA)(A;OICIIOID;GA;;;BA)(A;ID;0x1200a9;;;BU)(A;OICI;0x1301bf;;;BU)(A;OICIIOID;GA;;;CO)(A;ID;0x1200a9;;;AC)(A;OICIIOID;GXGR;;;AC)(A;ID;0x1200a9;;;S-1-15-2-2)(A;OICIIOID;GXGR;;;S-1-15-2-2)'
+        }
+    ) {
+        $fixture = New-Fixture
+        try {
+            $run = Invoke-Create $fixture -Environment @{ FAKE_LOGMAN_IMPORT = 0 } -Sddl $Sddl
+            if ($Accepted) {
+                Test-Lines $run.Lines @('^Created\.')
+            } else {
+                $run.Lines | Should -Be @('Refused: the folder for the definition could be changed by an account that is not an administrator. Nothing was changed.')
+                $run.Calls.Count | Should -Be 0
+            }
+        } finally { Remove-Fixture $fixture }
+    }
+
     It 'Create refuses when the Windows folder Logs is a link, and writes nothing where the link goes' {
         $fixture = New-Fixture
         $link = Join-Path $fixture.Dir 'Logs'

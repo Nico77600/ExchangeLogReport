@@ -374,7 +374,7 @@ Describe 'The check of a candidate has a real time limit' {
         try {
             $script:SetupValidationSeconds = 0.001
             $verdict = Get-SetupVerdict $slow.Model -Refresh
-            $verdict.TimedOut | Should -BeTrue
+            $verdict.TimedOut | Should -BeTrue -Because "the verdict was Valid=$($verdict.Valid), Errors=$(@($verdict.Errors) -join ' | ')"
             $verdict.Valid | Should -BeFalse
             $verdict.Errors[0] | Should -Match 'took more than 0.001 seconds and was stopped'
         }

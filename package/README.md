@@ -3,9 +3,9 @@
 A modern Log Parser for Exchange Server SE on-premises that reads IIS, HTTP Proxy, MAPI, ActiveSync, POP/IMAP, SMTP and tracking logs, removes noise before storage and reports real usage and troubleshooting details: a Usage report, a Detailed report, and a local read-only portal.
 
 **Author:** Nicolas Fabert  
-**Version:** 3.3.0
+**Version:** 3.3.1
 
-This folder is the complete Windows x64 package (`ExchangeLogReport-3.3.0-win-x64.zip`): the launchers, the scripts, the C# engine, the configuration, the report template (also the page of the portal), the SQLite library, the guides and its own PowerShell 7. Nothing else is installed. Tests and build tools stay outside it, in the repository.
+This folder is the complete Windows x64 package (`ExchangeLogReport-3.3.1-win-x64.zip`): the launchers, the scripts, the C# engine, the configuration, the report template (also the page of the portal), the SQLite library, the guides and its own PowerShell 7. Nothing else is installed. Tests and build tools stay outside it, in the repository.
 
 > [!IMPORTANT]
 > Windows marks files downloaded from the Internet. Once the ZIP is extracted (Quick start below), check the publisher first (right-click a `.ps1`, for example `Invoke-ExchangeLogReport.ps1`, Properties, Digital Signatures: `Nicolas Fabert`), then unblock this folder once, from Windows PowerShell opened in it:
