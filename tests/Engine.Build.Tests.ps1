@@ -117,7 +117,7 @@ AfterAll {
 Describe 'Signing the engine assembly' -Skip:$script:SkipEngineBuild {
     It 'signs the assembly the build printed, with the certificate it is handed, and judges the file again: only the signature, the check sum and the table entry change' {
         $folder = New-EnginePackage 'sign-ok'
-        function Assert-OwnerSigned([string]$Path) {
+        function Assert-OwnerSigned([string]$Path, [switch]$WithoutTimestamp) {
             $signature = Get-AuthenticodeSignature -LiteralPath $Path
             if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -cne $signer) { throw 'not signed by the test certificate' }
         }
@@ -193,11 +193,14 @@ Describe 'Signing the engine assembly' -Skip:$script:SkipEngineBuild {
         $early[0].Parent.Parent.Parent -is [Management.Automation.Language.HashtableAst] | Should -BeTrue
     }
 
-    It 'takes the certificate, the file, the printed hash and the timestamp server as the parameters of one phase, and signs nothing in the other phases' {
+    It 'takes the certificate, the file, the printed hash and the timestamp server as the parameters of one phase, the timestamp server being optional, and signs nothing in the other phases' {
         $ast = [Management.Automation.Language.Parser]::ParseFile($script:Builder, [ref]$null, [ref]$null)
         $parameters = @($ast.ParamBlock.Parameters | Where-Object { @($_.Attributes | Where-Object { $_.TypeName.Name -ceq 'Parameter' -and $_.Extent.Text -match "ParameterSetName = 'SignEngine'" }).Count })
         @($parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) | Should -Be @('SignEngine', 'EngineSha256', 'TimestampServer', 'Certificate')
-        foreach ($parameter in $parameters) { $parameter.Extent.Text | Should -Match 'Mandatory' }
+        foreach ($parameter in $parameters) {
+            if ($parameter.Name.VariablePath.UserPath -ceq 'TimestampServer') { $parameter.Extent.Text | Should -Not -Match 'Mandatory'; $parameter.Extent.Text | Should -Match 'ValidatePattern' }
+            else { $parameter.Extent.Text | Should -Match 'Mandatory' }
+        }
         $signCalls = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq 'Set-AuthenticodeSignature' }, $true))
         $signCalls.Count | Should -Be 1
         $text = [IO.File]::ReadAllText($script:Builder)
@@ -319,6 +322,25 @@ Describe 'The owner signature that the builder requires' -Skip:$script:SkipEngin
             else { { Assert-OwnerSigned 'x.dll' } | Should -Throw '*Not signed with the trusted, timestamped owner certificate*' -Because ($case | ConvertTo-Json -Compress) }
         }
     }
+    It 'accepts a signature without a timestamp only when it is asked to, and still requires a valid signature of the pinned certificate' {
+        $cases = @(
+            @{ Status = 'Valid'; Signer = $signer; Timestamp = $false; Accepted = $true }
+            @{ Status = 'Valid'; Signer = $signer; Timestamp = $true; Accepted = $true }
+            @{ Status = 'HashMismatch'; Signer = $signer; Timestamp = $false; Accepted = $false }
+            @{ Status = 'NotSigned'; Signer = $null; Timestamp = $false; Accepted = $false }
+            @{ Status = 'Valid'; Signer = 'ABCDEF'; Timestamp = $false; Accepted = $false }
+        )
+        foreach ($case in $cases) {
+            $script:Fake = [pscustomobject]@{
+                Status = $case.Status
+                SignerCertificate = $(if ($case.Signer) { [pscustomobject]@{ Thumbprint = $case.Signer } })
+                TimeStamperCertificate = $(if ($case.Timestamp) { [pscustomobject]@{ Subject = 'timestamp' } })
+            }
+            function Get-AuthenticodeSignature { param($LiteralPath) $script:Fake }
+            if ($case.Accepted) { { Assert-OwnerSigned 'x.dll' -WithoutTimestamp } | Should -Not -Throw -Because ($case | ConvertTo-Json -Compress) }
+            else { { Assert-OwnerSigned 'x.dll' -WithoutTimestamp } | Should -Throw '*Not signed with the trusted, timestamped owner certificate*' -Because ($case | ConvertTo-Json -Compress) }
+        }
+    }
 }
 
 Describe 'The engine record against the committed manifest' -Skip:$script:SkipEngineBuild {
@@ -424,6 +446,8 @@ Describe 'The build phase of the builder' -Skip:$script:SkipEngineBuild {
     It 'prints the SHA-256 before signing and the two commands that follow, and requires the engine files of a signed build' {
         $script:BuilderText | Should -Match 'SHA-256 before signing: \$\(\$engineResult\.Sha256\)'
         $script:BuilderText | Should -Match '-SignEngine `"\$destination`" -EngineSha256 \$\(\$engineResult\.Sha256\)'
+        $script:BuilderText | Should -Not -Match 'Build-Standalone\.ps1 -SignEngine [^\r\n]*<timestamp server URL>'
+        $script:BuilderText | Should -Match 'The signature has no timestamp yet: add an RFC 3161 timestamp to it before -Manifest'
         $script:BuilderText | Should -Match 'foreach \(\$required in @\(\$signedLibrary, \$engineRecord\)\)'
     }
     It 'checks the engine in the manifest phase before it writes the manifest' {
