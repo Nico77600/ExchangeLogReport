@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report of the devices
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The devices of an account for the report: the identity of each client row and of each session (DeviceRules), the letters (A, B, C... by
 //  decreasing activity inside one account), the cards and the timeline the page draws them from. ReportBuilder.ContributeDevices, declared in
@@ -11,7 +10,6 @@
 // =============================================================================
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 

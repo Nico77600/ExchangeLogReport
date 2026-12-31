@@ -2,47 +2,13 @@
 //  Exchange Log Report - engine, identity map of the security identifiers
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  What the logs say of one security identifier (SID) and how it resolves to an account. The collection fills it, the report and the portal read its result.
-// =============================================================================
-// =============================================================================
-//  Exchange Log Report - engine, part 5: client sessions and back-end correlation
-// -----------------------------------------------------------------------------
-//  Author  : Nicolas Fabert
-//  Version : 3.1.0
-//
-//  A client session is what one client did for one user on one day, until it
-//  stays idle longer than SessionIdleMinutes. Its key depends on the protocol:
-//    Mapi       user | client address | mailbox GUID | client instance (X-ClientInfo of Outlook)
-//    Eas        user | user agent (device model and build; mobile devices change address all the time)
-//    Imap4/Pop3 user | client address
-//    others     user | client address | user agent
-//  The same key is computed from the front-end logs (HttpProxy, IIS) and from the
-//  back-end logs, which is how one session gathers several log files:
-//    MapiBackEnd  Logging\MapiHttp\Mailbox: Outlook version, cached mode, MAPI status codes
-//                 (an HTTP 200 can carry a MAPI failure), same RequestId as HttpProxy
-//    EasBackEnd   W3SVC2 (Exchange Back End): ActiveSync errors hidden behind HTTP 200
-//                 (DeviceNotProvisioned, UserDisabledForSync...), access state, EAS version
-//    Imap4/Pop3   front end (client address, logon, proxy target) and back end (every
-//                 command and its result). Back-end connections only know the front-end
-//                 server: they are attached to the matching session at the end of the run.
-//  Sessions keep their counters, plus a timeline ("steps") per log file: every
-//  failure, slow request and milestone (Connect, Provision, logon...) and the first
-//  requests of the session are kept one by one; the other successes are folded into
-//  "batch" steps. Long healthy sessions stay small, problems keep their detail.
-//  The back-end logs are parsed by the parse threads (records only); the sessions
-//  are only touched by the apply thread, and written once per batch of files.
 // =============================================================================
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
-using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
 {
@@ -62,9 +28,6 @@ namespace ExchangeLogReport
         public string Ignored;  // the mapping file entry the logs contradict (null: none)
         public bool Literal;    // resolved to an address kept as logged: no account form is made of it
         public string RenameFrom;   // the address the rows were merged with, while only a back-end log named the SID, and stronger evidence now names an account
-
-        /// <summary>The account the rows of the SID were merged with while it was resolved, for a SID no longer resolved (null otherwise).</summary>
-        public string MergedWith { get { return Status != IdentityMap.Resolved && AppliedMs != null ? User : null; } }
     }
 
 
@@ -289,7 +252,7 @@ namespace ExchangeLogReport
         }
 
         /// <summary>
-        /// The status and account of a SID from its evidence. A SID whose rows were merged with an account keeps that account (MergedWith) when
+        /// The status and account of a SID from its evidence. A SID whose rows were merged with an account keeps that account when
         /// later evidence makes it ambiguous or unresolved: the merge is not undone, and Unmerged marks the change for the collection log.
         /// </summary>
         public void Evaluate(IdentityEntry e, long now)

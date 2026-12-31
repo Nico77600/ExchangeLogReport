@@ -75,7 +75,6 @@ svg.us-ch .us-hit { fill:transparent; }
   const read = () => figures ||= (api.served ? api.get("/api/views/usage") : api.ext("views").then(v => v && v.usage ? v.usage : { available: false }))
     .then(v => v && v.available === true ? v : { available: false });
   const num = v => Number(v) || 0;
-  const none = (box, text) => { box.replaceChildren(make("p", "us-empty", text)); };
 
   // ---- The tiles of the overview. A tile is a button: it opens the place it names.
   function tile(label, go, open) {

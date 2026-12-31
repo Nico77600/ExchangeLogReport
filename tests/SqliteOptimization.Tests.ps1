@@ -1114,7 +1114,6 @@ Describe 'Apply thread: fewer allocations and statements, same rows and texts' {
         try {
             $tx = $s.Begin()
             try {
-                $writer.Use($tx)
                 $resolver.Touch('EX1', 'Receive', 'FrontEnd', 'A'); $resolver.Touch('EX1', 'Receive', 'FrontEnd', 'A')
                 $resolver.Count | Should -Be 1
                 $last.GetValue($resolver) | Should -BeExactly "EX1`u{1}Receive`u{1}FrontEnd`u{1}A"

@@ -21,7 +21,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.1
+    Version : 3.3.2
     History : see CHANGELOG.md
 
     This Script is a Personal project.
@@ -32,7 +32,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:ToolVersion = '3.3.1'
+$script:ToolVersion = '3.3.2'
 $script:ToolRoot = $PSScriptRoot
 # The owner certificate pinned by the verifier (src\Test-PackageIntegrity.ps1) and by the entry script; PackageVerified is set once the
 # verifier has accepted the tree in this process. VerifiedManifest then holds what the verifier returned: the root, the SHA256 that the signed
@@ -2916,7 +2916,6 @@ function Start-ExlServe {
     foreach ($warning in $decommission.Warnings) { Write-ExlItem Warn $warning }
     $cancel = [Threading.CancellationTokenSource]::new()
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $stopReason = $null
     # Notices of the portal while it runs: what needs the operator's eye is shown at once; the rest is in the summary.
     $show = {
         $kind = $null; $text = $null
@@ -2995,7 +2994,7 @@ function Get-ExlCollectedUntil {
         Write-ExlLog 'DEBUG' "The end of the last collection could not be read for the start of the portal: $($_.Exception.Message)"
         return [pscustomobject]@{ Ms = $null; Text = $null }
     }
-    $text = if ($null -eq $last) { 'no collection recorded yet' } else { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Zone), (Format-ExlDuration ([Math]::Max(0, $NowMs - $last) / 1000.0)) }
+    $text = if ($null -eq $last) { 'no collection recorded yet' } else { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Zone), (Format-ExlDuration ([Math]::Max(0L, $NowMs - $last) / 1000.0)) }
     return [pscustomobject]@{ Ms = $last; Text = $text }
 }
 function Test-ExlReportUsesDataAsCollected {
@@ -3059,7 +3058,7 @@ function Resolve-ExlReportCollection {
         finally { $store.Dispose() }
     }
     $maxAge = [int]$Settings.Report.MaxDataAgeMinutes
-    $when = if ($null -ne $last) { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Settings.Zone), (Format-ExlDuration ([Math]::Max(0, $NowMs - $last) / 1000.0)) }
+    $when = if ($null -ne $last) { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Settings.Zone), (Format-ExlDuration ([Math]::Max(0L, $NowMs - $last) / 1000.0)) }
     $r = [pscustomobject]@{ Collect = $false; NoData = $false; LastMs = $last; Text = $when }
     if ($Collect) {
         $r.Collect = $true
@@ -3693,9 +3692,10 @@ function Invoke-ExlCounterCollection {
         $request.Server = [string]$server.Name
         $request.Role = if ($server.Role -eq 'Edge') { 'Edge' } else { 'Mailbox' }
         $request.Databases = [bool]$sources.PerformanceCounterDatabases
-        if ($Settings.PSObject.Properties['Storage'] -and $Settings.Storage) {
-            [void](Set-ExlOption -Options $request -Name 'QueueCutoffMs' -Value ($NowMs - [long]$Settings.Storage.QueueRetentionDays * 86400000L))
-            [void](Set-ExlOption -Options $request -Name 'QueueDetailCutoffMs' -Value ($NowMs - [long]$Settings.Storage.QueueDetailRetentionDays * 86400000L))
+        $storage = Get-ExlMember $Settings 'Storage'
+        if ($storage) {
+            [void](Set-ExlOption -Options $request -Name 'QueueCutoffMs' -Value ($NowMs - [long]$storage.QueueRetentionDays * 86400000L))
+            [void](Set-ExlOption -Options $request -Name 'QueueDetailCutoffMs' -Value ($NowMs - [long]$storage.QueueDetailRetentionDays * 86400000L))
         }
         $requests.Add($request)
     }
@@ -4258,11 +4258,13 @@ function Get-ExlReportSummaryValue {
         report itself (its counts, its servers and the description of its views); a figure that the report does not hold is left out, and so is a view
         whose figures are not there.
     #>
-    param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][ValidateSet('Usage', 'Detailed')][string]$ReportType, [AllowNull()][string[]]$DecommissionServers)
+    param([Parameter(Mandatory)]$Report, [AllowNull()][string[]]$DecommissionServers)
     $dot = [char]0x00B7
     $counts = if ($Report.PSObject.Properties['Counts'] -and $Report.Counts) { $Report.Counts } else { @{} }
     $ext = if ($Report.PSObject.Properties['Ext']) { $Report.Ext }
-    $serverRows = if ($Report.PSObject.Properties['ServerRows'] -and $Report.ServerRows) { $Report.ServerRows } else { @() }
+    # Assigned directly: the output of an if statement would turn a list of one row into the cells of that row.
+    $serverRows = @()
+    if ($Report.PSObject.Properties['ServerRows'] -and $Report.ServerRows) { $serverRows = $Report.ServerRows }
     $serverColumns = @(if ($Report.PSObject.Properties['Schema'] -and $Report.Schema -and $Report.Schema.ContainsKey('servers')) { $Report.Schema['servers'] | ForEach-Object { $_.Name } })
     $number = { param([string]$Name) if ($counts.ContainsKey($Name)) { [long]$counts[$Name] } }
     # The total of a column of the servers dataset: the figure of the header tile of the page, which sums the same column.
@@ -5006,9 +5008,10 @@ function Get-ExlDiscoverHealth {
     $dates = [Collections.Generic.List[datetime]]::new()
     $recorded = [Collections.Generic.List[datetime]]::new()
     $zero = [datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-    if ($Settings.PSObject.Properties['Discovery'] -and $Settings.Discovery -and $Settings.Discovery.When) {
+    $written = Get-ExlMember (Get-ExlMember $Settings 'Discovery') 'When'
+    if ($written) {
         $when = [datetimeoffset]::MinValue
-        if ([datetimeoffset]::TryParse([string]$Settings.Discovery.When, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$when)) { $dates.Add($when.UtcDateTime) }
+        if ([datetimeoffset]::TryParse([string]$written, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$when)) { $dates.Add($when.UtcDateTime) }
     }
     if ($Store) {
         try {
@@ -5019,8 +5022,9 @@ function Get-ExlDiscoverHealth {
         catch { Write-ExlLog 'DEBUG' "The date of the last Discover snapshot could not be read: $($_.Exception.Message)" }
     }
     try {
-        if ($Settings.PSObject.Properties['PathsFile'] -and $Settings.PathsFile) {
-            $folder = Join-Path (Split-Path ([string]$Settings.PathsFile) -Parent) 'discovery'
+        $pathsFile = [string](Get-ExlMember $Settings 'PathsFile')
+        if ($pathsFile) {
+            $folder = Join-Path (Split-Path $pathsFile -Parent) 'discovery'
             if (Test-Path -LiteralPath $folder -PathType Container) {
                 foreach ($file in [IO.Directory]::EnumerateFiles($folder, 'ExchangeLogReport.directory.*.json')) {
                     $m = [regex]::Match([IO.Path]::GetFileName($file), '^ExchangeLogReport\.directory\.(\d{8}T\d{6}Z)\.json$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -5074,9 +5078,10 @@ function Import-ExlDirectorySnapshot {
     #>
     param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings)
     $engine = Get-ExlDirectoryEngine
-    if (-not $engine -or -not $Settings.PSObject.Properties['PathsFile'] -or -not $Settings.PathsFile) { return }
+    $pathsFile = [string](Get-ExlMember $Settings 'PathsFile')
+    if (-not $engine -or -not $pathsFile) { return }
     try {
-        $import = $engine::Import($Store, [IO.Path]::Combine([IO.Path]::GetDirectoryName([string]$Settings.PathsFile), 'discovery'))
+        $import = $engine::Import($Store, [IO.Path]::Combine([IO.Path]::GetDirectoryName($pathsFile), 'discovery'))
         foreach ($line in @($import.Messages)) {
             $m = Split-ExlEngineMessage $line
             if (-not $m) { continue }
@@ -5443,7 +5448,6 @@ $script:IntegrityKeyName = 'ExchangeLogReport.seal.key'
 $script:IntegrityPublicKeyName = 'ExchangeLogReport.seal.pub'
 $script:IntegrityKeyFormat = 1
 $script:IntegrityEntropyBytes = 32
-$script:IntegrityWarned = $false
 
 function Get-ExlIntegrityPath {
     <# The signing key file and its public key file: in the folder of the configuration file (or of the package, without a settings object). #>
@@ -7052,7 +7056,7 @@ function Get-ExlMailFailureAdvice {
         What a failed send means and what to check, from the cause the engine named (SmtpSender: it does not depend on the language of Windows).
         Returns Cause (one line) and NextSteps. The text of the system is shown apart, once, by the caller.
     #>
-    param([Parameter(Mandatory)]$Settings, [string]$Cause, [string]$Error)
+    param([Parameter(Mandatory)]$Settings, [string]$Cause)
     $m = $Settings.Mail
     $target = '{0}:{1}' -f $m.SmtpServer, $m.Port
     $guide = 'User guide, chapter 3, step 7 (Option: receive the reports by e-mail).'
@@ -7118,10 +7122,10 @@ function Get-ExlMailFailureAdvice {
 #endregion
 
 # SIG # Begin signature block
-# MIImKwYJKoZIhvcNAQcCoIImHDCCJhgCAQExDzANBglghkgBZQMEAgEFADB5Bgor
+# MIImKgYJKoZIhvcNAQcCoIImGzCCJhcCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCBISahkLk6MB73Q
-# viHQZYJkOp3oiljjB1hZkDhmBK7JrKCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCCPjLJInUugt8Pt
+# pQ6gi//ieHnlbvA0PrdF2XvKgnzgiKCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
 # CDANBgkqhkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMx
 # EDAOBgNVBAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8G
 # A1UEAwwoU1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAe
@@ -7193,28 +7197,28 @@ function Get-ExlMailFailureAdvice {
 # ULeH38N0Vr83psiJVuBSxQyt5nRVrpYz7FACq5gtXELkyViq/rGOlJKaRrgQ6WWq
 # eoIXqKhVFAdP/jAEm2M8ezoVYsUgPyKY2OcuecV9coulAcxUIUydx6qYiOfsGj5u
 # Dy7l4aYjvB771wkUMzUQwxzcDYXJtMMTaWRe6n9EemR67jc73u5CJyFg3PfA5WR1
-# wZislcdCZuS6MYIYEjCCGA4CAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
+# wZislcdCZuS6MYIYETCCGA0CAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
 # BVRleGFzMRAwDgYDVQQHDAdIb3VzdG9uMREwDwYDVQQKDAhTU0wgQ29ycDE0MDIG
 # A1UEAwwrU1NMLmNvbSBDb2RlIFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBS
 # MQIQBof4ljXihJpmCqqt2mhAWzANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3
 # AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisG
-# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCB3WC3gJEbP
-# 47zHrzS1k4mCIhALMt2BbwGwlITJ7h/OFzANBgkqhkiG9w0BAQEFAASCAgAdEjZJ
-# CdJKsKE/kTAPzKfxvmn2UZIfPBO46F9Ot68agGSbrVN5MmM4I1uNH54f1a3IK320
-# G2aGraGjGG1tA3lGKxLV6JuKjFy82tVZd8iL278ldNsQGlJBxZPIu3AlUa7V2SWs
-# 1OvW1nhhu/ip0jnKPxQuOUIROcIZNsDT4ficnOF+sc825pqKXAlETl6dy2zwu2ef
-# gvXTCzlaC9HN2WTZ/WsUV+xB06fjUHIMfSi2W4zcJcUmsy995VXQ/LuWRwcmZxFz
-# hlnYr6RduwY/Qb61ijObouz5KLGcQ/O1kR7D6sma+jXPNTFm97BDNlSPGsDX3M0+
-# lRHZm2Z57PBQ9P+7VwGDclew5w8InQW8e3vgo42Ey8+/2POXRtUghVrgSPPVX4JR
-# JGb4AbuBoUhTH66IRrKl9r0lMLDZx9f8mwN+Ldq+GmNhchQrIAHeWj2gycUnjFwo
-# rGFZhB1F8JoUMnHyn5zDRrQm2a70KBDTdUPc8cNqgQHf6Zn8st1Z+v3P4Tw7TzLS
-# qZUdCbpAhTuHsSgKFrxIljG65MjdnpdwDzgbaN2JnUj5BDJ9EjWJUYS6PmJQXEbk
-# TsyA50VkQs1atZmk3YqgOURxOH/DmnSJWpslnAld/r2Z2uuPZGg1IORXxFGSK37k
-# gE8TZ3LMvXboRo/eGuGOeFCpOR1W6ZTJWjY26aGCFM8wghTLBgorBgEEAYI3AwMB
-# MYIUuzCCFLcGCSqGSIb3DQEHAqCCFKgwghSkAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
+# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCAP+9DfHsDy
+# BVIr9vpudVcd7DaPz1BxN+5qhhfq/zYHsTANBgkqhkiG9w0BAQEFAASCAgCipwQO
+# VJ+/XnaZMhfIzcTT1QRpw66O1GtNdFpQIkMleQC2WJ0zLwolNK5fBkqzcnbMoE23
+# h9C3IZ2OVTmm7pgMi3ItJcy+0L4wYnprDm2zqTpLHG9T7WZshmVk+FStvnHevXrd
+# Xy/62DcQfUIg+Up+xGS3gRfgxyjLK+aPug2TvgotmBVmdjV/5jdV44nBdj32hgfS
+# L0D4KecqQ8ZuH1iDPrGxIREkSBHIgnoJO9AufNzw96uRWq5iEGmQzc72wpiM/xyw
+# xjsB9tAGNKm4X7PTyqC0xg8aHNPvywxsHWC4uLXK6XGuznTdnzScGLbDfZzoy4a1
+# ZjQ1FXv14KPLNdm59yCJCIkSSu9Hx6MMKYi1qZ0crUVYdk+a0nUUOBaZAcArjh/w
+# 61dK6THJ94OEKG3iLup3E2BSAdA1Ul10yGYmM+dYmeQIkp/loWNJrW+pTJcV6v1/
+# bGoj24W6ZqEdWv7d6hpdTag5ye1xP5fycs/JAG9SdLAhtohD+376pcDjIxz1DAdE
+# n9qbhmXz29jkrnRnDYJiV45qXqGTe9FpNOoIOruE+JPs3SM5hwTKD5gKUUpsu7c3
+# OfVaHQt4rNLNFqDhBSKtbfoMZwcWKN0FuHoaV82HfQWIGi4gz3qTTCdJmegFqvgP
+# 8rL8dAO5dRV4dfk9KcqS9TPJIg9s4TBltq955KGCFM4wghTKBgorBgEEAYI3AwMB
+# MYIUujCCFLYGCSqGSIb3DQEHAqCCFKcwghSjAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
 # BgsqhkiG9w0BCRABBKB6BHgwdgIBAQYMKwYBBAGCqTABAwYBMDEwDQYJYIZIAWUD
-# BAIBBQAEIKuN6FZA/cqL8YajDtgcvYEPtC7lvs1FqlGpoobDxhuUAghFLlqTJqTY
-# 8BgPMjAyNjEyMDgxMjIxMDdaMAMCAQECEB+okR7gUR5ht6zXpQB0eyGgghGnMIIE
+# BAIBBQAEIKUztetZ23EErPu7KGadbtERXz9XeknJSvZ9RiMBy+D8AggzaAZ4oVLP
+# hxgPMjAyNjEyMzExNTUxMzFaMAMCAQECEG+QWb6c0qCvsYeof4Q7rYigghGnMIIE
 # 8zCCAtugAwIBAgIQVEP4N71a7hgBhHK4XNqO4zANBgkqhkiG9w0BAQsFADByMQsw
 # CQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24xETAP
 # BgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFtcGluZyBJ
@@ -7309,17 +7313,17 @@ function Get-ExlMailFailureAdvice {
 # rDMtXndUg3qhJL4pA3ZUlo7w5lM5ml+A7ijr/3Gk2v4QRoDeE2ShmTXdHgtqo8L/
 # fT119mYcETycE2NYGRXsBl3N0rzDsHRr8P3TrprqhRrX04iS0P7eQ+lDxgS3yhGn
 # 3OzWGhDt9Gf2x1qe0/qdhFAVOkXxzMZz4Uat6xsAfzX0+/m8GEKW5Ojw/HY+kLvV
-# wzSPOzGCAlcwggJTAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
+# wzSPOzGCAlYwggJSAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
 # czEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMM
 # JVNTTC5jb20gVGltZXN0YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4Y
 # AYRyuFzajuMwCwYJYIZIAWUDBAIBoIIBYDAaBgkqhkiG9w0BCQMxDQYLKoZIhvcN
-# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwODEyMjEwN1owKAYJKoZIhvcNAQk0
-# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEIJSx
-# 0ZYlRRMkwmpcd9Zg6+WELcjZoG2sWqh1E34m2IFJMIHIBgsqhkiG9w0BCRACLzGB
+# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIzMTE1NTEzMVowKAYJKoZIhvcNAQk0
+# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEIEHZ
+# a7ixdNstBkFWswS1ijPHjlnPVJ+Uu80S+lYjgaLaMIHIBgsqhkiG9w0BCRACLzGB
 # uDCBtTCBsjCBrwQgV0/qF6r6XnxqK5sIyZixc15FCzhzykTmokygkw5j87AwgYow
 # dqR0MHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91
 # c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMMJVNTTC5jb20gVGltZXN0
 # YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4YAYRyuFzajuMwCgYIKoZI
-# zj0EAwIESDBGAiEAqr0wThjdGnjdeud2uX57gKgjyUNx4XjiNXLcSt44d1ECIQC8
-# TpjdZuMTBrKtot23+SbWuFt/ulsJnnabIUhq8fvGKg==
+# zj0EAwIERzBFAiAvl9ZFuwiswzEV5SKRsw7p6G1zx4QzORg9cfb6Ebq+rwIhALmC
+# Hk+BuyLNeXca8nv2kdeLaXPbPMlJbJhwv/rNQmM5
 # SIG # End signature block

@@ -787,7 +787,8 @@ Describe 'Relog as a child process' -Skip:(-not $script:HasRelog) {
     It 'warns once, does not count a failure against the segments, and stops when relog.exe cannot be started' {
         $lab = & $script:Fresh 'blocked' 2
         $notProgram = Join-Path $TestDrive 'not-a-program.exe'
-        [IO.File]::WriteAllText($notProgram, 'this is not an executable')
+        # An empty file: Windows refuses it with an error code. A file with text can open a message box that waits for a click.
+        [IO.File]::WriteAllBytes($notProgram, [byte[]]::new(0))
         Set-RelogProgram $notProgram
         $starts = Get-Starts
         $run = Invoke-PerfRun $lab

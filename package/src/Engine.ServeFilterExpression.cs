@@ -232,7 +232,6 @@ namespace ExchangeLogReport
         internal string[] Values;
         internal bool Exclude;
         internal string Exact;
-        internal string Label;
     }
 
     /// <summary>
@@ -266,15 +265,14 @@ namespace ExchangeLogReport
                     var e = ServeExpression.Column(c.Kind, value, c.Split);
                     if (e == null) continue;
                     if (e.Error != null) throw new ServeError(400, "InvalidFilter", c.Name + ": " + e.Error);
-                    filter.Terms.Add(new ServeTerm { Column = c, Test = e.Test, Exact = c.Kind == "text" || c.Kind == "list" ? e.Exact : null, Label = c.Name + " " + value.Trim() });
+                    filter.Terms.Add(new ServeTerm { Column = c, Test = e.Test, Exact = c.Kind == "text" || c.Kind == "list" ? e.Exact : null });
                 }
                 else if (key[0] == 'm')
                 {
                     var values = value.Split('|').Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
                     if (values.Length == 0) continue;
                     bool exclude = query["x." + c.Name] == "1";
-                    filter.Terms.Add(new ServeTerm { Column = c, Values = values, Exclude = exclude, Test = MultiTest(c, new HashSet<string>(values, StringComparer.Ordinal), exclude),
-                        Label = c.Name + (exclude ? " not in " : " in ") + (values.Length <= 2 ? string.Join(", ", values) : values.Length.ToString(CultureInfo.InvariantCulture) + " values") });
+                    filter.Terms.Add(new ServeTerm { Column = c, Values = values, Exclude = exclude, Test = MultiTest(c, new HashSet<string>(values, StringComparer.Ordinal), exclude) });
                 }
                 else if (key[0] == 'x' && value != "1") throw new ServeError(400, "InvalidFilter", key + " must be 1.");
             }
@@ -324,7 +322,7 @@ namespace ExchangeLogReport
                 if (e == null || e.Error != null) continue;
                 bool not = m.Groups[1].Value == "-";
                 var test = e.Test;
-                Terms.Add(new ServeTerm { Column = c, Alt = alt, Negated = not, Test = not ? v => !test(v) : test, Exact = !not && alt == null && (c.Kind == "text" || c.Kind == "list") ? e.Exact : null, Label = m.Value });
+                Terms.Add(new ServeTerm { Column = c, Alt = alt, Negated = not, Test = not ? v => !test(v) : test, Exact = !not && alt == null && (c.Kind == "text" || c.Kind == "list") ? e.Exact : null });
             }
         }
 
@@ -366,14 +364,6 @@ namespace ExchangeLogReport
                 foreach (var w in words) if (!lowered.Any(x => x.Contains(w, StringComparison.Ordinal))) return false;
                 return true;
             };
-        }
-
-        /// <summary>What the filters say, as the result line of the page says it.</summary>
-        internal string Describe()
-        {
-            var parts = Terms.Select(t => t.Label).ToList();
-            if (Words.Count > 0) parts.Add("words " + string.Join(" ", Words.Select(w => "\"" + w + "\"")));
-            return string.Join("; ", parts);
         }
     }
 }

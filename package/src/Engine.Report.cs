@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 4: report (SQLite -> CSV + HTML)
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  Datasets (HTML tabs: sessions, issues, users, operations, messages, smtpclients; servers and daily
 //  feed the server cards and the chart; every dataset is also a CSV file). Edge report (every server of
@@ -26,11 +25,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
@@ -315,7 +311,7 @@ namespace ExchangeLogReport
 
         internal sealed class ServerStats
         {
-            public long Users, Requests, Failed, Unresolved, FirstMs, LastMs, Days, SmtpIn, SmtpOut, SmtpRejected, Messages, Deliveries, MessageFailures;
+            public long Users, Requests, Failed, FirstMs, LastMs, Days, SmtpIn, SmtpOut, SmtpRejected, Messages, Deliveries, MessageFailures;
             public List<object[]> Protocols = new List<object[]>();
         }
 

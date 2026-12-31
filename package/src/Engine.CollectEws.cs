@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, collection of the Exchange Web Services back-end log
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The kind EwsBackEnd of the collector (Logging\Ews): the parse stage reads the new part of a file and returns the new read position, the
 //  apply stage writes what the parse stage kept. The log is read for evidence only: nothing of it is stored but the address it names for a

@@ -2,34 +2,9 @@
 //  Exchange Log Report - engine, the queue metrics and the histogram of the queue history
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
-// =============================================================================
-// =============================================================================
-//  Exchange Log Report - engine, collection of the transport history
-// -----------------------------------------------------------------------------
-//  Author  : Nicolas Fabert
-//  Version : 3.1.0
-//
-//  The queue log, the connectivity log and the performance log (kinds QueueLog, Connectivity and PerfLog of the collector). The parse stage of a
-//  kind reads the new part of a file and returns the new read position; the apply stage writes what the parse stage kept.
-//
-//  Nothing is stored per sample. A file adds to buckets and every column of a bucket is additive (a count, a sum, a minimum, a maximum, the
-//  counts of a logarithmic histogram), so that two files that feed one bucket (a rotation, a service restart, a file read in two collections)
-//  leave it exactly as one file would have:
-//    queue_stat_5m       one row per server, 5-minute bucket, metric and source
-//    queue_stat_hour     the same per UTC hour, with the histogram that gives the percentiles
-//    queue_nexthop_hour  one row per server, hour and next hop (connectivity log), the busiest hops of an hour and one row for the others
-//    transport_episode   service starts (the queue log and the connectivity log both write them)
-//  The performance log (PerfLog) is not read by the parse threads: Engine.CollectPerfLog.cs reads its closed segments one at a time, after the text
-//  logs are committed, and hands the buckets to the apply stage below (source 2, sixteen counters). Its parse stage here leaves a file where it was.
 // =============================================================================
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
-using System.Reflection;
-using System.Runtime.CompilerServices;
-using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
 {

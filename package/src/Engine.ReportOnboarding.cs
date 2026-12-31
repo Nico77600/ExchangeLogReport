@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report onboarding data
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The data of the first-visit help of the report (ReportBuilder.ContributeOnboarding, declared in Engine.Report.cs, is implemented here):
 //  the coverage of the sources over the period and the options of the panels. It is written to ext.onboarding of the report description. The
@@ -37,9 +36,6 @@ namespace ExchangeLogReport
 
         // Indexes of the columns of the servers dataset (ReportBuilder.ServerColumns).
         const int ServerName = 0;
-
-        /// <summary>The first and last day of a period are whole days of the report time zone; a period longer than this has no per-day strip.</summary>
-        internal const int MaxStripDays = 3660;
 
         /// <summary>A statement over the store: its text and its named parameters, the rows it returns.</summary>
         internal delegate IEnumerable<object[]> RowReader(string sql, Dictionary<string, object> parameters);

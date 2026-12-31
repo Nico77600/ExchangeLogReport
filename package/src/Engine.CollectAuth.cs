@@ -2,28 +2,6 @@
 //  Exchange Log Report - engine, the authentication evidence of the SMTP logs: collection side
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
-// =============================================================================
-// =============================================================================
-//  Exchange Log Report - engine, part 12: authenticated user of SMTP sessions
-// -----------------------------------------------------------------------------
-//  Author  : Nicolas Fabert
-//  Version : 3.1.0
-//
-//  The authenticated user of an SMTP transaction is the account that Exchange itself wrote in its protocol log
-//  ("* data=<account> context=authenticated"), tied to a successful AUTH of the same session. It is never decoded from
-//  the AUTH payload and never derived from MAIL FROM, HELO or the client address.
-//
-//  1. Parse   (many threads) the session is followed line by line: typed observations (AUTH attempt, result, identity,
-//             XPROXY, STARTTLS, EHLO, MAIL) are cut in parts of at most 256 observations, 64 ranges of sequence numbers and
-//             128 KiB and drained at once into a file-local spool together with the finished transactions; nothing grows with
-//             the length of a connection. AUTH payloads, challenges and unknown mechanisms are removed before anything is stored.
-//  2. Apply   (one thread, same transaction as the rows) the spool is written in pages; then every session touched by the
-//             batch is replayed again from the evidence stored in the database: one scope at a time, in pages, one state
-//             machine per connection epoch, and for a back-end session proxied by a front end the strict correlation with
-//             the front-end interval that was effective at the XPROXY. The result does not depend on the order of the
-//             files, nor on the collection that read them, and a later AUTH never changes what was proved earlier.
-//  3. Report  the five values (mechanism, result, last attempt, user, evidence) are formatted by SmtpAuthView.
 // =============================================================================
 using System;
 using System.Collections.Generic;
@@ -33,7 +11,6 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
@@ -94,9 +71,6 @@ namespace ExchangeLogReport
         {
             _observe = observe; _head = head; _sink = sink; _session = session;
         }
-
-        /// <summary>Observations waiting in the part being built (never more than PartObservations).</summary>
-        public int Live { get { return _obs.Count; } }
 
         void Add(char kind, long ms, long seq, long off, string a, string b, int code)
         {
@@ -693,9 +667,7 @@ namespace ExchangeLogReport
     {
         public string Mechanism, Result, Attempt, User, Source;
         public long Evidence;
-        public AuthBind Bind;
     }
-
 
     /// <summary>The XPROXY handshake of a back-end connection. Ms: the command, AcceptMs: its positive reply.</summary>
     internal sealed class AuthBind
@@ -976,8 +948,6 @@ namespace ExchangeLogReport
         }
 
         // ---------------------------------------------------------------- loading one session
-
-        const string PartOrder = "CASE WHEN COALESCE(evidence_format,1)>=2 THEN -1-part ELSE part END";
 
         List<Origin> ReadOrigins(string server, string direction, string role, string sid, long om, string key, long offset)
         {
@@ -1293,7 +1263,7 @@ namespace ExchangeLogReport
             string _last = SmtpAuth.NotAttempted, _lastMech, _helo;
             bool _unknown, _stateConflict, _rHave, _rDone, _timeRegression;
             AuthBind _bind;
-            long _prevMs, _rLo, _rHi;
+            long _prevMs, _rHi;
             public int Eligible;
             public bool Ambiguous;
             public AuthToken Found;
@@ -1315,14 +1285,14 @@ namespace ExchangeLogReport
                 if (!_rHave && !_rDone)
                 {
                     var first = _r.NextRange(_scope, _e.Index, long.MinValue);
-                    if (first == null) _rDone = true; else { _rHave = true; _rLo = first[0]; _rHi = first[1]; }
+                    if (first == null) _rDone = true; else { _rHave = true; _rHi = first[1]; }
                 }
                 while (_rHave && pos > _rHi)
                 {
                     var next = _r.NextRange(_scope, _e.Index, _rHi);
                     if (next == null) { _rHave = false; _rDone = true; break; }
                     if (next[0] > _rHi + 1) gap = true;
-                    _rLo = next[0]; _rHi = next[1];
+                    _rHi = next[1];
                 }
                 if (_rDone && pos > _rHi) gap = true;
                 return gap;

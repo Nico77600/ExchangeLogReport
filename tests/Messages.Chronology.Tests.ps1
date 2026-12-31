@@ -190,7 +190,6 @@ BeforeAll {
     function Get-Steps { param($Chronology) @($Chronology.sendings | ForEach-Object { $_.blocks } | ForEach-Object { $_.steps }) }
     # The page writes fold on a folded step only.
     function Test-Folded { param($Step) $null -ne $Step.PSObject.Properties['fold'] -and $Step.fold -eq $true }
-    function Get-VisibleSteps { param($Chronology) @(Get-Steps $Chronology | Where-Object { -not (Test-Folded $_) }) }
 
     function Read-Set {
         param([string]$Id)

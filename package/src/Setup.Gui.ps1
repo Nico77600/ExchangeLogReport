@@ -24,7 +24,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.1
+    Version : 3.3.2
 #>
 
 $script:SetupGui = $null
@@ -965,7 +965,6 @@ function New-SetupPageServers {
     [void]$card.Body.Children.Add($row2)
     [void]$page.Children.Add($card.Card)
 
-    $policy = Get-SetupSavePolicy -Model $model
     $discover = New-SetupCard (Get-SetupText 'servers.discover.card')
     $line = New-SetupStack 'Horizontal'
     $button = New-SetupButton (Get-SetupText 'button.discover') 'Servers.Discover'
@@ -1505,7 +1504,6 @@ function New-SetupPageStart {
     if ($model.SaveResult -and $model.SaveResult.CredentialError) { [void]$page.Children.Add((New-SetupMessage 'warn' (Get-SetupText 'start.credential.failed' @($model.SaveResult.CredentialError)))) }
     $card = New-SetupCard (Get-SetupText 'start.card') (Get-SetupText 'start.lead')
     $list = New-SetupStack
-    $policy = Get-SetupSavePolicy -Model $model
     $enabled = $model.Facts.Elevated -and -not @($model.Facts.Findings).Count -and -not $model.Busy
     $firstOpen = $true
     foreach ($step in @(Get-SetupCommandRows -Model $model)) {
@@ -1751,7 +1749,6 @@ function Show-SetupDialog {
     foreach ($name in 'Header', 'StepperCard', 'PageScroll', 'Actions') { $c[$name].IsEnabled = $false }
     [System.Windows.Input.KeyboardNavigation]::SetTabNavigation($c.DialogCard, [System.Windows.Input.KeyboardNavigationMode]::Cycle)
     $c.Overlay.Visibility = [System.Windows.Visibility]::Visible
-    $first = @($c.DialogButtons.Children | Where-Object IsEnabled | Select-Object -Last 1)
     $null = $c.Overlay.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Loaded, [Action]{ [void]$script:SetupGui.Controls.DialogCard.MoveFocus([System.Windows.Input.TraversalRequest]::new([System.Windows.Input.FocusNavigationDirection]::First)) })
 }
 
@@ -2133,10 +2130,10 @@ function Show-SetupWindow {
 }
 
 # SIG # Begin signature block
-# MIImKgYJKoZIhvcNAQcCoIImGzCCJhcCAQExDzANBglghkgBZQMEAgEFADB5Bgor
+# MIImKQYJKoZIhvcNAQcCoIImGjCCJhYCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCB8SQSy2cVzRgyj
-# vRlsrJF/qhTONzfHflYHNAPZnxTxp6CCDW8wggZyMIIEWqADAgECAghkM1HTxzif
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCBEOLlcf0KNE4tO
+# wbJAtqZswaG7lC7+8FCQhHwnkv+cM6CCDW8wggZyMIIEWqADAgECAghkM1HTxzif
 # CDANBgkqhkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMx
 # EDAOBgNVBAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8G
 # A1UEAwwoU1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAe
@@ -2208,28 +2205,28 @@ function Show-SetupWindow {
 # ULeH38N0Vr83psiJVuBSxQyt5nRVrpYz7FACq5gtXELkyViq/rGOlJKaRrgQ6WWq
 # eoIXqKhVFAdP/jAEm2M8ezoVYsUgPyKY2OcuecV9coulAcxUIUydx6qYiOfsGj5u
 # Dy7l4aYjvB771wkUMzUQwxzcDYXJtMMTaWRe6n9EemR67jc73u5CJyFg3PfA5WR1
-# wZislcdCZuS6MYIYETCCGA0CAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
+# wZislcdCZuS6MYIYEDCCGAwCAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
 # BVRleGFzMRAwDgYDVQQHDAdIb3VzdG9uMREwDwYDVQQKDAhTU0wgQ29ycDE0MDIG
 # A1UEAwwrU1NMLmNvbSBDb2RlIFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBS
 # MQIQBof4ljXihJpmCqqt2mhAWzANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3
 # AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisG
-# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCBwZScvnRka
-# HV86vu4y/1LDRmkWBJER8JPeB7zNdVB8vTANBgkqhkiG9w0BAQEFAASCAgCm6OAC
-# onSXwe0E7B2C70gYhS2IKjqmim4AmgUNp5l6PN/Y7bw8D1z8UmHuEfcmG5aJsL18
-# cM32Nv/NpSB/YSlYOyEToLwdi7TTbbgLcPkn2aO2FFO6k3fDyj5Umekito7Yfe23
-# 94f/GDyJwQQbXqM6Om5W1EXo38XZC+yabcP3WxQMSbbalooUhyCh30Iaq5TZOqkX
-# T7b9WrE6rzElBP7rrXupdq+4bq5TupWzN5GzQs+aP62FK9QB4UDsEDaxVFMk0Sq1
-# iVgBJ+N+txFsGYsm8K03dPWHsjDibanCJR8QmBheCispkbnefYwpw+E+JpCQkv8j
-# Ms00EKrHojZ8a0EH2tPxiuavQuBuQ/bA+VTC9VY/IopCiLJizgqGQ22bXYXMjMwd
-# 5wF9KBI4743+9NEza+I/UDEmYdtvPOT6ZJv0pkiX9S8arBS+s4FFZ38RbyiND7Cm
-# pkiUEpdFA4OaY4USfVBpg8XOB/3aSSmjtvM/lJieneCE527/JU29vwxf0XKYYwpY
-# YSrgEYOA3kDqQTOIOsEoLuezwXaE4/B8a4LhAhjFoGzN/o9yBe8fUrOOK/qCTMHJ
-# vyPY4/bmbeMwiz0xSxs3lbju+iOC/pGpHWIG9SCm3r2WtRyNY9pRXa1ldEYaWZWK
-# DbvhE+pNQKr+RjhB42MVCMOrfnr3dwqrZFkr7aGCFM4wghTKBgorBgEEAYI3AwMB
-# MYIUujCCFLYGCSqGSIb3DQEHAqCCFKcwghSjAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
+# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCB3uJPLIavt
+# s17lHI+at3GX+ajrkarPoaOIvcLZCXznNTANBgkqhkiG9w0BAQEFAASCAgB4ej1o
+# ZfbD61OLCCridAIXeWOoJ3Zxf5PkD7GGGfG0cd7oHu0M5OSUeaq3eYxnI43NpxHQ
+# ta8gwCo20XEQivMTqWHzv16LQTohsvVaW63weOkKYU64ZYGCMu/71e5UKcui7QPh
+# OqhQqWqX1jAP5RXlut9umOsLSXE2NxXx7b9TG9xAN6RbbY4Eb1Mp6roP9pZtKp8c
+# n9i8FhEiEVSSeAnnwE8ggclLzz8EylnLvOZ2lphG87HKTfLyCuumS9o9t0Td/Twb
+# a4ifbs5xFzdMek85mTSb40IMA5wP1+w759TdIs0+A3xlSgsSTmM9GP19jrCsZTOH
+# tMeuvk7RGc0yckhXLXzVr+6j+NiPFZGS1doVrYkfiE9+DWBT8MFuVBptefimzLpl
+# DWNa+dYJsTAPeNfxOXk9ksKz+wxYsisiOSpfyMk0hT0ee8L24HGsWhZZ5ti9slur
+# v8smkKC9a0lib9icJzkE0q7ypiB+X7HdBN4XNg2JiJsDg2JjPqPmWRhfp9dxCQNk
+# H+Q/udaW5Qf3JitbSXn5jcNeMnBvaW725RVjmgjXcx6kgby3vOk0MfHeq3swL3s9
+# t1ZhOrIPuhz1H417vxl1jgKA9jQvR8tCtWbuNbURH0HZEeObUJqziOwFU5H/K2O2
+# 3kt+qugbinFlsVIuDpDK5+bPflHWFyGxuCJhL6GCFM0wghTJBgorBgEEAYI3AwMB
+# MYIUuTCCFLUGCSqGSIb3DQEHAqCCFKYwghSiAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
 # BgsqhkiG9w0BCRABBKB6BHgwdgIBAQYMKwYBBAGCqTABAwYBMDEwDQYJYIZIAWUD
-# BAIBBQAEIJa+4XPe0PltizbVXY7gMlSA6UknjvdjF6+bnEDJAKTZAghuupTBswit
-# ZBgPMjAyNjEyMDgxMjIxMzVaMAMCAQECEH92pdFRKcKf+Kkc8qd3ctKgghGnMIIE
+# BAIBBQAEIKemlIGWfjQlvQ0qhzWK3/2ArCTvE02J5rvWlThRhzkbAgghMnAni5Jo
+# uRgPMjAyNjEyMzExNTUxNDhaMAMCAQECEDeiVNcGSOH4ywOCZLW1kOOgghGnMIIE
 # 8zCCAtugAwIBAgIQVEP4N71a7hgBhHK4XNqO4zANBgkqhkiG9w0BAQsFADByMQsw
 # CQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24xETAP
 # BgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFtcGluZyBJ
@@ -2324,17 +2321,17 @@ function Show-SetupWindow {
 # rDMtXndUg3qhJL4pA3ZUlo7w5lM5ml+A7ijr/3Gk2v4QRoDeE2ShmTXdHgtqo8L/
 # fT119mYcETycE2NYGRXsBl3N0rzDsHRr8P3TrprqhRrX04iS0P7eQ+lDxgS3yhGn
 # 3OzWGhDt9Gf2x1qe0/qdhFAVOkXxzMZz4Uat6xsAfzX0+/m8GEKW5Ojw/HY+kLvV
-# wzSPOzGCAlYwggJSAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
+# wzSPOzGCAlUwggJRAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
 # czEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMM
 # JVNTTC5jb20gVGltZXN0YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4Y
 # AYRyuFzajuMwCwYJYIZIAWUDBAIBoIIBYDAaBgkqhkiG9w0BCQMxDQYLKoZIhvcN
-# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwODEyMjEzNVowKAYJKoZIhvcNAQk0
-# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEIFA7
-# 30lvCNKIhl0PlB4EfRDrTrg3cFeU8IQ2c7HWafP/MIHIBgsqhkiG9w0BCRACLzGB
+# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIzMTE1NTE0OFowKAYJKoZIhvcNAQk0
+# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEICTQ
+# aYNrSLkLpc9xVOseICQxu/RGbMzIHOVj5YHQizPpMIHIBgsqhkiG9w0BCRACLzGB
 # uDCBtTCBsjCBrwQgV0/qF6r6XnxqK5sIyZixc15FCzhzykTmokygkw5j87AwgYow
 # dqR0MHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91
 # c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMMJVNTTC5jb20gVGltZXN0
 # YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4YAYRyuFzajuMwCgYIKoZI
-# zj0EAwIERzBFAiEA7Yvbb4Jezr3LbPg6MB6JtBVQQjnkgFxT4z0pXktmAJICIAW3
-# JFnOjdZb6MwOu3OuxVXVF2GZ8PODMQfaIcqCeu9i
+# zj0EAwIERjBEAiA0ZH91/YzexrGNNl5aTvsgdbbipYpXXaOfiWVCNAlfCAIgTsNS
+# kFnIsm9O34p3jG+akDxbCGOH2Wng/oe1akQpHa0=
 # SIG # End signature block

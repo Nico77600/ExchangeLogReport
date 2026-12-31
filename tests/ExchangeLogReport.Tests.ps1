@@ -3,7 +3,6 @@
 <#
     Exchange Log Report - automated tests (Pester 5 or later).
     Author  : Nicolas Fabert
-    Version : 3.1.0
 
     Run:  Invoke-Pester -Path .\tests\ExchangeLogReport.Tests.ps1 -Output Detailed
 
@@ -5065,7 +5064,7 @@ Describe 'SMTP authenticated identity' {
                 $engine = [ExchangeLogReport.Collector].Assembly
                 $writer = [Activator]::CreateInstance($engine.GetType('ExchangeLogReport.Writer'), [object[]]@($store))
                 $resolver = [Activator]::CreateInstance($engine.GetType('ExchangeLogReport.AuthResolver'), [object[]]@($store, $writer, [long]600000))
-                $tx = $store.Begin(); $writer.Use($tx)
+                $tx = $store.Begin()
                 $resolver.Touch('EXCH01', 'Receive', 'FrontEnd', '08DA000000008A01'); $resolver.Flush($tx)
                 $resolver.Updated | Should -Be 1090
                 $resolver.Touch('EXCH01', 'Receive', 'FrontEnd', '08DA000000008A01'); $resolver.Flush($tx)
@@ -5116,7 +5115,6 @@ UPDATE smtp_transaction SET auth_fragment_id=(
                         $scopes = $store.Query('SELECT DISTINCT server,direction,role,session_id FROM smtp_auth_fragment', $null).Rows
                         $tx = $store.Begin()
                         try {
-                            $writer.Use($tx)
                             foreach ($scope in $scopes) { $resolver.Touch($scope[0], $scope[1], $scope[2], $scope[3]) }
                             $resolver.Flush($tx)
                             $tx.Commit()
@@ -5316,7 +5314,6 @@ function Replay($s, $groups) {
                         $watch = [Diagnostics.Stopwatch]::StartNew()
                         $tx = $store.Begin()
                         try {
-                            $writer.Use($tx)
                             $priorUpdated = $resolver.Updated; $priorReplayed = $resolver.Replayed
                             if ($groups) {
                                 for ($i=1; $i -le $Count; $i++) { $resolver.Touch('EXCH01','Receive','FrontEnd',('A{0:X15}' -f $i)) }
@@ -5607,7 +5604,7 @@ public sealed class AuthMemorySampler : IDisposable {
                 GC.KeepAlive(tracker); GC.KeepAlive(spool);
                 sample.Dispose();
                 return new[] { sample.ManagedBase, sample.ManagedPeak, end, sample.Samples, (long)watch.ElapsedMilliseconds,
-                    (long)spool.GetType().GetField("Parts").GetValue(spool), (long)(int)type.GetProperty("Live").GetValue(tracker), sample.LivePeak, sample.RetainedPeak, sample.Checkpoints };
+                    (long)spool.GetType().GetField("Parts").GetValue(spool), (long)((System.Collections.ICollection)type.GetField("_obs", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tracker)).Count, sample.LivePeak, sample.RetainedPeak, sample.Checkpoints };
             }
         } finally { ((IDisposable)spool).Dispose(); }
     }
@@ -5647,7 +5644,6 @@ try {
         $resolver = [Activator]::CreateInstance($engine.GetType('ExchangeLogReport.AuthResolver'), [object[]]@($store, $writer, [long]600000))
         $tx = $store.Begin()
         try {
-            $writer.Use($tx)
             $resolver.Touch('EXCH01', 'Receive', 'FrontEnd', 'warm-absent-scope')
             $resolver.Flush($tx)
             $resolver.Touch('EXCH01', 'Receive', 'FrontEnd', '08DA000000003A01')
@@ -6006,7 +6002,7 @@ Describe 'Summary box by view' {
             }
         }
         function Get-Summary($Report, [string]$Type = 'Detailed', [string[]]$Listed = @()) {
-            & (Get-Module ExchangeLogReport) { param($r, $t, $l) Get-ExlReportSummaryValue -Report $r -ReportType $t -DecommissionServers $l } $Report $Type $Listed
+            & (Get-Module ExchangeLogReport) { param($r, $l) Get-ExlReportSummaryValue -Report $r -DecommissionServers $l } $Report $Listed
         }
         $script:Rows = @(
             @('EXCH01', 'In use', 1500, 60), @('EXCH02', 'In use', 693, 51), @('EXCH03', 'Client access only', 0, 0), @('EXCH04', 'No real usage', 0, 0))
@@ -6043,6 +6039,12 @@ Describe 'Summary box by view' {
         $r = Get-Summary (New-SummaryReport $counts @{ views = $script:Views } $script:Rows) 'Usage'
         $r['Mail flow'][1] | Should -Be '111 messages'
         $r['Client access'] | Should -Be @('People', "2,193 requests $script:Dot 44 real user(s)", "100 client session(s) $script:Dot 6 with failures $script:Dot 11 slow")
+    }
+
+    It 'gives the same lines for a report on one server' {
+        $r = Get-Summary (New-SummaryReport @{ servers = 1; users = 44 } @{ views = $script:Views } @(, $script:Rows[0])) 'Usage'
+        $r['Servers'] | Should -Be @('Server', "1 in the report $script:Dot 1 really used")
+        $r['Mail flow'][1] | Should -Be '60 messages'
     }
 
     It 'leaves out a figure or a view that the report does not hold' {

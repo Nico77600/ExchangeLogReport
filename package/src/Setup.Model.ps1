@@ -27,7 +27,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.1
+    Version : 3.3.2
 #>
 
 $script:SetupSourceFolder = $PSScriptRoot
@@ -37,7 +37,6 @@ $script:SetupDemoRoot = 'C:\Program Files\ExchangeLogReport'
 $script:SetupDemoBackup = 'C:\Program Files\ExchangeLogReport\config\backup\ExchangeLogReport.config.20260115T093000Z.psd1'
 $script:SetupDemoZone = 'GMT Standard Time'
 $script:SetupWorkerSeconds = 60
-$script:SetupCountsMax = 24
 # The window may offer these as the number of days read by the first collection.
 $script:SetupBackfillChoices = @(7, 14, 30)
 $script:SetupHistoryPresets = [ordered]@{ Short = @(30, 7); Standard = @(60, 14); Long = @(180, 14) }
@@ -66,7 +65,6 @@ $script:SetupSourceWords = [ordered]@{
     PerformanceCounters = @{ Title = 'Performance counters (collector set)'; Gives = 'Measured latency, queues, back pressure, directory and database counters per hour: the Health view.'; Off = 'Health shows "No performance counter collected". Back pressure stays an estimate from the queue logs.'; Note = 'Needs a Windows collector set on each server. The last screen prints the commands that create it.'; New = $true }
     DatabaseSize = @{ Title = 'Database size and free space'; Gives = 'Size, growth and free space per database, with a "full in about N days" projection.'; Off = 'Health, Databases loses size, growth and free space.'; New = $true }
 }
-$script:SetupGroupTitles = [ordered]@{ mail = 'Mail flow'; client = 'Client access'; health = 'Health and capacity' }
 $script:SetupDetailWords = [ordered]@{
     'Collection.SmtpConnectionCounts' = @{ Title = 'Count SMTP connections per hour'; Gives = 'By direction, connector, TLS and outcome. Counters only.' }
     'Collection.TlsDetail' = @{ Title = 'Keep the TLS cipher of each SMTP session'; Gives = 'Off: the TLS version is still shown, the cipher is not.' }
@@ -140,14 +138,14 @@ function Get-SetupFacts {
             try { $facts.Tasks = @(& $module { param($n) Read-ExlScheduledTask -Name $n } $names); $facts.TasksRead = $true } catch { $facts.Tasks = @() }
         }
         try { $facts.Discover = & $module { param($s, $now) Get-ExlDiscoverHealth -Settings $s -Store $null -NowUtc $now } $Settings ([datetime]::UtcNow) } catch { $facts.Discover = $null }
-        $facts.FreeSpace = Get-SetupFreeSpace -Settings $Settings -Root $rootPath
+        $facts.FreeSpace = Get-SetupFreeSpace -Settings $Settings
     }
     return [pscustomobject]$facts
 }
 
 function Get-SetupFreeSpace {
     <# The free space of the volume of the database through the module's own function, only for a local fixed drive: a share, a mapped network drive or an unreadable path is not opened. #>
-    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root)
+    param([Parameter(Mandatory)]$Settings)
     $path = [string]$Settings.Storage.DatabasePath
     $result = [pscustomobject]@{ Known = $false; Note = ''; FreeBytes = -1L; FloorBytes = [long]$Settings.Storage.MinFreeSpaceMB * 1MB; Volume = ''; Low = $false }
     try {
@@ -568,7 +566,6 @@ function Initialize-SetupServerList {
     }
     $decommission = if ($Model.Pending.Contains('Report.DecommissionServers')) { @($Model.Pending['Report.DecommissionServers']) } else { @((Get-SetupSetting $Model 'Report.DecommissionServers')) }
     $sourceKeys = @(Get-SetupKeyList | Where-Object { $_.Path -like 'Sources.*' } | ForEach-Object { $_.Path.Substring(8) })
-    $baselineServers = if ($null -ne $Model.Baseline) { @($Model.Baseline.Servers) } else { @() }
     foreach ($entry in @($data['Servers'])) {
         if ($entry -isnot [Collections.IDictionary] -or $entry['Name'] -isnot [string]) { $Model.ServersLockedReason = 'The servers of the file are not written as the console reads them: edit them by hand.'; continue }
         $use = Get-SetupUseOf $(if ($entry.Contains('Functions')) { $entry['Functions'] } else { $null })
@@ -585,7 +582,6 @@ function Initialize-SetupServerList {
             }
         }
         $kind = 'Mailbox'
-        $base = @($baselineServers | Where-Object { [string]::Equals([string]$_.Name, $entry['Name'], [StringComparison]::OrdinalIgnoreCase) })
         if ($entry.Contains('Role') -and [string]$entry['Role'] -ieq 'Edge') { $kind = 'Edge' }
         $explicit = if ($entry.Contains('Functions')) { @($entry['Functions']) } else { $null }
         $Model.Servers.Add([pscustomobject]@{
@@ -1471,7 +1467,6 @@ function Get-SetupCheck {
         $unread = @($tasks | Where-Object { $_.State -eq 'Unreadable' })
         if (-not $facts.TasksRead -or $unread.Count) { & $add 'Tasks' 'info' 'Scheduled tasks' 'The tasks could not be read from this account: run the console as administrator to see them.' }
         else {
-            $created = @($tasks | Where-Object { $_.State -eq 'Created' })
             $parts = foreach ($task in @($tasks | Where-Object Included)) {
                 $label = switch ($task.Class) { 'Collect' { 'The collection task' } 'Daily' { 'The daily report' } 'Monthly' { 'The monthly report' } }
                 if ($task.State -eq 'Created') {
@@ -1717,8 +1712,8 @@ function Invoke-SetupCheckText {
 # SIG # Begin signature block
 # MIImKgYJKoZIhvcNAQcCoIImGzCCJhcCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCDTNT0bSBcjpmrW
-# ThGRq5DBw5n2ygts3vR5OJz6SKthyKCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCCrEeOtz4+VNxYY
+# dOaZm72YTxhRReDqNS7tQOHcMuTm1aCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
 # CDANBgkqhkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMx
 # EDAOBgNVBAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8G
 # A1UEAwwoU1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAe
@@ -1795,23 +1790,23 @@ function Invoke-SetupCheckText {
 # A1UEAwwrU1NMLmNvbSBDb2RlIFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBS
 # MQIQBof4ljXihJpmCqqt2mhAWzANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3
 # AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisG
-# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCBR7Rs3D70Q
-# C/bUZzEWUFqMiw/Go3yjaQsiL004M6FCkDANBgkqhkiG9w0BAQEFAASCAgApy6tB
-# 8u6I/NQm6GsFzIvQwFAQAtEl3VFt9etTXPp1+WffqRnq01MoedZMy/IgiwJUHnif
-# DrK+4vJY58fc2UMQ3kMZ8YqHBU/GpCkvmgb20UF4c3a0nUFJikGSsboc9n3WvDjH
-# XbeUjGhkfff71otuZ8jC7FbSxI/gQ472KjkfeCa62nelOIBvfjI/kNRes4UBEfjT
-# jbkYXpUTqSVySgBvmqblvLDmAkIb4pYUyeIisfMETDc3WkSJ4/zi2/U38+UPQO/+
-# Amvyy91nFIij9MtVVz7vjpbSQ5pvkGx98SQFeni5uFx8lRj0PCzuASO5rSO0PCBM
-# SvSh87hA8UYADUpI2V7OoBP1ei1EA9gF97Z+JRfSAP4Mp2UtOUkCpdv8W9WVySUS
-# slV0fpRYcLoYSVHAT9oc3SE7fM7LF11GgXxj11vN5gLDW5qKknJQ+2CPrKWTKQ0y
-# wpKmTQXuu6/z/33ZPr+0l9MlJtqbvR9KvPpZgei930xXi4WrYetJ7HFAnXPpZub8
-# 4eRgk9EPORqKbzvZnUyc5MHWPyMANOE2VmUTQ/z8VHN93dGDYI68BmvM85Ac/tOH
-# 2/G2wEbT0U9vyTHj4a/Lo+ffhLBWn5yS5Z+5aijpzv9B+QRt94FrR3aPmJfqQPzn
-# sv2ZJgHrvgLtpA2E4OuWZHEO4Ku4nWRx/S+SO6GCFM4wghTKBgorBgEEAYI3AwMB
+# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCC3GP9L/wj2
+# W7e0M5SmdtGzIASk9f5WRFLa2jPIaYAoIzANBgkqhkiG9w0BAQEFAASCAgBa8U/y
+# 9pGvuaDdT/eXlnVZN8sxifutth/1/Z4Lx+2JxP7D7VbKR5g02z4hx9cck8CO2VqU
+# 57bA9XACVPsMvrjxqAJEADgDycUJCSz4BgRA1AQpbw1QzoDDMGKO6FsLyI+XcEm3
+# C0fK8ubKSNUuFO18WX5JfO+TnbK/6lf7uD9P9mq+Zyu5SVj7XMtfaXA6dR3xvoLz
+# LcLAczIatgYYRD5kEmtrhGVmkUWk83P/343e+Btx8g9PrP0rUnbu7sp+Y0P3hosv
+# wN+88OKyYvcAe5dYg5SfF352iom2kdfkEl+d/mY65UFJF0C7jcQMrzE3CnJWlYFL
+# vaAcc5J5lKdMSbechpMAoW104+RmYs1wWXcEvFzRl7qHNe0VAqJmP6OtvwDhFkdJ
+# nvYqnWAlgaxMfCbJpNFzsrq2+MvXJttG2INFFf7zycqSW/acXHZoXn17ZxrYrrxX
+# 7u2wzLa1WHOUQTie7PHH1GpELo9CgrcGmRY2LCXVonDd7cDMdjyvrgp5ju0Nvsca
+# UYyEmEyE+w+f+1hQSWM+mTYsU6ItJ7p886Jn87j70Y2pAMQF4piqqirYSQVuw2kT
+# kbayy3lzfTHwZXKxv3SK5yuImxtj7bxLSbaICkG26DgzxC71ZWV6BUN0Naluocm3
+# gc5OpURJiZYl8o5wFexZkERsefcx2xczHFEIu6GCFM4wghTKBgorBgEEAYI3AwMB
 # MYIUujCCFLYGCSqGSIb3DQEHAqCCFKcwghSjAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
 # BgsqhkiG9w0BCRABBKB6BHgwdgIBAQYMKwYBBAGCqTABAwYBMDEwDQYJYIZIAWUD
-# BAIBBQAEIL/P7NZuK77In0YgsF+6HPGSz44i5biNkwdSS2kQQ2O4AghoobJkzHF5
-# 0RgPMjAyNjEyMDgxMjIxMzJaMAMCAQECEDmV6h4IBSJAoSv2dw/DNuWgghGnMIIE
+# BAIBBQAEIN6QW4a/vnwUkmp5MAkYFgHsi72bIakdh2TWIcffmajWAgh90I3ny5Zr
+# 5xgPMjAyNjEyMzExNTUxNDZaMAMCAQECECkwGNqiWsCLhSynu5KkCwGgghGnMIIE
 # 8zCCAtugAwIBAgIQVEP4N71a7hgBhHK4XNqO4zANBgkqhkiG9w0BAQsFADByMQsw
 # CQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24xETAP
 # BgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFtcGluZyBJ
@@ -1910,13 +1905,13 @@ function Invoke-SetupCheckText {
 # czEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMM
 # JVNTTC5jb20gVGltZXN0YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4Y
 # AYRyuFzajuMwCwYJYIZIAWUDBAIBoIIBYDAaBgkqhkiG9w0BCQMxDQYLKoZIhvcN
-# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwODEyMjEzMlowKAYJKoZIhvcNAQk0
-# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEIKRh
-# mrFOBLq/eNZrqNgJHAsWLp4jpwXIyHiJej3FQOAtMIHIBgsqhkiG9w0BCRACLzGB
+# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIzMTE1NTE0NlowKAYJKoZIhvcNAQk0
+# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEINsU
+# PH+Qc/b1RmUk2CW7g8YDWhiF/ZTLj02XbnSfw9oGMIHIBgsqhkiG9w0BCRACLzGB
 # uDCBtTCBsjCBrwQgV0/qF6r6XnxqK5sIyZixc15FCzhzykTmokygkw5j87AwgYow
 # dqR0MHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91
 # c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMMJVNTTC5jb20gVGltZXN0
 # YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4YAYRyuFzajuMwCgYIKoZI
-# zj0EAwIERzBFAiAQI69bmk78+AlhBFOE9At+Z2QFXSguY9i7LZzRZh57IQIhAJP0
-# C0N30gnlsP2zzzB7uI4/PMomUIq2ylIp2He0jb+r
+# zj0EAwIERzBFAiEArcDvOb3CNTRL69aB7jis8YILSnYh/SeVNeSoff962PACICaq
+# Uq06OHbRZZqcUmrMVYrpl9GwwOMRt4HoNex5MPJM
 # SIG # End signature block

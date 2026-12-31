@@ -110,22 +110,6 @@ AfterAll {
     if ($script:Work -and (Test-Path -LiteralPath $script:Work)) { Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-Describe 'Storage check of schema 15' {
-    It 'has a verification of the derived rows that touches nothing, next to the one of schema 14' {
-        $type = [ExchangeLogReport.Store].Assembly.GetType('ExchangeLogReport.Storage.StorageRollupVerification', $true)
-        $flags = [Reflection.BindingFlags]'NonPublic,Static'
-        $type.GetMethod('VerifySchema14Derived', $flags) | Should -Not -BeNullOrEmpty
-        $verify = $type.GetMethod('VerifySchema15Derived', $flags)
-        $verify | Should -Not -BeNullOrEmpty
-        $connection = [Microsoft.Data.Sqlite.SqliteConnection]::new('Data Source=:memory:')
-        try {
-            $connection.Open()
-            { [void]$verify.Invoke($null, @($connection)) } | Should -Not -Throw
-        } finally { $connection.Dispose() }
-        [ExchangeLogReport.Store]::SchemaVersion | Should -BeExactly '15'
-    }
-}
-
 Describe 'Copy-only migration from schema 14' {
     It 'migrates a schema-14 database, verifies the copy and leaves the source untouched' {
         Read-Scalar $script:Source14 "SELECT value FROM metadata WHERE key='schema_version'" | Should -Be '14'

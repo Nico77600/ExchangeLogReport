@@ -32,7 +32,6 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.1.0
     Part of : Exchange Log Report (repository tool, not in the package)
 #>
 [CmdletBinding()]

@@ -70,7 +70,6 @@ BeforeAll {
             [pscustomobject]@{ Rows = @($set.Rows | ForEach-Object { , $_ }); Set = $set; Request = $q; Result = $x.Result; Ext = $x.Ext; Context = $x }
         } finally { $store.Dispose() }
     }
-    function Get-Cell($Run, [int]$Row = 0, [int]$Column = 0) { $Run.Rows[$Row][$Column] }
     # The description that the engine wrote for the export (a JSON node in the result) as a hashtable.
     function Get-Anonymised($Run) { $Run.Result.Ext['anonymised'].ToJsonString() | ConvertFrom-Json -AsHashtable -Depth 10 }
 

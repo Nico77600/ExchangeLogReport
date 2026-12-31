@@ -37,7 +37,6 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 2.1.0
 #>
 [CmdletBinding()]
 param(
@@ -102,7 +101,7 @@ $result = & $module {
         Write-ExlStep 3 4 'Reading the new log lines' -Icon Download
         $collection = Invoke-ExlCollection -Store $store -Settings $settings -RunId $run -Servers $settings.Servers
         $collectSeconds = $clock.Elapsed.TotalSeconds
-        $purge = Invoke-ExlRetention -Store $store -Settings $settings
+        $null = Invoke-ExlRetention -Store $store -Settings $settings
         $store.EndRun($run, 'Completed', $collection.Files, $collection.Bytes, $collection.Lines, $collection.Kept, $collection.Noise, $null)
         $total = $clock.Elapsed.TotalSeconds
         $reportSeconds = $null; $reportFolder = $null

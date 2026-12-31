@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 3: collector (log files -> SQLite)
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  A collection has two stages (Engine.Pipeline.cs runs them):
 //    1. PARSE  (several threads, one file each): reads the new part of a log file,
@@ -357,17 +356,6 @@ namespace ExchangeLogReport
             return false;
         }
 
-        /// <summary>Reason why a client access line is not a real user request; null for a real user.</summary>
-        string ClientNoise(string user, string mailbox, string agent, string ip, string url, int status)
-        {
-            if (_probeAgents != null && !string.IsNullOrEmpty(agent) && _probeAgents.IsMatch(agent)) return "Monitoring probe (user agent)";
-            if (IsSystemIdentity(user) || (user == null && IsSystemIdentity(mailbox))) return "System or health mailbox";
-            if (_probeUrls != null && !string.IsNullOrEmpty(url) && _probeUrls.IsMatch(url)) return "Health check URL";
-            if (ExcludedIp(ip)) return "Excluded client address";
-            if (user == null) return status == 401 ? "Authentication challenge (anonymous 401)" : "Anonymous request";
-            return null;
-        }
-
         /// <summary>
         /// Per parse thread: the values and verdicts already computed. Logs repeat the same accounts, agents, URLs and
         /// addresses millions of times (probes above all): each is normalised and tested against the noise rules once.
@@ -413,7 +401,7 @@ namespace ExchangeLogReport
         string MailboxOf(Memo m, string raw) { return raw == null ? null : Remember(m.Mailboxes, raw, Identity.Mailbox); }
         static string PlusAgent(Memo m, string raw) { return raw == null ? null : Remember(m.PlusAgents, raw, x => x.Replace('+', ' ')); }
 
-        /// <summary>ClientNoise with the verdicts of this thread already known.</summary>
+        /// <summary>Reason why a client access line is not a real user request; null for a real user. A value this thread has already judged keeps its verdict.</summary>
         string ClientNoise(Memo m, string user, string mailbox, string agent, string ip, string url, int status)
         {
             if (_probeAgents != null && !string.IsNullOrEmpty(agent) && Remember(m.ProbeAgents, agent, x => _probeAgents.IsMatch(x))) return "Monitoring probe (user agent)";
@@ -606,7 +594,6 @@ namespace ExchangeLogReport
             public string DeviceId, DeviceType, ClientInstance, MailboxGuid, Detail;
             public string Needle, Needle2;    // text that finds the raw line in its log file (default: RequestId)
             public bool FromBackEnd;          // back-end log line (IMAP/POP back end): no client address of its own
-            public ClientSession Session;     // session already resolved by the caller
             // Computed once (by the parse thread for HttpProxy and IIS, Prepared; by the apply thread otherwise).
             public bool Prepared, Failure, Slow;
             public string Outcome, Day, Agent, Why, Back, KeyRest;
@@ -911,7 +898,7 @@ namespace ExchangeLogReport
                 !string.Equals(r.UserAgent, m.Agent, StringComparison.Ordinal) || !string.Equals(r.DeviceId, m.Device, StringComparison.Ordinal) ||
                 !string.Equals(r.MailboxGuid, m.MailboxGuid, StringComparison.Ordinal) || !string.Equals(r.ClientInstance, m.Instance, StringComparison.Ordinal))
             {
-                m.KeyRest = SessionKeyRest(r.Protocol, r.ClientIp, r.UserAgent, r.DeviceId, r.MailboxGuid, r.ClientInstance);
+                m.KeyRest = SessionKeyRest(r.Protocol, r.ClientIp, r.UserAgent, r.MailboxGuid, r.ClientInstance);
                 m.Protocol = r.Protocol; m.Ip = r.ClientIp; m.Agent = r.UserAgent; m.Device = r.DeviceId; m.MailboxGuid = r.MailboxGuid; m.Instance = r.ClientInstance;
                 m.HasKey = true;
             }

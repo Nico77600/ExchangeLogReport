@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 12: authenticated user of SMTP sessions
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The authenticated user of an SMTP transaction is the account that Exchange itself wrote in its protocol log
 //  ("* data=<account> context=authenticated"), tied to a successful AUTH of the same session. It is never decoded from
@@ -22,11 +21,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
-using System.Linq;
 using System.Net;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
@@ -379,7 +375,7 @@ namespace ExchangeLogReport
                 if (open >= 0) { data = rest.Substring(0, open); ctx = rest.Substring(open + 3, rest.Length - open - 4); }
             }
             string cd = data, cc = ctx;
-            if (tag == "C:") { string clean; SmtpCommand cmd = Command(data, ref inAuth, out clean); cd = clean; }
+            if (tag == "C:") { string clean; Command(data, ref inAuth, out clean); cd = clean; }
             else if (tag == "S:") cd = CleanResponse(data, ref inAuth);
             else if (tag == "*") { IdKind k; string a; ClassifyEvent(data, ctx, inAuth, out cd, out cc, out k, out a); }
             else return line;

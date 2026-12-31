@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, portal: devices
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The timeline of an account in the portal: GET /api/users/{id}/timeline (route registered in Engine.Serve.cs). The sessions of the account
 //  are read from client_session through ix_session_user, one pass, and given to the page as spans (start, end, failures, session ID) per

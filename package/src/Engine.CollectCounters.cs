@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, collection of the performance counters
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The counter files of the collector set of an Exchange server (Engine.CounterCatalogue.cs says which counters and where the folder is) are read here as
 //  text, over the administrative share ADMIN$ of the server. Nothing is started on the server and nothing is called on it: a folder is listed, the owner and
@@ -1063,7 +1062,7 @@ namespace ExchangeLogReport
     internal sealed class CounterRead
     {
         public string Server, Path, Name;
-        public long Length, LastWriteMs, CreatedMs, FolderCreatedMs;
+        public long Length, LastWriteMs;
         public readonly List<CounterHour> Hours = new List<CounterHour>();
         public CounterFileInfo Info = new CounterFileInfo();
         public CounterPosition Position = new CounterPosition();
@@ -1073,7 +1072,6 @@ namespace ExchangeLogReport
         public string Gap, Table, Names;
         public int Matched, HeaderColumns;
         public readonly List<string> Warnings = new List<string>();
-        public string Failure;
     }
 
     /// <summary>The reader of one counter file.</summary>
@@ -1416,7 +1414,7 @@ namespace ExchangeLogReport
         internal static CounterRead Read(string path, string server, string role, bool databases, CounterLimits limits, CounterTranslator translator, long nowMs, long createdMs, long lastWriteMs, long length,
             FileState state, CounterFileInfo known, long highWaterMs, bool closed, bool expired = false, long queueCutoffMs = 0)
         {
-            var read = new CounterRead { Server = server, Path = path, Length = length, LastWriteMs = lastWriteMs, CreatedMs = createdMs };
+            var read = new CounterRead { Server = server, Path = path, Length = length, LastWriteMs = lastWriteMs };
             long cap = Math.Min(length, limits.MaxFileBytes);
             byte[] chunk = ArrayPool<byte>.Shared.Rent(65536);
             byte[] line = ArrayPool<byte>.Shared.Rent(Math.Max(limits.MaxHeaderBytes, limits.MaxLineBytes) + 2);
@@ -1971,7 +1969,7 @@ namespace ExchangeLogReport
                 }
                 catch (IOException) { Note(c, "WARN", server, "the counter file of " + folder.Name + " cannot be opened now: it is read again at the next collection.", "open"); continue; }
                 catch (UnauthorizedAccessException) { Note(c, "WARN", server, "the counter file of " + folder.Name + " cannot be read (access denied): it is read again at the next collection.", "denied"); continue; }
-                read.Name = folder.Name; read.FolderCreatedMs = folder.CreatedMs; read.Info.FolderCreated = folder.CreatedMs; read.Info.Created = info.CreatedMs; read.Info.Judged = fileJudged;
+                read.Name = folder.Name; read.Info.FolderCreated = folder.CreatedMs; read.Info.Created = info.CreatedMs; read.Info.Judged = fileJudged;
                 serverBytes += read.BytesRead;
                 foreach (string warning in read.Warnings) Note(c, "WARN", server, folder.Name + ": " + warning + ".", "w:" + warning);
                 if (read.Skipped) continue;

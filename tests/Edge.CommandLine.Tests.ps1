@@ -22,7 +22,7 @@ BeforeAll {
         $script:Report = New-ExlReport -Store $store -Settings $script:Settings -Period $period -ReportType Detailed
     } finally { $store.Dispose() }
     function Get-Summary($Report, [string]$Type = 'Detailed', [string[]]$Listed = @()) {
-        & (Get-Module ExchangeLogReport) { param($r, $t, $l) Get-ExlReportSummaryValue -Report $r -ReportType $t -DecommissionServers $l } $Report $Type $Listed
+        & (Get-Module ExchangeLogReport) { param($r, $l) Get-ExlReportSummaryValue -Report $r -DecommissionServers $l } $Report $Listed
     }
     function Get-Status($Settings) {
         & (Get-Module ExchangeLogReport) { param($se) $store = Open-ExlStore -Settings $se -ReadOnly; try { Show-ExlStatus -Store $store -Settings $se } finally { $store.Dispose() } } $Settings 6>&1 | Out-String

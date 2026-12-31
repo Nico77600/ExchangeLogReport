@@ -245,7 +245,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.1
+    Version : 3.3.2
     Exit codes : 0 = success, 1 = failure, 2 = finished with warnings (a server, a folder or a file could not
                  be read, a source is stale, the IIS log folders changed since -Mode Discover, or the report
                  could not be sent by e-mail).
@@ -765,7 +765,7 @@ try {
                 $exitCode = if ($mail.Refused.Count) { 2 } else { 0 }
             }
             else {
-                $advice = Get-ExlMailFailureAdvice -Settings $settings -Cause $mail.Cause -Error $mail.Error
+                $advice = Get-ExlMailFailureAdvice -Settings $settings -Cause $mail.Cause
                 Write-ExlErrorBlock -Title 'Test message not sent' -Values $values -Cause $advice.Cause -Detail $mail.Error -NextSteps $advice.NextSteps
                 $exitCode = 1
             }
@@ -1054,7 +1054,7 @@ try {
         }
         $values = [ordered]@{}
         $values['Period'] = @('Calendar', $periodText)
-        $byView = Get-ExlReportSummaryValue -Report $report -ReportType $ReportType -DecommissionServers $settings.Report.DecommissionServers
+        $byView = Get-ExlReportSummaryValue -Report $report -DecommissionServers $settings.Report.DecommissionServers
         foreach ($key in $byView.Keys) { $values[$key] = $byView[$key] }
         $values['Folder'] = @('Folder', $report.Folder)
         if ($report.HtmlPath) { $values['Open'] = @('Report', $report.HtmlPath) }
@@ -1090,10 +1090,10 @@ finally {
 exit $exitCode
 
 # SIG # Begin signature block
-# MIImKgYJKoZIhvcNAQcCoIImGzCCJhcCAQExDzANBglghkgBZQMEAgEFADB5Bgor
+# MIImKwYJKoZIhvcNAQcCoIImHDCCJhgCAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG
-# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCD4s728lGHhSNQK
-# 87/AM6SuJCTVba4e1d2/b4QkBc2pVKCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
+# KX7zUQIBAAIBAAIBAAIBAAIBADAxMA0GCWCGSAFlAwQCAQUABCCQs9/9flzid9do
+# tbtEaNhr13uCQMUs1ywZM5y9i4SK3aCCDW8wggZyMIIEWqADAgECAghkM1HTxzif
 # CDANBgkqhkiG9w0BAQsFADB8MQswCQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMx
 # EDAOBgNVBAcMB0hvdXN0b24xGDAWBgNVBAoMD1NTTCBDb3Jwb3JhdGlvbjExMC8G
 # A1UEAwwoU1NMLmNvbSBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IFJTQTAe
@@ -1165,28 +1165,28 @@ exit $exitCode
 # ULeH38N0Vr83psiJVuBSxQyt5nRVrpYz7FACq5gtXELkyViq/rGOlJKaRrgQ6WWq
 # eoIXqKhVFAdP/jAEm2M8ezoVYsUgPyKY2OcuecV9coulAcxUIUydx6qYiOfsGj5u
 # Dy7l4aYjvB771wkUMzUQwxzcDYXJtMMTaWRe6n9EemR67jc73u5CJyFg3PfA5WR1
-# wZislcdCZuS6MYIYETCCGA0CAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
+# wZislcdCZuS6MYIYEjCCGA4CAQEwgYwweDELMAkGA1UEBhMCVVMxDjAMBgNVBAgM
 # BVRleGFzMRAwDgYDVQQHDAdIb3VzdG9uMREwDwYDVQQKDAhTU0wgQ29ycDE0MDIG
 # A1UEAwwrU1NMLmNvbSBDb2RlIFNpZ25pbmcgSW50ZXJtZWRpYXRlIENBIFJTQSBS
 # MQIQBof4ljXihJpmCqqt2mhAWzANBglghkgBZQMEAgEFAKCBhDAYBgorBgEEAYI3
 # AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwGCisG
-# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCCCx4VxUzgU
-# hOEbieM2cpx0egEcXq6hr+l9OG+bR+6xkTANBgkqhkiG9w0BAQEFAASCAgB0dihG
-# VrXV2ssyr93c1Knu6v1cMwiZJk8Elxu+X1KdpYQO/nIDj+iGlXb12ignxHbqFRtf
-# cmYiFJc3GjZdKKs2lwEERI5/aQuV9xy98ZQjkt5C1PVlZyFgEYAiZ+v2flFXqPe2
-# D0DexL59XHm2DzHxHA3A4EwiaWp48b0P6k9tsaFdFV12RpFebtX4Z3t9KmtfhDXu
-# LmxOJ9+VMb68FcZFQxgsullph6kJDgoRjA6sq6JkFzG/ZknPifaSwshgCD4PtHDq
-# Ktsypq8RRj6KessvjRe2MVgdTZ1xNLszI4Jdz69yKyY0+UvFmwFHrgiHbwc8xKeL
-# cUoFoQisz5NwMuZ6B3G46MSk0CWL47e/+H8VfJ5ebSYf10fVjFOWqku5AROkkGQu
-# UfyopEWyS5sbevyxOJcC5VU+iLWL2EEYWpb5wVKVezo7AXhQKfRCKLtZ7JJ6Z5dq
-# hAib5mUXveW3b/7p31DyhtKU5Tfx8HjR43EKzpS7ajBTuGJVXjL9JS8m+Dov8jWR
-# 3WgOFes2LvTsnFDWt1noXSGVro45N+fXygXvFa4LYKzW5cP7V3IAhdHTNulrTC+X
-# 1AuZ4M1TpXBlLqGSOcgR8XwA3jCGbJEVEUlBfGMSuf+cqNriTKnelZUsYr2xFp93
-# yB0tt8mwQI6SyC3sN3nZW0pVgj9XRzT2juwiZ6GCFM4wghTKBgorBgEEAYI3AwMB
-# MYIUujCCFLYGCSqGSIb3DQEHAqCCFKcwghSjAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
+# AQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMC8GCSqGSIb3DQEJBDEiBCAufSrO2xjJ
+# 9725uZFjXUK2XBH87lB1mwf2Eswln6/hsTANBgkqhkiG9w0BAQEFAASCAgAf+MRJ
+# V4RbUITu/19V2nGjsEZO4CNpgxta5TLts4z9waNW19//ggzLCpZ+iH4pZ4r+X+g2
+# YaytozCCxNoYMVSGkTT5y/s8U4bozpPIzD7NeiRKDyDokot2JniSmFNqdNO4UquV
+# gkIboEnNb1bpR2WaDmI0EKQKEq3RvFaiJiFFtHXBC+TKydJu74fA2W2voJek0GnT
+# SZLNQkgKTAPuujZftDVA22AeAq1omX1CvMGD/oVxwfvWA0vYMY4P7E4JASdGxivh
+# qf69gx5wPcJrAdhqFfS5tuDIjSXHYcxqTH1tXo7V1i8bb6Ts57vJDGVfI/EPGPDx
+# gNiKtbBuMupMysbo9PIedZKZsLAM2gXAwJHRqoxqJkcI6r6TdphxCCxbafBq6uOr
+# +7tXJSVhNXvpA8PPUl0wYt/OyDpBfNMJAFIPNIJbqFha1JMkTBqH1yBLn37sbnmW
+# 1kyEEjNzGBSPQrWk5G2+2NOQ3HKFf6MCIC6RqPRVxLo/seqxMCSyifpwQDsI0jhe
+# ma0v6VeCfNlEXw6opmSzKkNywHj6BSumXEiJ8v43SL9EJmKg+d0fT4LR7EDZKn6m
+# KaJ86Svi+cy3MqBg6jG61DxiqUh2Kku5mh+7sHZ1Eoouq//zoGQak9tpjWWbqV5J
+# YKyERpzVlLsuq1U0bHiGYC00PyVgcEaaXajQxqGCFM8wghTLBgorBgEEAYI3AwMB
+# MYIUuzCCFLcGCSqGSIb3DQEHAqCCFKgwghSkAgEDMQ0wCwYJYIZIAWUDBAIBMIGJ
 # BgsqhkiG9w0BCRABBKB6BHgwdgIBAQYMKwYBBAGCqTABAwYBMDEwDQYJYIZIAWUD
-# BAIBBQAEIIz7moMbadt/YMlvh8XRXt0rwzj0S1Rrx1nhIq9VzzskAggrfQ8D5En1
-# phgPMjAyNjEyMDgxMjIwNTVaMAMCAQECEAUoh6XAwLESpoRZeoCx0zGgghGnMIIE
+# BAIBBQAEIJOWnuAXu+LTzjMMuR+ITT2XZzJqWCnMaXkFYlEzMIEjAggc/FcBy7Pb
+# NxgPMjAyNjEyMzExNTUxMjVaMAMCAQECEEkS/rRMZbJO51pM3o2WIGmgghGnMIIE
 # 8zCCAtugAwIBAgIQVEP4N71a7hgBhHK4XNqO4zANBgkqhkiG9w0BAQsFADByMQsw
 # CQYDVQQGEwJVUzEOMAwGA1UECAwFVGV4YXMxEDAOBgNVBAcMB0hvdXN0b24xETAP
 # BgNVBAoMCFNTTCBDb3JwMS4wLAYDVQQDDCVTU0wuY29tIFRpbWVzdGFtcGluZyBJ
@@ -1281,17 +1281,17 @@ exit $exitCode
 # rDMtXndUg3qhJL4pA3ZUlo7w5lM5ml+A7ijr/3Gk2v4QRoDeE2ShmTXdHgtqo8L/
 # fT119mYcETycE2NYGRXsBl3N0rzDsHRr8P3TrprqhRrX04iS0P7eQ+lDxgS3yhGn
 # 3OzWGhDt9Gf2x1qe0/qdhFAVOkXxzMZz4Uat6xsAfzX0+/m8GEKW5Ojw/HY+kLvV
-# wzSPOzGCAlYwggJSAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
+# wzSPOzGCAlcwggJTAgEBMIGGMHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhh
 # czEQMA4GA1UEBwwHSG91c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMM
 # JVNTTC5jb20gVGltZXN0YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4Y
 # AYRyuFzajuMwCwYJYIZIAWUDBAIBoIIBYDAaBgkqhkiG9w0BCQMxDQYLKoZIhvcN
-# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIwODEyMjA1NVowKAYJKoZIhvcNAQk0
-# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEINMH
-# jg6i1Tj0J9NjtDBO5uq/CEabOutvzc+t2/n/VD1gMIHIBgsqhkiG9w0BCRACLzGB
+# AQkQAQQwHAYJKoZIhvcNAQkFMQ8XDTI2MTIzMTE1NTEyNVowKAYJKoZIhvcNAQk0
+# MRswGTALBglghkgBZQMEAgGhCgYIKoZIzj0EAwIwLwYJKoZIhvcNAQkEMSIEIDVE
+# qwTD/ZZ9hRcdU3Fp5Ur8YZ3RCBxjnOdXWQ5nPUvBMIHIBgsqhkiG9w0BCRACLzGB
 # uDCBtTCBsjCBrwQgV0/qF6r6XnxqK5sIyZixc15FCzhzykTmokygkw5j87AwgYow
 # dqR0MHIxCzAJBgNVBAYTAlVTMQ4wDAYDVQQIDAVUZXhhczEQMA4GA1UEBwwHSG91
 # c3RvbjERMA8GA1UECgwIU1NMIENvcnAxLjAsBgNVBAMMJVNTTC5jb20gVGltZXN0
 # YW1waW5nIElzc3VpbmcgUlNBIENBIDICEFRD+De9Wu4YAYRyuFzajuMwCgYIKoZI
-# zj0EAwIERzBFAiBM5J+5bE3ElxzsAWuS4uQgtGJB6hDMYJzySjPMbw9OZwIhAOOj
-# jqsUmsONtMg8dFxPFX3/eMuVEjbo/VtOgmtUg1qi
+# zj0EAwIESDBGAiEAliossamdjTGGMU9laNj2h2hkMT3nMMSwAFc/MR4DZ5oCIQDc
+# dgWepJ7Gqc/eLh/itWWKG/eeqWectf6uv98yOm7nvw==
 # SIG # End signature block

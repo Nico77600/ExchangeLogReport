@@ -169,7 +169,7 @@ Describe 'Schema 14: a new database' {
         (Read-One $script:FreshPath "SELECT type FROM pragma_table_info('message_event') WHERE name='custom_data'") | Should -Be 'TEXT'
     }
 
-    It 'writes the metadata keys of the contract and none of the keys other lots own' {
+    It 'writes the metadata keys of the contract and none of the keys that other parts own' {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Read-One $script:FreshPath "SELECT value FROM metadata WHERE key='recipient_rules_version'" | Should -Be '2'
         Read-One $script:FreshPath "SELECT value FROM metadata WHERE key='schema14_recompute'" | Should -Be 'done'
@@ -526,7 +526,7 @@ Describe 'Schema 14: retention of the new tables' {
         $s = New-Populated 'retention'
         try {
             $hour = 3600000L; $day = 86400000L
-            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $now = 1792000000000L + 10 * $day     # ten days after the messages of New-Populated: none of them is old enough to go
             $cut = $now - 60 * $day               # Storage.RetentionDays
             $detail = $now - 35 * $day            # Storage.QueueDetailRetentionDays
             $queue = $now - 400 * $day            # Storage.QueueRetentionDays

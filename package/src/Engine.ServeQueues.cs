@@ -2,14 +2,11 @@
 //  Exchange Log Report - engine, portal: queues
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The queue history in the portal: GET /api/queues (route registered in Engine.Serve.cs). It reads the history tables of the selection and
 //  the stored mail events with the same code as the report (QueueHistory, Engine.ReportQueues.cs), so a report and the portal give the same
 //  figures for the same period. GET /api/queues/database gives the size of the queue database of each server (QueueDatabaseSizes, Engine.ReportQueues.cs).
 // =============================================================================
-using System;
-using System.Linq;
 
 namespace ExchangeLogReport
 {

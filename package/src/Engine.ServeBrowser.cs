@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 3b: the browser of the portal
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The portal reads the database, which only the administrators (and the collector) can read: it runs elevated. The browser must not: a browser that
 //  inherits the elevated token of the console would hold the rights of an administrator and the token of the portal. So an elevated portal asks the

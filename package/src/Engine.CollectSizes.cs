@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, collection of the sizes of the queue database and of the mailbox databases
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The size of a file of a server and the free space of its volume, read from the administrative share of the server. One function serves every file:
 //  SizeProbe.

@@ -662,7 +662,7 @@ Describe 'Schema 15: retention of the new tables' {
         $s = New-Populated 'retention'
         try {
             $hour = 3600000L; $day = 86400000L
-            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $now = 1792000000000L + 10 * $day     # ten days after the messages of New-Populated: none of them is old enough to go
             $cut = $now - 60 * $day               # Storage.RetentionDays
             $detail = $now - 35 * $day            # Storage.QueueDetailRetentionDays
             $queue = $now - 400 * $day            # Storage.QueueRetentionDays

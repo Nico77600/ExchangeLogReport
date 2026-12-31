@@ -110,8 +110,8 @@ Describe 'Signed manifest and verifier' {
         { Invoke-Guard @('Distribution', 'DevelopmentMode') } | Should -Throw -ExpectedMessage '*cannot be combined*'
     }
     It 'inventories exactly the protected files in two lists' {
-        $script:Entries.Count | Should -Be 121
-        @($script:Entries.Path | Select-Object -Unique).Count | Should -Be 121
+        $script:Entries.Count | Should -Be 120
+        @($script:Entries.Path | Select-Object -Unique).Count | Should -Be 120
         foreach ($path in 'Invoke-ExchangeLogReport.ps1', 'Database-Storage.ps1', 'ExchangeLogReport.psm1', 'ExchangeLogReport.psd1', 'src\Test-PackageIntegrity.ps1',
             'src\Get-ExlExchangeSettings.ps1', 'Start-Setup.ps1', 'src\Setup.Config.ps1', 'src\Setup.Model.ps1', 'src\Setup.Gui.ps1', 'Run-Collector.cmd', 'Start-Portal.cmd', 'Database-Storage.cmd', 'Start-Setup.cmd', 'templates\Setup.Gui.xaml', 'README.md', 'THIRD-PARTY-NOTICES.md', 'CHANGELOG.md',
             'LICENSE', 'SECURITY.md', 'product.json', 'templates\Report.template.html', 'templates\Report.template.js', 'templates\Report.module.devices.js',
@@ -125,7 +125,7 @@ Describe 'Signed manifest and verifier' {
         $sources = @(Get-ChildItem (Join-Path $script:Source 'src') -Filter '*.cs' -File -Recurse)
         $libraries = @(Get-ChildItem (Join-Path $script:Source 'lib\sqlite') -Filter '*.dll' -File -Recurse)
         @($sources | Where-Object Name -Like 'Engine.*').Count | Should -Be 63
-        @($sources | Where-Object Name -Like 'Storage.*').Count | Should -Be 10
+        @($sources | Where-Object Name -Like 'Storage.*').Count | Should -Be 9
         $libraries.Count | Should -Be 6
         foreach ($file in @($sources) + @($libraries)) {
             $script:Entries.Path | Should -Contain ([IO.Path]::GetRelativePath($script:Source, $file.FullName))
@@ -872,7 +872,7 @@ Describe 'Launchers and builder' {
     }
     It 'writes a manifest that the verifier parses, with both lists in a stable order' {
         $text = [IO.File]::ReadAllText((Join-Path $script:Template 'PackageIntegrity.psd1'))
-        $text | Should -Match "(?s)^@\{\r\n    SchemaVersion = 1\r\n    Algorithm = 'SHA256'\r\n    SignerThumbprint = '$($script:Signer)'\r\n    Version = '3\.3\.1'\r\n    Files = @\(.*\r\n    \)\r\n    DistributionFiles = @\(.*\r\n    \)\r\n\}\r\n$"
+        $text | Should -Match "(?s)^@\{\r\n    SchemaVersion = 1\r\n    Algorithm = 'SHA256'\r\n    SignerThumbprint = '$($script:Signer)'\r\n    Version = '3\.3\.2'\r\n    Files = @\(.*\r\n    \)\r\n    DistributionFiles = @\(.*\r\n    \)\r\n\}\r\n$"
         $paths = @($script:Entries.Path)
         $paths | Should -Be @($paths | Sort-Object { $_ } -CaseSensitive)
     }
@@ -887,7 +887,7 @@ Describe 'Documentation standard' {
         $steps = @([regex]::Matches($text, '(?m)^### ([^\n]+)$') | ForEach-Object { $_.Groups[1].Value })
         $steps | Should -Be @('Set up once · 1 to 4', 'A · Recurring reporting · 5 to 7', 'B · Troubleshooting · 5 to 7', 'C · Investigate in the browser · 5 to 7')
         $text | Should -Match 'Nicolas Fabert'
-        $text | Should -Match '\*\*Version:\*\* 3\.3\.1'
+        $text | Should -Match '\*\*Version:\*\* 3\.3\.2'
         $text | Should -Not -Match 'unreleased|experimental|pilot'
         $text.TrimEnd().EndsWith($script:Disclaimer, [StringComparison]::Ordinal) | Should -BeTrue
         $text | Should -Match '(?s)^<p align="center">\s*<picture>.*?prefers-color-scheme: dark.*?</picture>'
@@ -922,7 +922,7 @@ Describe 'Documentation standard' {
         $headings = @([regex]::Matches($text, '(?m)^## ([^\n]+)$') | ForEach-Object { $_.Groups[1].Value })
         $headings | Should -Be @('Requirements', 'Quick start', 'Content', 'Documentation', 'Data handling', 'Disclaimer')
         $text | Should -Match 'Nicolas Fabert'
-        $text | Should -Match '\*\*Version:\*\* 3\.3\.1'
+        $text | Should -Match '\*\*Version:\*\* 3\.3\.2'
         $text.TrimEnd().EndsWith($script:Disclaimer, [StringComparison]::Ordinal) | Should -BeTrue
         $text | Should -Not -Match 'unsigned|experimental|pilot|collector\\|host\\|README\.txt'
         foreach ($match in [regex]::Matches($text, '\[[^\]\n]+\]\(([^)#]+)')) {

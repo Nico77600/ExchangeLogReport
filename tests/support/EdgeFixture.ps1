@@ -153,8 +153,8 @@ function New-ExlEdgeFixture {
     Servers = @($($servers -join ','))
     Sources = @{}
     Noise = @{ $($noise -join "`n") }
-    Collection = @{ StaleSourceHours = 0; InternalDomains = @('contoso.test') }
-    Storage = @{ DatabasePath = $(& $quote $database) }
+    Collection = @{ StaleSourceHours = 0; BackfillDays = 365; InternalDomains = @('contoso.test') }
+    Storage = @{ DatabasePath = $(& $quote $database); RetentionDays = 3650; DetailRetentionDays = 3650; QueueDetailRetentionDays = 3650; QueueRetentionDays = 3650 }
     Report = @{ OutputPath = $(& $quote (Join-Path $Destination 'reports')); Formats = @('Csv','Html'); TimeZone = 'UTC' }
     Logging = @{ Path = $(& $quote (Join-Path $Destination 'logs')) }
     Mail = @{ Enabled = `$false }

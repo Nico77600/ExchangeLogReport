@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 2d: what the protection of the data folder needs from the database
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  RecentCollectorAccounts: the accounts of the last runs that collected, so that the host keeps their entry when it sets the permissions of the
 //  data folder back. The account of a run is recorded as a security identifier (the host passes it); the runs of earlier versions hold DOMAIN\name.

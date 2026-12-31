@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report and portal: health view
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The Health view: GET /api/views/health, /api/health/hours, /api/health/counters and /api/health/databases (routes registered in Engine.Serve.cs).
 //  The report carries the same answers as ext.views.health, healthHours, healthCounters and databases (ReportBuilder.ContributeViewHealth, declared in
@@ -273,7 +272,7 @@ namespace ExchangeLogReport
     /// <summary>What the period holds for one counter of one server.</summary>
     internal sealed class HealthCounterAcc
     {
-        internal long N, MaxAt, HoursOver, HoursNear, DaysOver;
+        internal long N, MaxAt, HoursOver, DaysOver;
         internal double Sum, Min = double.MaxValue, Max = double.MinValue;
         /// <summary>The worst figure judged against the threshold over the hours and the days that were added (the highest for Over, the lowest for Under); NaN when none was.</summary>
         internal double Judged = double.NaN;
@@ -442,7 +441,7 @@ namespace ExchangeLogReport
                     double figure = def.Figure(n, sum, min, max), ratio = def.Ratio(figure);
                     acc.Judge(def, figure, hour);
                     gJudged = true;
-                    if (ratio > 1) acc.HoursOver++; else if (ratio >= CounterCatalogue.NearFraction) acc.HoursNear++;
+                    if (ratio > 1) acc.HoursOver++;
                     if (gCounter == 0 || ratio > gRatio) { gRatio = ratio; gCounter = id; gValue = figure; }
                     gCounters.Add(new[] { (double)id, n > 0 ? sum / n : 0, max });
                 }

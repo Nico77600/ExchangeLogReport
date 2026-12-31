@@ -98,7 +98,6 @@ BeforeAll {
 
     function Remove-Ansi([string]$Text) { [regex]::Replace($Text, '\x1b\[[0-9;]*m', '') }
     function Get-Normalised([string]$Text) { ($Text -replace "`r`n", "`n").TrimEnd("`n") }
-    function Get-Blocks([string]$Role) { Get-ExlCounterSetBlock -Role $Role }
 
     # The counters of a role as the list says them: the object, the counter and the kind of instance.
     function Get-ListedCounters([string]$Role) {

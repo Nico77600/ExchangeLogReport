@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report and portal: summary and coverage
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  What the report says and what its data covers. The summary is one sentence per view (what was read, Mail flow, Client access, Usage, Health, and
 //  Servers to decommission when servers are listed), written in words from the answers of the views: what needs attention, each fact a link to the place

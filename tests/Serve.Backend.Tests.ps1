@@ -488,7 +488,7 @@ Describe 'Serve actual HttpListener endpoints' {
         $m = $r.Content | ConvertFrom-Json
         $m.schemaVersion | Should -Be 15
         $m.supportedSchemaVersion | Should -Be 15
-        $m.version | Should -BeExactly '3.3.1'
+        $m.version | Should -BeExactly '3.3.2'
         $m.readOnly | Should -BeTrue
         $m.mode | Should -BeExactly 'Serve'
         $r.Headers['Cache-Control'] | Should -Contain 'no-store'
@@ -832,7 +832,7 @@ SELECT @t,printf('EX%05d',i),'Synthetic','alpha@invalid','OK',printf('limit-%d',
             ($full -join "`n") | Should -BeExactly ($empty -join "`n")
             # A page is discovered hour by hour from the end in the covering bucket index, then only its candidates are aggregated through their primary keys.
             ($full -join "`n") | Should -Match '\[discover hour\] SEARCH h USING COVERING INDEX ix_smtp_client_hour \(hour_ms=\?\)'
-            ($full -join "`n") | Should -Match '\[discover unknown\] SEARCH e USING INDEX ix_smtp_unknown_peer'
+            ($full -join "`n") | Should -Match '\[discover unknown\] SEARCH e USING COVERING INDEX ix_smtp_unknown_peer'
             ($full -join "`n") | Should -Match '\[aggregate hours\] SEARCH h USING PRIMARY KEY \(client_id=\? AND hour_ms>\? AND hour_ms<\?\)'
             ($full -join "`n") | Should -Match '\[aggregate edges\] (MULTI-INDEX OR \| INDEX 1 \| )?SEARCH e USING INDEX ix_smtp_client \(client_id=\? AND time_ms>\? AND time_ms<\?\)'
             ($full -join "`n") | Should -Not -Match 'ix_smtp_latest'

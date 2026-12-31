@@ -3,7 +3,6 @@
 <#
     Exchange Log Report - unresolved security identifiers of token requests, evidence of the ActiveSync and EWS back ends (Pester 5 or later).
     Author  : Nicolas Fabert
-    Version : 3.1.0
 
     Run:  Invoke-Pester -Path .\tests\Identity.Sid.Tests.ps1 -Output Detailed
 

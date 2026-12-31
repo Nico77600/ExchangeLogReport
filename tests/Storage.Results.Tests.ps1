@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0.0' }
 
-# The stored result of a message (lot P05, step c) in the storage tool: the copy-only migration of a schema-13 database computes the family, the code,
+# The stored result of a message in the storage tool: the copy-only migration of a schema-13 database computes the family, the code,
 # the sendings and the marks of every message from its events, and the verification of the copy recomputes them and refuses a stored result that
 # differs. Runs in its own PowerShell process (the storage tool compiles the engine together with the storage sources).
 BeforeAll {

@@ -870,7 +870,7 @@ Describe 'Catalogue of sources' {
         # no folder of the logs: the files of the counters are read by their own stage, never planned with the logs
         @(Get-ExlSources $settings.Servers[0] $settings | Where-Object { $_.Kind -like '*Counter*' }).Count | Should -Be 0
         $err = { Import-ExlConfiguration -Path (New-TestConfig 'counters-bad' -Sources "PerformanceCounters = 'yes'") -Root $script:Root } | Should -Throw -PassThru
-        $err | Out-String | Should -Match 'Sources.PerformanceCounters must be \$true or \$false'
+        $err.Exception.Message | Should -Match 'Sources.PerformanceCounters must be \$true or \$false'
     }
 
     It 'places the logs on the function of the server that reads them' {

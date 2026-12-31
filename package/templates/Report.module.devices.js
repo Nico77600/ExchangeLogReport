@@ -59,7 +59,6 @@
     return e;
   };
   const colourOf = letter => { const i = letter && letter.length === 1 ? letter.charCodeAt(0) - 65 : 99; return `dx-c${i >= 0 && i < 4 ? i + 1 : 0}`; };
-  const lowerText = s => String(s == null ? "" : s).toLowerCase();
   const dayOf = wall => Math.floor(wall / DAY);
   const dateText = wall => api.stamp(dayOf(wall) * DAY).slice(0, 10);
   const clockText = wall => api.stamp(wall).slice(11, 16);
@@ -202,7 +201,7 @@
       } else anchor.remove();
     }
     const timelineCell = columnIndex("users", "Device timeline");
-    const finish = timeline => { state.timeline = timeline; drawTimeline(timelineBox, timeline, cards, letters, state, changed, user); decorateSessions(body, state, cards); };
+    const finish = timeline => { state.timeline = timeline; drawTimeline(timelineBox, timeline, cards, letters, state, user); decorateSessions(body, state, cards); };
     if (!api.served) {
       const timeline = timelineCell >= 0 ? staticTimeline(row[timelineCell]) : null;
       if (timeline) finish(timeline); else decorateSessions(body, state, cards);
@@ -214,7 +213,7 @@
   }
 
   // ---- The timeline: one line per device ---------------------------------------------------------------
-  function drawTimeline(box, timeline, cards, byId, state, changed, user) {
+  function drawTimeline(box, timeline, cards, byId, state, user) {
     if (!timeline || !timeline.lines.length) return;
     const lines = timeline.lines.filter(l => byId.has(l.id)).sort((a, b) => cards.indexOf(byId.get(a.id)) - cards.indexOf(byId.get(b.id)));
     const unknown = timeline.lines.filter(l => !byId.has(l.id));
@@ -247,7 +246,6 @@
     const canvas = svg("svg", { class: "dx-lanes", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Sessions of ${user} per device, from ${api.stamp(lo).slice(0, 16)} to ${api.stamp(hi).slice(0, 16)}` });
     box.append(canvas);
     const tip = make("div", "dx-tip"); tip.hidden = true; box.append(tip);
-    const clickable = state.clickable = new Map();
 
     function render() {
       const length = levels[level][1], w0 = level === 0 ? lo : start, w1 = level === 0 ? hi : Math.min(hi, w0 + length);

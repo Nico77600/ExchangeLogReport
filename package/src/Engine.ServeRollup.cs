@@ -25,14 +25,6 @@ namespace ExchangeLogReport
  events_count INTEGER NOT NULL, smtp_count INTEGER NOT NULL, UNIQUE(kind,identity))";
         /// <summary>Schema 11: dictionary of the repeated text values of message_rollup (status, direction, servers, events). Codes are never reused.</summary>
         internal const string ServeRollupValueTableSql = "CREATE TABLE message_rollup_value(id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE)";
-        /// <summary>The schema 8 to 10 shape (text columns), only used to move an older database forward.</summary>
-        internal const string ServeRollupTableSql10 = @"CREATE TABLE message_rollup(
- id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, identity TEXT COLLATE BINARY NOT NULL,
- msg_hash INTEGER, first_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL,
- member_first_ms INTEGER NOT NULL, member_last_ms INTEGER NOT NULL, status TEXT NOT NULL,
- sender TEXT, recipients TEXT NOT NULL, recipient_count INTEGER NOT NULL, delivered INTEGER NOT NULL,
- failed INTEGER NOT NULL, subject TEXT, size_kb INTEGER, direction TEXT, servers TEXT, events TEXT,
- events_count INTEGER NOT NULL, smtp_count INTEGER NOT NULL, UNIQUE(kind,identity))";
         internal const string ServeRollupDirtyTableSql = @"CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINARY NOT NULL,msg_hash INTEGER,
  PRIMARY KEY(kind,identity)) WITHOUT ROWID";
         internal static readonly string[][] ServeRollupIndexes = {
@@ -1186,13 +1178,12 @@ UPDATE source_file SET fields_id=(SELECT d.id FROM source_fields d WHERE d.text=
             readonly HeldRollupRows _held;
 
             // The hours of the written rows go to the store's memory (Store.StatHours), not to mail_stat_dirty: only for a collection that counts them in this transaction.
-            readonly bool _memoryStats;
             readonly bool _noteStats;
             Prepared _statOld;
 
             public RollupReconciler(Store store, SqliteTransaction tx, ResultState state = null, HeldRollupRows held = null, bool memoryStats = false)
             {
-                _store = store; _tx = tx; _held = held; _memoryStats = memoryStats;
+                _store = store; _tx = tx; _held = held;
                 _rules = store.MailFlowRulesIn(tx);
                 using (var c = store.Command("SELECT id,text FROM message_rollup_value;", tx))
                 using (var r = c.ExecuteReader()) while (r.Read()) _codes[r.GetString(1)] = r.GetInt64(0);

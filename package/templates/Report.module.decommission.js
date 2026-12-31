@@ -36,7 +36,6 @@
   const day = s => (s == null ? "" : api.stamp(s).slice(0, 10));
   const minute = s => (s == null ? "" : api.stamp(s).slice(0, 16));
   const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
-  const TABLES = { users: "client", sessions: "client", smtpclients: "mail", messages: "mail" };
   const has = name => !!(api.meta.datasets && api.meta.datasets[name]);
   const quoted = s => /[\s"]/.test(s) ? `"${String(s).replace(/"/g, "")}"` : String(s);
 

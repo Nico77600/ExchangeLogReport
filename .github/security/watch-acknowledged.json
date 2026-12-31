@@ -6,7 +6,7 @@
       "id": "CVE-2026-119586",
       "component": "SQLite tools (sqlite3.exe)",
       "decision": "not-affected",
-      "reason": "The vulnerable code is the .recover command of the sqlite3 command-line shell. The package runs sqlite3.exe only from Database-Storage (Storage.Audit.cs): -safe -readonly -batch -json with one fixed SELECT, no .recover or any other dot-command, and only its JSON output is read. The operator supplies a database path and a tool path that must hash to the pinned executable. 3.54.1 is the latest release and has no fix.",
+      "reason": "The vulnerable code is the .recover command of the sqlite3 command-line shell. The package runs sqlite3.exe only from Database-Storage (Storage.Audit.cs): -safe -readonly -batch -json with one fixed SELECT, no .recover or any other dot-command, and only its JSON output is read. The operator supplies a database path and a tool path that must hash to the pinned executable. The package ships 3.55.0, whose .recover output starts with the .safe command.",
       "date": "2026-11-18",
       "reviewAfter": "2027-02-16"
     },
@@ -14,7 +14,7 @@
       "id": "CVE-2026-119586",
       "component": "SQLite library (e_sqlite3)",
       "decision": "not-affected",
-      "reason": "The vulnerable code is the .recover command of the sqlite3 command-line shell, which is not part of the e_sqlite3 library that the collector loads. 3.54.1 is the latest SQLite release and has no fix.",
+      "reason": "The vulnerable code is the .recover command of the sqlite3 command-line shell, which is not part of the e_sqlite3 library that the collector loads.",
       "date": "2026-11-18",
       "reviewAfter": "2027-02-16"
     },

@@ -1,8 +1,8 @@
 #Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0.0' }
 <#
-    The files of the setup console as the package carries them: registered once in every list that the package keeps, exact bytes in Git, and inert
-    until the lot of each one fills it (no function, no assembly, no process).
+    The files of the setup console as the package carries them: registered once in every list that the package keeps, exact bytes in Git, and nothing
+    runs when they are loaded.
 #>
 
 BeforeAll {

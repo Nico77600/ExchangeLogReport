@@ -360,10 +360,8 @@ namespace ExchangeLogReport
         /// <summary>
         /// Steps the statement of a command on the connection's own handle (SQLitePCL) and gives each row as a column accessor: the values of the light
         /// statements of a scan, without the per-value cost of the data reader (INTEGER long, FLOAT double, TEXT string, BLOB byte[], NULL null, as
-        /// the data reader gives them). The deadline interrupts it like any statement of the connection.
+        /// the data reader gives them). It stops stepping when row returns false; the deadline interrupts it like any statement of the connection.
         /// </summary>
-        void RawRows(SqliteCommand c, Action<Func<int, object>> row) { RawRows(c, value => { row(value); return true; }); }
-        /// <summary>RawRows that stops stepping the statement when row returns false.</summary>
         void RawRows(SqliteCommand c, Func<Func<int, object>, bool> row)
         {
             var statement = Prepared(c);

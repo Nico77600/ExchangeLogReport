@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, mail statistics
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The mail statistics of a selection (a period, servers, a direction), computed from the derived tables when their queues are empty and from the
 //  rows otherwise, with the same statements: the report (ReportBuilder.ContributeMailStatistics, declared in Engine.Report.cs) and the portal
@@ -180,7 +179,6 @@ namespace ExchangeLogReport
         {
             public Func<string, SqliteCommand> Command;
             public MailStatQuery Q;
-            public HashSet<string> Servers;
             public string Where(string column, List<object> p)
             {
                 if (Q.Servers.Length == 0) return "";
@@ -337,7 +335,7 @@ namespace ExchangeLogReport
             averageKb = sized > 0 ? (double?)bytes / 1024.0 / sized : null;
 
             // The SMTP side.
-            var smtp = SmtpFigures(ctx, q, from, to, sinceConnections, hourlyMessages);
+            var smtp = SmtpFigures(ctx, q, from, to, sinceConnections);
 
             long peakHour = 0, peak = 0;
             foreach (var kv in hourlyMessages) if (kv.Value > peak) { peak = kv.Value; peakHour = kv.Key; }
@@ -535,7 +533,6 @@ namespace ExchangeLogReport
             public SortedDictionary<long, long[]> Hours = new SortedDictionary<long, long[]>();   // hour: in, out, refused, deferred, connections (-1: not counted)
             public List<object> ConnectorObjects = new List<object>(), TlsObjects = new List<object>();
             public List<object[]> ConnectorCsv = new List<object[]>();
-            public List<long> HourKeys = new List<long>();
             public bool ConnectionsCounted;
         }
 
@@ -545,7 +542,7 @@ namespace ExchangeLogReport
             public long Transactions, Refused, Deferred, WithTls, SignedIn, Sessions = -1, Connections = -1;
         }
 
-        static SmtpData SmtpFigures(Ctx ctx, MailStatQuery q, long from, long to, long sinceConnections, SortedDictionary<long, long> hourlyMessages)
+        static SmtpData SmtpFigures(Ctx ctx, MailStatQuery q, long from, long to, long sinceConnections)
         {
             var data = new SmtpData();
             long a = Store.FloorHour(from), b = Store.CeilHour(to);
@@ -558,7 +555,6 @@ namespace ExchangeLogReport
                 return k;
             };
             var tls = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            var servers = new List<object>();
             if (ctx.Table("smtp_client_hour") && ctx.Table("smtp_client"))
             {
                 var p = new List<object> { "@a", a, "@b", b };
@@ -614,7 +610,6 @@ namespace ExchangeLogReport
                 foreach (var kv in data.Hours) if (kv.Key < firstHour) kv.Value[4] = -1;
             }
             else foreach (var kv in data.Hours) kv.Value[4] = -1;
-            data.HourKeys = data.Hours.Keys.ToList();
 
             // Sessions that carried mail: read from the transactions of a selection that is not too large.
             if (ctx.Table("smtp_transaction") && (q.TransactionRowsMax == 0 || data.Transactions <= q.TransactionRowsMax))
@@ -1049,7 +1044,7 @@ namespace ExchangeLogReport
             var sender = new Dictionary<string, Counter>(StringComparer.Ordinal); var recipient = new Dictionary<string, Counter>(StringComparer.Ordinal);
             var senderAddress = q.TopAddresses ? new Dictionary<string, Counter>(StringComparer.Ordinal) : null;
             var recipientAddress = q.TopAddresses ? new Dictionary<string, Counter>(StringComparer.Ordinal) : null;
-            long overflow = 0, overflowMessages = 0, noSender = 0, overflowRecipient = 0;
+            long overflowMessages = 0, noSender = 0, overflowRecipient = 0;
             Func<Dictionary<string, Counter>, string, long, bool, long, bool> note = (dictionary, domain, size, refused, add) =>
             {
                 Counter c;
@@ -1117,7 +1112,6 @@ namespace ExchangeLogReport
                 if (!counted) { sender.Clear(); recipient.Clear(); noSender = 0; overflowMessages = 0; overflowRecipient = 0; }
             }
             if (!counted) scan(from, to);
-            overflow = Math.Max(0, overflowMessages);
             Func<Dictionary<string, Counter>, string, long, List<object>> list = (dictionary, side, total) =>
             {
                 var items = new List<object>();
@@ -1157,9 +1151,6 @@ namespace ExchangeLogReport
             }
             return Tuple.Create(shape, addresses);
         }
-
-        /// <summary>A domain in its ASCII (punycode) form, so that the two spellings of an international domain count as one.</summary>
-        static string Normalise(string domain) { return MailDomains.Normalise(domain); }
 
         /// <summary>The addresses of the JSON array that message_rollup keeps in recipients (a text that is not an array gives none).</summary>
         internal static IEnumerable<string> RecipientList(string json) { return MailDomains.RecipientList(json); }

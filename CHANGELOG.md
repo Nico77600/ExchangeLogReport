@@ -3,6 +3,24 @@
 All notable changes are listed here. Versions follow MAJOR.MINOR.PATCH (see the developer guide, Annex C).
 Author: Nicolas Fabert.
 
+## [3.3.2] — 2026-12-31
+
+### Fixed
+
+- **What Discover records is used.** The names of transport rules and connectors, and *Sent to Edge*, now appear. The next collection reads the last snapshots of `-Mode Discover`; run it again if they are old.
+- **Report on one server.** The command ends with exit code 0.
+- **Protocol statistics.** The cards no longer say that performance counters are missing when they are collected.
+- **Performance counters.** The queue lengths they add follow `Storage.QueueRetentionDays` and `Storage.QueueDetailRetentionDays`.
+
+### Changed
+
+- PowerShell 7.7.1 (.NET 11.0.1) and SQLite 3.55.0.
+- The tool has a [website](https://nico77600.github.io/ExchangeLogReport/) with tutorials.
+
+### Upgrade from 3.3.1
+
+Stop the Portal and wait for any running collection to finish, replace the package folder, and keep `config` and `data`. The database is unchanged.
+
 ## [3.3.1] — 2026-12-08
 
 Minor fixes, no functional change.

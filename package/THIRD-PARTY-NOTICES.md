@@ -8,22 +8,22 @@ The folder `lib\sqlite` contains unmodified binaries from nuget.org. Each file i
 
 | Component | Version | Upstream source | File in the package (file in the NuGet package) | SHA-256 of the file | License |
 |---|---|---|---|---|---|
-| Microsoft.Data.Sqlite.Core (Microsoft) | 11.0.0 | https://www.nuget.org/api/v2/package/Microsoft.Data.Sqlite.Core/11.0.0 | `Microsoft.Data.Sqlite.dll` (`lib/net10.0/Microsoft.Data.Sqlite.dll`) | `18088975944ebf82225e4584991736be68c2b941ec19a748d7dd65df89872a3b` | MIT: https://github.com/dotnet/efcore/blob/main/LICENSE.txt |
+| Microsoft.Data.Sqlite.Core (Microsoft) | 11.0.1 | https://www.nuget.org/api/v2/package/Microsoft.Data.Sqlite.Core/11.0.1 | `Microsoft.Data.Sqlite.dll` (`lib/net10.0/Microsoft.Data.Sqlite.dll`) | `18cd89acaf99e13a66cc73423ce3cf941769f6e71360f761ce2b8ef552b47c6d` | MIT: https://github.com/dotnet/efcore/blob/main/LICENSE.txt |
 | SQLitePCLRaw.core (Eric Sink) | 3.0.5 | https://www.nuget.org/api/v2/package/SQLitePCLRaw.core/3.0.5 | `SQLitePCLRaw.core.dll` (`lib/netstandard2.0/SQLitePCLRaw.core.dll`) | `4eb1f407f1a8ef795853c95af73edfb9aa7777e8c11aafe04612691337ccea08` | Apache-2.0: https://github.com/ericsink/SQLitePCL.raw/blob/master/LICENSE.TXT |
 | SQLitePCLRaw.provider.e_sqlite3 (Eric Sink) | 3.0.5 | https://www.nuget.org/api/v2/package/SQLitePCLRaw.provider.e_sqlite3/3.0.5 | `SQLitePCLRaw.provider.e_sqlite3.dll` (`lib/netstandard2.0/SQLitePCLRaw.provider.e_sqlite3.dll`) | `7cd7ef412249b59dd8a8483ddd5e1c33c5c5cf91e9a3937d986e8387be20415b` | Apache-2.0 |
 | SQLitePCLRaw.config.e_sqlite3 (Eric Sink) | 3.0.5 | https://www.nuget.org/api/v2/package/SQLitePCLRaw.config.e_sqlite3/3.0.5 | `SQLitePCLRaw.batteries_v2.dll` (`lib/netstandard2.0/SQLitePCLRaw.batteries_v2.dll`) | `1ee3c6ff4d39171690d6ff6f84b4d876ed038ca28e39bb6e74995f52d2aacf8b` | Apache-2.0 |
-| SQLite (the SQLite project; packaging copyright SourceGear), SQLite 3.54.1 | 3.54.1 | https://www.nuget.org/api/v2/package/SQLite/3.54.1 | `runtimes\win-x64\e_sqlite3.dll` (`runtimes/win-x64/native/e_sqlite3.dll`) | `922ab7ff7e47ef2694ca5f62adbefcc44c637bf5d082488c286816ed5d06363f` | Apache-2.0 (packaging); SQLite itself is in the public domain: https://sqlite.org/copyright.html |
-| SQLite (the SQLite project; packaging copyright SourceGear), SQLite 3.54.1 | 3.54.1 | the same package | `runtimes\win-arm64\e_sqlite3.dll` (`runtimes/win-arm64/native/e_sqlite3.dll`) | `549b40e3b7cb088ae09a27ede1db9bfba465ca1ebb12573e0c7326de63ae47d3` | the same |
+| SQLite (the SQLite project; packaging copyright SourceGear), SQLite 3.55.0 | 3.55.0 | https://www.nuget.org/api/v2/package/SQLite/3.55.0 | `runtimes\win-x64\e_sqlite3.dll` (`runtimes/win-x64/native/e_sqlite3.dll`) | `5b003f2bda18edbf84cec3c0a8deb2a1b3b7bd1a045937c77f6e698c8b705bb4` | Apache-2.0 (packaging); SQLite itself is in the public domain: https://sqlite.org/copyright.html |
+| SQLite (the SQLite project; packaging copyright SourceGear), SQLite 3.55.0 | 3.55.0 | the same package | `runtimes\win-arm64\e_sqlite3.dll` (`runtimes/win-arm64/native/e_sqlite3.dll`) | `18d9d96c426b9c4a02636fe3b60798ba8cbed8e39e907aa63eec3d55be311907` | the same |
 
 SHA-256 of the NuGet packages themselves (the `.nupkg` downloaded from the URL above):
 
 | Package | SHA-256 of the `.nupkg` |
 |---|---|
-| Microsoft.Data.Sqlite.Core 11.0.0 | `4ce7240fcbb5dbeac2c2784aa39bf1dee334f89d684ec5d37de7aef3544b3dbe` |
+| Microsoft.Data.Sqlite.Core 11.0.1 | `4bfef7526e9dfbd6edca7a762e11de850127aebfee3ba39465694885328767c2` |
 | SQLitePCLRaw.core 3.0.5 | `7476b4b8e067d88c4cb598a31893b511037b88e05c28d524f4b4433fe9f69048` |
 | SQLitePCLRaw.provider.e_sqlite3 3.0.5 | `10c6d3daac432bb382dda06c35e5f7ffcce3618792141bd91656527f06ef5b25` |
 | SQLitePCLRaw.config.e_sqlite3 3.0.5 | `1c3908111a4a14e898839836bea9c4da390edc669b297c404de92422abee3ab1` |
-| SQLite 3.54.1 | `a08ea100e02c7bc6a502905f0dc7630a6af8ce68df5c96d92032e9efb0ec5244` |
+| SQLite 3.55.0 | `9642674f2a192e383ece726c47a3c104ab926b8034864c300ecdd2ccb201279d` |
 
 ## PowerShell and the .NET runtime (`powershell`)
 
@@ -35,14 +35,14 @@ The folder `powershell` of a release package holds the portable PowerShell archi
 
 | Component | Version | Upstream source | File | SHA-256 | License |
 |---|---|---|---|---|---|
-| PowerShell (Microsoft) | 7.7.0 | https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip | the archive, extracted to `powershell\` (one file edited, see above) | `7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f` (the SHA-256 printed in the release notes of v7.7.0) | MIT: https://github.com/PowerShell/PowerShell/blob/master/LICENSE.txt |
-| .NET runtime (Microsoft), inside the PowerShell archive | 11.0.0 | the same archive | the runtime files of `powershell\` (`System.Private.CoreLib.dll` and the others) | the same archive | MIT: https://github.com/dotnet/runtime/blob/main/LICENSE.TXT |
+| PowerShell (Microsoft) | 7.7.1 | https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip | the archive, extracted to `powershell\` (one file edited, see above) | `8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48` (the SHA-256 printed in the release notes of v7.7.1) | MIT: https://github.com/PowerShell/PowerShell/blob/master/LICENSE.txt |
+| .NET runtime (Microsoft), inside the PowerShell archive | 11.0.1 | the same archive | the runtime files of `powershell\` (`System.Private.CoreLib.dll` and the others) | the same archive | MIT: https://github.com/dotnet/runtime/blob/main/LICENSE.TXT |
 
 ## SQLite command-line tool (`sqlite-tools`)
 
 | Component | Version | Upstream source | File | SHA-256 |
 |---|---|---|---|---|
-| SQLite command-line shell (Windows x64) | 3.54.1 | https://www.sqlite.org/2026/sqlite-tools-win-x64-3540100.zip | the archive | `fb20997ade5583a5fbf1e36db7bc3c82c9416b3f314f16961e1572aa4e49487d` (SHA3-256 published by sqlite.org: `e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987`) |
-| | | | `sqlite3.exe`, the only file taken from it | `3627c4ce2632949ee6d795c92e0a33f68fb30235f0a55a7719f0636414d8e1d3` |
+| SQLite command-line shell (Windows x64) | 3.55.0 | https://www.sqlite.org/2026/sqlite-tools-win-x64-3550000.zip | the archive | `dc37d68b0009281e489531dbd76b078161e5d002a08056ec4f79e6e31542ebfe` (SHA3-256 published by sqlite.org: `44f171f4e6a60b71f07863c30047862cf0a0d0dc980e9db2c11bb14ed447d890`) |
+| | | | `sqlite3.exe`, the only file taken from it | `12fcfacba589ec810d824688074c7b5065e0f117378fc5a50a3816a9dc158b18` |
 
 SQLite is in the public domain: https://sqlite.org/copyright.html. The tool is used for the read-only measure of `Database-Storage.cmd`; see `sqlite-tools\NOTICE.txt`.

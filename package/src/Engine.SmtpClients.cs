@@ -130,7 +130,7 @@ namespace ExchangeLogReport
 
         // ---------------------------------------------------------------- verification
 
-        static long Count(Func<string, SqliteCommand> command, string sql, string failure)
+        static long Count(Func<string, SqliteCommand> command, string sql)
         {
             using (var c = command(sql)) return Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
@@ -144,21 +144,21 @@ namespace ExchangeLogReport
         {
             Action step = () => { if (tick != null) tick(); };
             var result = new SmtpClientVerification();
-            if (Count(command, "SELECT COUNT(*) FROM smtp_client_pending;", null) != 0 || Count(command, "SELECT COUNT(*) FROM smtp_client_dirty;", null) != 0)
+            if (Count(command, "SELECT COUNT(*) FROM smtp_client_pending;") != 0 || Count(command, "SELECT COUNT(*) FROM smtp_client_dirty;") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: unreconciled SMTP client work is queued.");
-            if (Count(command, "SELECT COUNT(*) FROM smtp_transaction WHERE client_id IS NULL AND exl_remote_host(remote_ep) IS NOT NULL;", null) != 0)
+            if (Count(command, "SELECT COUNT(*) FROM smtp_transaction WHERE client_id IS NULL AND exl_remote_host(remote_ep) IS NOT NULL;") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: a transaction with an observed endpoint has no client.");
             step();
-            if (Count(command, "SELECT COUNT(*) FROM smtp_transaction e WHERE e.client_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM smtp_client c WHERE c.id=e.client_id);", null) != 0)
+            if (Count(command, "SELECT COUNT(*) FROM smtp_transaction e WHERE e.client_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM smtp_client c WHERE c.id=e.client_id);") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: a transaction points at a missing client.");
             step();
             if (Count(command, "SELECT COUNT(*) FROM smtp_transaction e JOIN smtp_client c ON c.id=e.client_id WHERE NOT (c.remote_host IS exl_remote_host(e.remote_ep) AND c.helo IS e.helo AND c.server=e.server COLLATE NOCASE " +
-                "AND c.direction IS e.direction AND c.role IS e.role AND c.connector IS e.connector AND c.account IS (" + TxAccount + "));", null) != 0)
+                "AND c.direction IS e.direction AND c.role IS e.role AND c.connector IS e.connector AND c.account IS (" + TxAccount + "));") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: a transaction belongs to a client that is not its own key.");
             step();
-            if (Count(command, "SELECT COUNT(*) FROM (SELECT 1 FROM smtp_client GROUP BY remote_host,helo,server COLLATE NOCASE,direction,role,connector,account HAVING COUNT(*)>1);", null) != 0)
+            if (Count(command, "SELECT COUNT(*) FROM (SELECT 1 FROM smtp_client GROUP BY remote_host,helo,server COLLATE NOCASE,direction,role,connector,account HAVING COUNT(*)>1);") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: duplicate client.");
-            if (Count(command, "SELECT COUNT(*) FROM smtp_client c WHERE NOT EXISTS(SELECT 1 FROM smtp_transaction e INDEXED BY ix_smtp_client WHERE e.client_id=c.id);", null) != 0)
+            if (Count(command, "SELECT COUNT(*) FROM smtp_client c WHERE NOT EXISTS(SELECT 1 FROM smtp_transaction e INDEXED BY ix_smtp_client WHERE e.client_id=c.id);") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: client without transaction.");
             step();
             // -1 never equals a stored code: a value missing from the dictionary shows up as a difference instead of silently dropping the group.
@@ -166,15 +166,15 @@ namespace ExchangeLogReport
                 "COALESCE(o.id,CASE WHEN e.auth_source IS NULL THEN 0 ELSE -1 END) so,COUNT(*) n,SUM(COALESCE(e.rcpt_count,0)) rc,MIN(e.id) mi,MIN(e.time_ms) fm,MAX(e.time_ms) lm " +
                 "FROM smtp_transaction e LEFT JOIN smtp_client_value s ON s.text=e.status LEFT JOIN smtp_client_value t ON t.text=e.tls LEFT JOIN smtp_client_value m ON m.text=" + TxMechanism +
                 " LEFT JOIN smtp_client_value r ON r.text=" + TxResult + " LEFT JOIN smtp_client_value a ON a.text=" + TxAttempt + " LEFT JOIN smtp_client_value o ON o.text=e.auth_source WHERE e.client_id IS NOT NULL GROUP BY 1,2,3,4,5,6,7,8";
-            if (Count(command, "SELECT COUNT(*) FROM (SELECT * FROM (" + recompute + ") EXCEPT SELECT * FROM smtp_client_hour);", null) != 0)
+            if (Count(command, "SELECT COUNT(*) FROM (SELECT * FROM (" + recompute + ") EXCEPT SELECT * FROM smtp_client_hour);") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: smtp_client_hour misses or differs from the transactions.");
             step();
-            if (Count(command, "SELECT COUNT(*) FROM (SELECT * FROM smtp_client_hour EXCEPT SELECT * FROM (" + recompute + "));", null) != 0)
+            if (Count(command, "SELECT COUNT(*) FROM (SELECT * FROM smtp_client_hour EXCEPT SELECT * FROM (" + recompute + "));") != 0)
                 throw new InvalidDataException("InvalidSmtpClients: smtp_client_hour holds a bucket the transactions do not justify.");
             step();
-            result.Clients = Count(command, "SELECT COUNT(*) FROM smtp_client;", null);
-            result.HourRows = Count(command, "SELECT COUNT(*) FROM smtp_client_hour;", null);
-            result.Values = Count(command, "SELECT COUNT(*) FROM smtp_client_value;", null);
+            result.Clients = Count(command, "SELECT COUNT(*) FROM smtp_client;");
+            result.HourRows = Count(command, "SELECT COUNT(*) FROM smtp_client_hour;");
+            result.Values = Count(command, "SELECT COUNT(*) FROM smtp_client_value;");
             result.Verified = true;
             return result;
         }
@@ -221,7 +221,7 @@ namespace ExchangeLogReport
         readonly Dictionary<long, Fresh> _fresh = new Dictionary<long, Fresh>();
         readonly HashSet<long> _orphanCandidates = new HashSet<long>();
         SqliteCommand _boundary, _find, _addClient, _addValue, _upsert, _read, _delete, _insert, _orphan, _pending, _lookup, _setClient, _clearPending, _markDirty, _pageDirty, _clearDirty, _pageDelete;
-        public long ClientsCreated, Upserts, Recomputed, Rekeyed, OrphansDeleted;
+        public long Recomputed, Rekeyed, OrphansDeleted;
         // Memory stays bounded whatever the size of the batch: the key cache is a small recency cache (consecutive transactions mostly belong to the same
         // clients), and the work held for the batch is written (in the batch transaction, exactly) as soon as it reaches this many entries.
         const int ClientCacheLimit = 16384, AutoFlushLimit = 16384, RecomputeWindow = 8192;
@@ -356,7 +356,7 @@ namespace ExchangeLogReport
                 var q = _addClient.Parameters;
                 q["@h"].Value = host; q["@helo"].Value = helo ?? DBNull.Value; q["@s"].Value = server; q["@d"].Value = direction; q["@r"].Value = role ?? DBNull.Value;
                 q["@c"].Value = connector ?? DBNull.Value; q["@a"].Value = account ?? DBNull.Value;
-                found = _addClient.ExecuteScalar(); ClientsCreated++;
+                found = _addClient.ExecuteScalar();
                 // The caller may not insert the row that asked for it (INSERT OR IGNORE): a client nobody uses is removed by Flush.
                 _orphanCandidates.Add(Convert.ToInt64(found, CultureInfo.InvariantCulture));
             }
@@ -442,7 +442,7 @@ namespace ExchangeLogReport
                 if (_dirty.Contains((k.Item1, k.Item2))) continue;   // recomputed from the rows below (they already include this batch)
                 p[0].Value = k.Item1; p[1].Value = k.Item2; p[2].Value = k.Item3; p[3].Value = k.Item4; p[4].Value = k.Item5; p[5].Value = k.Item6; p[6].Value = k.Item7; p[7].Value = k.Item8;
                 p[8].Value = kv.Value.N; p[9].Value = kv.Value.Rcpts; p[10].Value = kv.Value.MinId; p[11].Value = kv.Value.MinMs; p[12].Value = kv.Value.MaxMs;
-                _upsert.ExecuteNonQuery(); Upserts++;
+                _upsert.ExecuteNonQuery();
             }
             _deltas.Clear();
             foreach (var b in _dirty) { Recompute(b.Item1, b.Item2); _orphanCandidates.Add(b.Item1); }

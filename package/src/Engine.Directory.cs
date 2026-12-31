@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, directory objects known from the Discover snapshots
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  Transport rules, Send connectors and Edge Transport servers as the Discover mode recorded them, so that a result can name the rule or the
 //  connector behind it. -Mode Discover never opens the database: it writes a dated snapshot file (config\discovery\ExchangeLogReport.directory.
@@ -408,27 +407,18 @@ namespace ExchangeLogReport
         }
 
         /// <summary>What the logs showed that the snapshots do not know at all (an object that a snapshot once listed is known, current or not); nothing while no snapshot was imported.</summary>
-        internal IReadOnlyCollection<string> UnknownSeen { get { return UnknownOf(true, true); } }
+        internal IReadOnlyCollection<string> UnknownSeen { get { return UnknownObjects(); } }
 
-        internal string[] UnknownConnectors { get { return UnknownOf(true, false).ToArray(); } }
-
-        internal string[] UnknownRules { get { return UnknownOf(false, true).ToArray(); } }
-
-        List<string> UnknownOf(bool connectors, bool rules)
+        List<string> UnknownObjects()
         {
             var list = new List<string>();
             if (LastSnapshotMs <= 0) return list;
             lock (_gate)
             {
-                if (connectors)
-                    foreach (string name in _seenConnectors)
-                    {
-                        DirectoryConnector c;
-                        if (!_connectorsByGuid.TryGetValue(NormalGuid(name), out c) && !_connectorsByName.TryGetValue(name, out c)) list.Add(name);
-                    }
-                if (rules)
-                    foreach (string id in _seenRules)
-                        if (!_rules.ContainsKey(id)) list.Add(id);
+                foreach (string name in _seenConnectors)
+                    if (!_connectorsByGuid.ContainsKey(NormalGuid(name)) && !_connectorsByName.ContainsKey(name)) list.Add(name);
+                foreach (string id in _seenRules)
+                    if (!_rules.ContainsKey(id)) list.Add(id);
             }
             list.Sort(StringComparer.Ordinal);
             return list;

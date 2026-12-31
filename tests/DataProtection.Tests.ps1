@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0.0' }
 <#
-    Database protection (lot P13): the rule for the data, logs and reports folders (detection by security identifier, the notice, the correction, the
+    Database protection: the rule for the data, logs and reports folders (detection by security identifier, the notice, the correction, the
     saved descriptor, the shares, the folders the tool never changes, the new installation), the browser of an elevated portal, the configuration keys,
     the temporary and work files, and the note on reports that outlive the database. Everything runs on folders of TestDrive: the account that runs the
     tests is not an administrator, so the correction is exercised with -Elevated $true and this account listed in Security.DataFolderAccounts (it keeps
