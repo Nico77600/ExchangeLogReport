@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 2c: schema 15
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  Schema 15 adds, in one step after schema 14, the objects of the sizes, the performance counters, the client requests per hour, the profile of
 //  each server and the deferrals of a message. Every object is empty (the count of the deferrals is 0) when it is created:

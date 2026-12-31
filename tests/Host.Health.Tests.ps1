@@ -249,9 +249,6 @@ Describe 'Scheduled tasks of the configuration' {
     BeforeEach { Set-FrenchCulture }
     BeforeAll {
         $script:Settings = Import-ExlConfiguration -Path (New-HealthConfig 'tasks') -Root $script:Root
-        function Get-Record([string]$Name, [bool]$Found = $true, $Last = $null, $Result = [uint32]0) {
-            [pscustomobject]@{ Name = $Name; Found = $Found; Readable = $true; Enabled = $true; LastRunUtc = $Last; NextRunUtc = $null; LastResult = $Result; Account = 'SYSTEM'; IntervalSeconds = 3600 }
-        }
     }
 
     It 'checks the three documented tasks by default, the collection task is the one that is a warning when it is missing' {

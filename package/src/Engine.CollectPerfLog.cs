@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, collection of the Exchange daily performance logs
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The performance log (kind PerfLog, Sources.PerformanceLog, off by default) is a binary file of a Windows data collector set. This engine does not
 //  parse it and does not call the performance counter API: it starts relog.exe, the Windows tool, as a child process on ONE closed segment, with a
@@ -250,7 +249,7 @@ namespace ExchangeLogReport
     internal sealed class PerfCsvResult
     {
         /// <summary>Rows kept (one per sample time), values kept, values refused (out of range), unreadable cells or rows, blank cells.</summary>
-        public long Rows, Values, Refused, Noise, Blank;
+        public long Rows, Values, Refused, Noise;
         public long FirstMs, LastMs;
         /// <summary>The CSV stops before the end of the segment, or the reader gave up on a row: what was kept is true, the segment is incomplete.</summary>
         public bool Partial;
@@ -359,7 +358,7 @@ namespace ExchangeLogReport
                 {
                     if (metricAt[i] == 0) continue;
                     string cell = split.GetRaw(i);
-                    if (cell == null || cell.Trim().Length == 0) { result.Blank++; continue; }
+                    if (cell == null || cell.Trim().Length == 0) continue;
                     double value;
                     if (!double.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture, out value) || double.IsNaN(value) || double.IsInfinity(value)) { result.Noise++; continue; }
                     if (value < 0 || value > QueueMetrics.MaxCount) { result.Refused++; continue; }

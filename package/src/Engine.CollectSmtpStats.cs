@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, collection of SMTP connection statistics
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The observers of the SMTP protocol log and of message tracking (OnSmtpSessionEnd, OnSmtpTlsLine, OnTrackingRow, declared in
 //  Engine.Collector.cs) are implemented here: the sessions counted per hour, the negotiated cipher, the data that message tracking logs for

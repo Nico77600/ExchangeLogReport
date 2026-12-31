@@ -40,7 +40,7 @@ BeforeAll {
     $script:UsageUrl = [Uri]::new((New-StaticReport 'usage' $false).HtmlPath).AbsoluteUri
     $script:EdgeUrl = [Uri]::new((New-StaticReport 'edge' $true $true).HtmlPath).AbsoluteUri
 
-    # The template folder with two modules that draw a view each (health, decommission), as the modules of the later lots do.
+    # The template folder with two modules that draw a view each (health, decommission).
     $script:Templates = Join-Path $script:Work 'templates'
     Copy-Item -LiteralPath (Join-Path $script:Root 'templates') -Destination $script:Templates -Recurse
     $health = @'

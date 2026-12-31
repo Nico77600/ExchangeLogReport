@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0.0' }
 
-# The result of a message (lot P05, steps a and b): the result of each recipient and of the message, the precedence of the events, the honesty
+# The result of a message: the result of each recipient and of the message, the precedence of the events, the honesty
 # rules, the sentences, the sendings of one Message-ID, the report links, the system messages, the doubt marks, and the cells of the report.
 #
 # The fixtures are tests\fixtures\Results (documented rules, "source": "documented"): the engine reads the tracking logs of each one as the
@@ -155,7 +155,7 @@ Describe 'Message results: the fixtures' {
         $expected = Read-Json (Join-Path $script:FixtureRoot "Results\$Id\expected.json")
         $journeys = Read-Journeys (Join-Path $script:FixtureRoot "Results\$Id")
         $context = New-Context $expected.context $journeys
-        @($expected.messages).Count | Should -Be @($expected.messages).Count
+        $journeys.Count | Should -Be @($expected.messages).Count
         foreach ($m in @($expected.messages)) {
             $journeys.Contains([string]$m.messageId) | Should -BeTrue -Because "$($m.messageId) has events"
             [int]$m.rows | Should -Be 1
@@ -683,17 +683,11 @@ Describe 'Message results: the vocabulary and the words' {
         [int](Invoke-Model 'FamilyOfLegacyStatus' @('Something else')) | Should -Be 0
         [int]$legacy.Invoke($null, @('Something else')) | Should -Be 0
     }
-    It 'answers the call of the contract (journey, summary, rules, directory, end of the logs, expiry) like the call with a context' {
+    It 'says that a message waits in the queue, then that nothing followed once its expiry time has passed' {
         $lines = @(@{ t = 0; evt = 'RECEIVE'; rcpt = 'a@contoso.com' }, @{ t = 600; evt = 'DEFER'; rcpt = 'a@contoso.com'; status = '451 4.4.0 retry' })
         $j = New-Journey '<contract@x.example>' $lines
-        $end = [long]($script:Zero + 3600000)
-        $a = Invoke-Model 'Classify' @($j, $null, (New-Rules), $null, $end, [long]172800000)
-        $b = Invoke-Classify $j (New-SynthContext @('EXCH01') 3600)
-        [string]$a.Code | Should -BeExactly 'DelayedInQueue'
-        [string]$a.Code | Should -BeExactly ([string]$b.Code)
-        $a.Headline | Should -BeExactly $b.Headline
-        $old = [long]($script:Zero + 4 * 86400000)
-        [string](Invoke-Model 'Classify' @($j, $null, (New-Rules), $null, $old, [long]172800000)).Code | Should -BeExactly 'ReceivedNoLaterEvent'
+        [string](Invoke-Classify $j (New-SynthContext @('EXCH01') 3600)).Code | Should -BeExactly 'DelayedInQueue'
+        [string](Invoke-Classify $j (New-SynthContext @('EXCH01') (4 * 86400))).Code | Should -BeExactly 'ReceivedNoLaterEvent'
     }
     It 'gives every code its pill, and a pill for no code that speaks of the outside' {
         $expected = @{ DeliveredToMailbox = 'Delivered'; DuplicateIgnored = 'Delivered'; NextHop = 'Sent to next hop'; NextHopOutside = 'Sent to next hop'; NextHopExchangeOnline = 'Sent to next hop'

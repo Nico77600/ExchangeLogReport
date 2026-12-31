@@ -169,7 +169,7 @@ Describe 'Schema 14: a new database' {
         (Read-One $script:FreshPath "SELECT type FROM pragma_table_info('message_event') WHERE name='custom_data'") | Should -Be 'TEXT'
     }
 
-    It 'writes the metadata keys of the contract and none of the keys other lots own' {
+    It 'writes the metadata keys of the contract and none of the keys that other parts own' {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Read-One $script:FreshPath "SELECT value FROM metadata WHERE key='recipient_rules_version'" | Should -Be '2'
         Read-One $script:FreshPath "SELECT value FROM metadata WHERE key='schema14_recompute'" | Should -Be 'done'

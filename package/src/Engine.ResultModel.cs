@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, result of a message
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The result of a message and of each of its recipients, from the tracking events of its journey. The vocabulary (families, codes, marks) is in
 //  Engine.Vocabulary.cs; the words that describe a result are in Report.reasons.json (the page) and in Texts below (the engine: the CSV and the
@@ -189,14 +188,6 @@ namespace ExchangeLogReport
                 case "NOT COMPLETED (SMTP)": return ResultFamily.RefusedAtTheDoor;
                 default: return ResultFamily.None;
             }
-        }
-
-        /// <summary>The result of a message, with the nothing-known context (no proof of outside, no server collected, no Edge, no end of the logs).</summary>
-        internal static MessageResult Classify(ReportBuilder.Journey journey, ReportBuilder.JourneySummary summary, MailFlowRules rules, DirectoryLookup directory, long endOfLogsMs, long expiryMs)
-        {
-            var context = new ResultContext { Rules = rules, Directory = directory, EndOfLogsMs = endOfLogsMs };
-            if (expiryMs > 0) context.ExpiryMs = expiryMs;
-            return ClassifyJourney(journey, context);
         }
 
         // ------------------------------------------------------------------ the words
@@ -463,7 +454,7 @@ namespace ExchangeLogReport
 
         sealed class RState
         {
-            public string Address, MemberOf, Reason, RuleId, RuleAction, FolderName;
+            public string Address, MemberOf, Reason, RuleId, FolderName;
             public bool Alias, IsList, Contradictory;
             public ResultCode AliasCode, Terminal;
             public long TerminalT;
@@ -478,7 +469,6 @@ namespace ExchangeLogReport
             public long LastDeferT;
             public int Members;
             public string AliasTarget;
-            public int DeferCount;
         }
 
         // ------------------------------------------------------------------ the classification
@@ -641,7 +631,7 @@ namespace ExchangeLogReport
             result.Marks = marks;
 
             // the same identifier read as a Message-ID with a report of its own keeps both rows: linked here, never merged
-            result.Headline = _codesOnly ? "" : Headline(latest, latestStates, result, ctx, journey);
+            result.Headline = _codesOnly ? "" : Headline(latest, latestStates, result);
             return result;
         }
 
@@ -894,8 +884,7 @@ namespace ExchangeLogReport
                         for (int k = 0; k < n; k++)
                         {
                             var s = ensure(e.Rcpts[k], e, true);
-                            string entry = ReportBuilder.JourneySummary.EntryOf(e.Status, entries, k, n);
-                            s.FolderName = !_codesOnly && (n == 1 || entries.Count == n) ? FolderOf(e.Status, entries, k, n) : null;
+                            s.FolderName = !_codesOnly && (n == 1 || entries.Count == n) ? FolderOf(e.Status, n) : null;
                             SetTerminal(s, ResultCode.DeliveredToMailbox, e);
                         }
                         break;
@@ -927,7 +916,6 @@ namespace ExchangeLogReport
                         for (int k = 0; k < n; k++)
                         {
                             var s = ensure(e.Rcpts[k], e, true);
-                            s.DeferCount++;
                             if (s.Terminal == ResultCode.Unknown)
                             {
                                 SetKind(s, 3, e);
@@ -1063,7 +1051,7 @@ namespace ExchangeLogReport
             var all = new List<RecipientResult>(order.Count);
             foreach (var s in order)
             {
-                var r = Resolve(s, ctx, journeyServers, sendingServers, sending, evs, rules);
+                var r = Resolve(s, ctx, journeyServers, sendingServers, sending, evs);
                 all.Add(r);
                 if (r.Code == ResultCode.ListExpanded) hasList = true;
                 if (r.MemberOf != null && r.Counted)
@@ -1082,7 +1070,7 @@ namespace ExchangeLogReport
                         List<RecipientResult> members = null;
                         if (rolled != null) rolled.TryGetValue(r.Address ?? "", out members);
                         var source = order.First(x => string.Equals(x.Address, r.Address, StringComparison.OrdinalIgnoreCase));
-                        r.Detail = ListLine(members, source.Members, ctx);
+                        r.Detail = ListLine(members, source.Members);
                     }
                 }
             int counted = 0;
@@ -1155,7 +1143,7 @@ namespace ExchangeLogReport
                 bool kills = string.Equals(r.Action, "RejectMessage", StringComparison.OrdinalIgnoreCase) || string.Equals(r.Action, "DeleteMessage", StringComparison.OrdinalIgnoreCase);
                 if (kills || !decisive) { found = r; decisive = kills; }
             }
-            if (found != null) { s.RuleId = found.Id; s.RuleAction = found.Action; }
+            if (found != null) s.RuleId = found.Id;
         }
         static string SuppressionReason(string entry)
         {
@@ -1165,7 +1153,7 @@ namespace ExchangeLogReport
             return "Recipient suppressed by Exchange";
         }
 
-        static string FolderOf(string status, List<string> entries, int k, int n)
+        static string FolderOf(string status, int n)
         {
             if (string.IsNullOrEmpty(status)) return null;
             var m = FolderRx.Match(status);
@@ -1220,7 +1208,7 @@ namespace ExchangeLogReport
             return end > 0 ? end : ctx.EndOfLogsMs;
         }
 
-        static RecipientResult Resolve(RState s, ResultContext ctx, HashSet<string> journeyServers, Dictionary<string, long> sendingServers, Sending sending, List<Ev> evs, List<RuleSeen> rules)
+        static RecipientResult Resolve(RState s, ResultContext ctx, HashSet<string> journeyServers, Dictionary<string, long> sendingServers, Sending sending, List<Ev> evs)
         {
             var r = new RecipientResult { Address = s.Address, MemberOf = s.MemberOf };
             if (!s.Alias && s.Terminal == ResultCode.DeliveredToMailbox && s.FolderName == null)
@@ -1414,7 +1402,7 @@ namespace ExchangeLogReport
 
         // ------------------------------------------------------------------ the sentences of a message
 
-        static string ListLine(List<RecipientResult> members, int named, ResultContext ctx)
+        static string ListLine(List<RecipientResult> members, int named)
         {
             int n = members == null ? 0 : members.Count;
             if (n == 0)
@@ -1423,7 +1411,7 @@ namespace ExchangeLogReport
             if (delivered == n) return "Delivered to its " + n.ToString(CultureInfo.InvariantCulture) + " members.";
             var others = members.Where(x => FamilyOf(x.Code) != ResultFamily.Delivered).ToList();
             var codeCounts = others.GroupBy(x => x.Code).Select(g => new KeyValuePair<ResultCode, int>(g.Key, g.Count())).OrderByDescending(kv => kv.Value).ThenBy(kv => (int)kv.Key).ToList();
-            string reasons = ReasonList(codeCounts, others.Count, delivered == 0, others.FirstOrDefault()?.Where);
+            string reasons = ReasonList(codeCounts, delivered == 0, others.FirstOrDefault()?.Where);
             if (delivered > 0)
                 return "Delivered to " + delivered.ToString(CultureInfo.InvariantCulture) + " of " + n.ToString(CultureInfo.InvariantCulture) + " members" + (reasons.Length > 0 ? ": " + reasons : "") + ".";
             return FamilyWord(FamilyOf(others[0].Code), true) + " for its " + n.ToString(CultureInfo.InvariantCulture) + " members" + (reasons.Length > 0 ? ": " + reasons : "") + ".";
@@ -1446,7 +1434,7 @@ namespace ExchangeLogReport
         }
 
         /// <summary>The reasons of a family inside a headline: one reason alone has no count, several have one each.</summary>
-        static string ReasonList(List<KeyValuePair<ResultCode, int>> codes, int total, bool omitCountWhenOne, string server)
+        static string ReasonList(List<KeyValuePair<ResultCode, int>> codes, bool omitCountWhenOne, string server)
         {
             var parts = new List<string>();
             codes = codes.OrderByDescending(x => x.Value).ThenBy(x => (int)x.Key).ToList();
@@ -1461,7 +1449,7 @@ namespace ExchangeLogReport
             return string.Join(", ", parts);
         }
 
-        static string Headline(Sending latest, List<RState> states, MessageResult result, ResultContext ctx, ReportBuilder.Journey journey)
+        static string Headline(Sending latest, List<RState> states, MessageResult result)
         {
             if (latest.Counts.Count == 1 && result.Sendings == 1 && latest.Defers == 0)
             {
@@ -1470,7 +1458,7 @@ namespace ExchangeLogReport
                     if (FamilyOf(kv.Key) == ResultFamily.NotARecipient || kv.Value <= 0) break;
                     string where = null;
                     if (FamilyOf(kv.Key) == ResultFamily.Pending) foreach (var x in states) if (x.KindServer != null) { where = x.KindServer; break; }
-                    return OneResult(kv.Key, kv.Value, where, ctx);
+                    return OneResult(kv.Key, kv.Value, where);
                 }
             }
             var counted = latest.Counts.Where(kv => FamilyOf(kv.Key) != ResultFamily.NotARecipient && kv.Value > 0).ToList();
@@ -1496,12 +1484,12 @@ namespace ExchangeLogReport
                     text = "Delivered after a delay of " + Span(deliveredAt - latest.StartMs) + " (" + Plural(latest.Defers, "retry", "retries") + ").";
                 }
                 else if (families.Count == 1 && lead.Codes.Count == 1)
-                    text = OneResult(lead.Codes[0].Key, k, server, ctx);
+                    text = OneResult(lead.Codes[0].Key, k, server);
                 else
                 {
                     string of = k.ToString(CultureInfo.InvariantCulture) + " of " + total.ToString(CultureInfo.InvariantCulture);
                     string reasons = lead.F == ResultFamily.NotDelivered || lead.F == ResultFamily.Pending
-                        ? ReasonList(lead.Codes, k, true, server) : "";
+                        ? ReasonList(lead.Codes, true, server) : "";
                     switch (lead.F)
                     {
                         case ResultFamily.Delivered: text = "Delivered to " + of; break;
@@ -1523,7 +1511,7 @@ namespace ExchangeLogReport
             return text;
         }
 
-        static string OneResult(ResultCode code, int n, string server, ResultContext ctx)
+        static string OneResult(ResultCode code, int n, string server)
         {
             string count = n.ToString(CultureInfo.InvariantCulture);
             switch (FamilyOf(code))

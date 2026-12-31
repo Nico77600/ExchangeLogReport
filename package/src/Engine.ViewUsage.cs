@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report and portal: usage view
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The Usage view: the figures of its tiles and of Modern against legacy authentication. ReportBuilder.ContributeViewUsage (declared in
 //  Engine.Report.cs) writes them to ext.views.usage of the report description; GET /api/views/usage (route registered in Engine.Serve.cs) gives the

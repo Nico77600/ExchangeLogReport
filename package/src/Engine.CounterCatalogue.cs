@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, the performance counters of an Exchange server: the list, its thresholds and the language table
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The one place that says which performance counters the tool reads, what each one may hold and where Microsoft publishes a limit for it. The
 //  collection of the counters (Engine.CollectCounters.cs), the commands that create the collector set on a server and the Health view all read this list;

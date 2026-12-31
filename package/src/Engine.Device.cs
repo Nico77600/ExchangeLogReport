@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, identity of a client device
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  A device is what an account connects with: a phone (ActiveSync device ID), an Outlook installation, a browser, an application. DeviceRules
 //  gives each connection one stable identity, computed the same way for the report, its CSV files and the portal:
@@ -70,7 +69,7 @@ namespace ExchangeLogReport
         {
             string account = Clean(user, 200).ToLowerInvariant(), proto = Clean(protocol, 40), ip = Clean(clientIp, 64), agent = Clean(userAgent, 400),
                 device = Clean(deviceId, 100), type = Clean(deviceType, 60), build = Clean(software, 100);
-            if (device.Length > 0) return ActiveSync(account, ip, agent, device, type);
+            if (device.Length > 0) return ActiveSync(account, agent, device, type);
             string low = agent.ToLowerInvariant();
             var outlook = OutlookOf(agent, low, proto, build);
             if (outlook != null) return Outlook(account, ip, outlook);
@@ -79,7 +78,7 @@ namespace ExchangeLogReport
             return Application(account, proto, ip, agent, type);
         }
 
-        static DeviceIdentity ActiveSync(string account, string ip, string agent, string device, string type)
+        static DeviceIdentity ActiveSync(string account, string agent, string device, string type)
         {
             string key = "eas|" + Part(account) + "|" + Part(device).ToLowerInvariant();
             string version;

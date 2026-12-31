@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report of the queues over time
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The queue and connectivity history of the report (ReportBuilder.ContributeQueues, declared in Engine.Report.cs, is implemented here) and of the
 //  portal (ServeRead.Queues in Engine.ServeQueues.cs reads the same way). QueueHistory.Build reads the history tables for a period and, for the
@@ -29,7 +28,7 @@ namespace ExchangeLogReport
         internal static int Rank(int source) { int i = Array.IndexOf(Order, source); return i < 0 ? Order.Length : i; }
 
         /// <summary>The hours of the preferred list, and the hours of the other list that the preferred one has no row for, in time order (the lists are in time order).</summary>
-        internal static List<T> Combine<T>(List<T> preferred, List<T> other, Func<T, long> hour, Func<T, int> source)
+        internal static List<T> Combine<T>(List<T> preferred, List<T> other, Func<T, long> hour)
         {
             if (other.Count == 0) return preferred;
             if (preferred.Count == 0) return other;
@@ -129,7 +128,7 @@ namespace ExchangeLogReport
                 var hourly = ReadHourly(s, name, from, to, source);
                 if (hourly.Count == 0)
                 {
-                    hourly = QueueSources.Combine(ReadHourly(s, name, from, to, QueueMetrics.SourceCounters), ReadHourly(s, name, from, to, QueueMetrics.SourcePerformanceLog), r => r.Hour, r => r.Source);
+                    hourly = QueueSources.Combine(ReadHourly(s, name, from, to, QueueMetrics.SourceCounters), ReadHourly(s, name, from, to, QueueMetrics.SourcePerformanceLog), r => r.Hour);
                     if (hourly.Count > 0) source = hourly.Any(r => r.Source == QueueMetrics.SourceCounters) ? QueueMetrics.SourceCounters : QueueMetrics.SourcePerformanceLog;
                 }
                 bool measured = hourly.Count > 0;

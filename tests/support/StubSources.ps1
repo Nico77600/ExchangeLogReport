@@ -11,28 +11,6 @@ function Get-EngineSourceFlavours {
     [pscustomobject]@{ Collection = ($Name -in $collection); Report = ($Name -notin $reportExcluded); Portal = ($Name -notin $portalExcluded) }
 }
 
-# A portal route of a view that is not built yet: the handler is a method of ServeRead that answers { available: false } and nothing else, takes the
-# parameters of a selection, is not admitted as an aggregate, and lives in the source file that the report and the portal compile and a collection does not.
-function Assert-ViewStub {
-    param([Parameter(Mandatory)][string]$Handler, [Parameter(Mandatory)][string]$Source)
-    $flags = [Reflection.BindingFlags]'NonPublic,Public,Instance,Static'
-    $serve = [ExchangeLogReport.ReportBuilder].Assembly.GetType('ExchangeLogReport.ServeRead', $true)
-    $method = $serve.GetMethod($Handler, $flags)
-    $method | Should -Not -BeNullOrEmpty -Because $Handler
-    $method.ReturnType | Should -Be ([object])
-    $serve.GetField($Handler + 'Parameters', $flags).GetValue($null) | Should -Be @('from', 'to', 'server', 'user')
-    $aggregate = $serve.GetField($Handler + 'Aggregate', $flags)
-    $aggregate.IsLiteral | Should -BeTrue
-    $aggregate.GetRawConstantValue() | Should -BeFalse
-    $answer = $method.Invoke([Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($serve), @($null))
-    @($answer.Keys) | Should -Be @('available')
-    $answer['available'] | Should -BeFalse
-    $flavours = Get-EngineSourceFlavours $Source
-    $flavours.Collection | Should -BeFalse -Because "$Source is not compiled for a collection"
-    $flavours.Report | Should -BeTrue -Because "$Source is compiled for a report"
-    $flavours.Portal | Should -BeTrue -Because "$Source is compiled for the portal"
-}
-
 # A page module that is only registered: it is in the order of the page script, after the modules that draw something.
 function Assert-ModuleListed {
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Root)

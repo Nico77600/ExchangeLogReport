@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 6: collection pipeline
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  1. Plan    the folders of every server and source are listed in parallel; a file
 //             is read when it is new (modified within BackfillDays) or has grown.
@@ -250,7 +249,6 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
  first_ms=excluded.first_ms, last_ms=excluded.last_ms, resolved_ms=excluded.resolved_ms, applied_ms=excluded.applied_ms;", 10);
         }
 
-        public void Use(SqliteTransaction tx) { foreach (var p in _all) p.Use(tx); }
         public void Dispose() { foreach (var p in _all) p.Dispose(); }
     }
 
@@ -1124,7 +1122,6 @@ ON CONFLICT(sid) DO UPDATE SET user=excluded.user, status=excluded.status, names
             b.Tx = _store.Begin();
             _batch = b;
             _tx = _batch.Tx;
-            _writer.Use(_batch.Tx);
             if (_clients != null) _clients.Use(_batch.Tx);
         }
 

@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, hourly mail statistics (schema 14)
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The two derived tables of the mail statistics and the code that keeps them equal to a recomputation:
 //    mail_stat_hour   one row per UTC hour of the last event x server x direction x result family x delivery time class x size class,
@@ -45,8 +44,7 @@ namespace ExchangeLogReport
         /// <summary>The longest span of one message (hours) whose every hour is counted again; beyond it the last such hours are.</summary>
         const int MailStatSpanHours = 744;
 
-        /// <summary>Tests: the hours counted again by the last refresh, and whether it rebuilt the whole table.</summary>
-        internal long LastMailStatHours { get; private set; }
+        /// <summary>Tests: whether the last refresh rebuilt the whole table.</summary>
         internal bool LastMailStatRebuilt { get; private set; }
 
         static string ClassExpression(string value, long[] bounds)
@@ -145,7 +143,7 @@ namespace ExchangeLogReport
 
         void RefreshMailStat(SqliteTransaction tx)
         {
-            LastMailStatHours = 0; LastMailStatRebuilt = false;
+            LastMailStatRebuilt = false;
             if (!MailStatReady(tx)) { ForgetStatHours(); return; }
             long queued = Scalar(tx, "SELECT COUNT(*) FROM (SELECT 1 FROM mail_stat_dirty LIMIT " + (MailStatIncrementalRows + 1).ToString(CultureInfo.InvariantCulture) + ");");
             long written = StatKeys;
@@ -187,7 +185,6 @@ namespace ExchangeLogReport
             }
             Exec(tx, "DELETE FROM mail_stat_dirty;");
             foreach (long hour in hours) RecomputeMailStatHour(tx, hour);
-            LastMailStatHours = hours.Count;
             RefreshMailDomains(tx, hours, false);
         }
 

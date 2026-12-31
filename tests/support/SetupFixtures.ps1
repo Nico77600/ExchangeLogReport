@@ -1,13 +1,7 @@
 #Requires -Version 7.4
 <#
-    Helpers of the tests of the setup console: a package folder with its configuration file, the code of an error, a text patch seen as the part of the file that
-    changed, and a child process that runs a save and stops where it is told to.
+    Helpers of the tests of the setup console: a package folder with its configuration file, the code of an error, and a child process that runs a save and stops where it is told to.
 #>
-
-function Get-DeliveredConfigText {
-    param([Parameter(Mandatory)][string]$Package)
-    [IO.File]::ReadAllText((Join-Path $Package 'config\ExchangeLogReport.config.psd1'))
-}
 
 # A package folder (a root with config\ in it) holding a configuration file made of text or bytes; the delivered file when neither is given.
 function New-SetupFolder {
@@ -32,29 +26,6 @@ function Get-SetupErrorCode {
         return "UNCODED: $($_.Exception.GetType().Name): $($_.Exception.Message)"
     }
     return $null
-}
-
-# What is new in a text, seen from the old one: the text of the old file with every run that was replaced, and what replaced it. A patch that only replaces
-# values and adds lines is one in which the shared start and the shared end of both texts make up all but the places that changed.
-function Get-TextChange {
-    param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New)
-    $start = 0
-    $limit = [Math]::Min($Old.Length, $New.Length)
-    while ($start -lt $limit -and $Old[$start] -ceq $New[$start]) { $start++ }
-    $endOld = $Old.Length; $endNew = $New.Length
-    while ($endOld -gt $start -and $endNew -gt $start -and $Old[$endOld - 1] -ceq $New[$endNew - 1]) { $endOld--; $endNew-- }
-    [pscustomobject]@{ Start = $start; Removed = $Old.Substring($start, $endOld - $start); Added = $New.Substring($start, $endNew - $start) }
-}
-
-# The text of a file with the given runs taken out: the old file and the new one must be the same once the runs that changed are gone.
-function Remove-TextRun {
-    param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string[]]$Run)
-    foreach ($item in $Run) {
-        $at = $Text.IndexOf($item, [StringComparison]::Ordinal)
-        if ($at -lt 0) { throw "The run is not in the text: $item" }
-        $Text = $Text.Remove($at, $item.Length)
-    }
-    $Text
 }
 
 # A child process that opens the configuration, makes the changes and saves them, and kills itself when the save reaches the named step ('' = never).

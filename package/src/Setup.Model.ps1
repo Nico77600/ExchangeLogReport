@@ -37,7 +37,6 @@ $script:SetupDemoRoot = 'C:\Program Files\ExchangeLogReport'
 $script:SetupDemoBackup = 'C:\Program Files\ExchangeLogReport\config\backup\ExchangeLogReport.config.20260115T093000Z.psd1'
 $script:SetupDemoZone = 'GMT Standard Time'
 $script:SetupWorkerSeconds = 60
-$script:SetupCountsMax = 24
 # The window may offer these as the number of days read by the first collection.
 $script:SetupBackfillChoices = @(7, 14, 30)
 $script:SetupHistoryPresets = [ordered]@{ Short = @(30, 7); Standard = @(60, 14); Long = @(180, 14) }
@@ -66,7 +65,6 @@ $script:SetupSourceWords = [ordered]@{
     PerformanceCounters = @{ Title = 'Performance counters (collector set)'; Gives = 'Measured latency, queues, back pressure, directory and database counters per hour: the Health view.'; Off = 'Health shows "No performance counter collected". Back pressure stays an estimate from the queue logs.'; Note = 'Needs a Windows collector set on each server. The last screen prints the commands that create it.'; New = $true }
     DatabaseSize = @{ Title = 'Database size and free space'; Gives = 'Size, growth and free space per database, with a "full in about N days" projection.'; Off = 'Health, Databases loses size, growth and free space.'; New = $true }
 }
-$script:SetupGroupTitles = [ordered]@{ mail = 'Mail flow'; client = 'Client access'; health = 'Health and capacity' }
 $script:SetupDetailWords = [ordered]@{
     'Collection.SmtpConnectionCounts' = @{ Title = 'Count SMTP connections per hour'; Gives = 'By direction, connector, TLS and outcome. Counters only.' }
     'Collection.TlsDetail' = @{ Title = 'Keep the TLS cipher of each SMTP session'; Gives = 'Off: the TLS version is still shown, the cipher is not.' }
@@ -140,14 +138,14 @@ function Get-SetupFacts {
             try { $facts.Tasks = @(& $module { param($n) Read-ExlScheduledTask -Name $n } $names); $facts.TasksRead = $true } catch { $facts.Tasks = @() }
         }
         try { $facts.Discover = & $module { param($s, $now) Get-ExlDiscoverHealth -Settings $s -Store $null -NowUtc $now } $Settings ([datetime]::UtcNow) } catch { $facts.Discover = $null }
-        $facts.FreeSpace = Get-SetupFreeSpace -Settings $Settings -Root $rootPath
+        $facts.FreeSpace = Get-SetupFreeSpace -Settings $Settings
     }
     return [pscustomobject]$facts
 }
 
 function Get-SetupFreeSpace {
     <# The free space of the volume of the database through the module's own function, only for a local fixed drive: a share, a mapped network drive or an unreadable path is not opened. #>
-    param([Parameter(Mandatory)]$Settings, [Parameter(Mandatory)][string]$Root)
+    param([Parameter(Mandatory)]$Settings)
     $path = [string]$Settings.Storage.DatabasePath
     $result = [pscustomobject]@{ Known = $false; Note = ''; FreeBytes = -1L; FloorBytes = [long]$Settings.Storage.MinFreeSpaceMB * 1MB; Volume = ''; Low = $false }
     try {
@@ -568,7 +566,6 @@ function Initialize-SetupServerList {
     }
     $decommission = if ($Model.Pending.Contains('Report.DecommissionServers')) { @($Model.Pending['Report.DecommissionServers']) } else { @((Get-SetupSetting $Model 'Report.DecommissionServers')) }
     $sourceKeys = @(Get-SetupKeyList | Where-Object { $_.Path -like 'Sources.*' } | ForEach-Object { $_.Path.Substring(8) })
-    $baselineServers = if ($null -ne $Model.Baseline) { @($Model.Baseline.Servers) } else { @() }
     foreach ($entry in @($data['Servers'])) {
         if ($entry -isnot [Collections.IDictionary] -or $entry['Name'] -isnot [string]) { $Model.ServersLockedReason = 'The servers of the file are not written as the console reads them: edit them by hand.'; continue }
         $use = Get-SetupUseOf $(if ($entry.Contains('Functions')) { $entry['Functions'] } else { $null })
@@ -585,7 +582,6 @@ function Initialize-SetupServerList {
             }
         }
         $kind = 'Mailbox'
-        $base = @($baselineServers | Where-Object { [string]::Equals([string]$_.Name, $entry['Name'], [StringComparison]::OrdinalIgnoreCase) })
         if ($entry.Contains('Role') -and [string]$entry['Role'] -ieq 'Edge') { $kind = 'Edge' }
         $explicit = if ($entry.Contains('Functions')) { @($entry['Functions']) } else { $null }
         $Model.Servers.Add([pscustomobject]@{
@@ -1471,7 +1467,6 @@ function Get-SetupCheck {
         $unread = @($tasks | Where-Object { $_.State -eq 'Unreadable' })
         if (-not $facts.TasksRead -or $unread.Count) { & $add 'Tasks' 'info' 'Scheduled tasks' 'The tasks could not be read from this account: run the console as administrator to see them.' }
         else {
-            $created = @($tasks | Where-Object { $_.State -eq 'Created' })
             $parts = foreach ($task in @($tasks | Where-Object Included)) {
                 $label = switch ($task.Class) { 'Collect' { 'The collection task' } 'Daily' { 'The daily report' } 'Monthly' { 'The monthly report' } }
                 if ($task.State -eq 'Created') {

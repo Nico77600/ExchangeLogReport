@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0.0' }
 <#
-    Integrity ledger (lot P13): the signed seal of every run that wrote and the digests of the mail-flow rows it added, the cheap check, the full
+    Integrity ledger: the signed seal of every run that wrote and the digests of the mail-flow rows it added, the cheap check, the full
     verification (in process and by Database-Storage.cmd --verify-integrity), what it detects and what it does not, the carry of the ledger by
     --storage-copy, and the statements that write the two sealed tables. Runs in its own process (the storage sources are compiled with the engine).
     The whole file runs under the French culture.

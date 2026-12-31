@@ -880,7 +880,7 @@ Describe 'The sources of the console' {
         [regex]::Matches($text, '\[Management\.Automation\.Language\.Parser\]::Parse\w+').Value | Sort-Object -Unique | Should -Be @('[Management.Automation.Language.Parser]::ParseFile')
     }
 
-    It 'define the functions that the other lots call, and write nothing outside the configuration folder' {
+    It 'define the functions that the other files call, and write nothing outside the configuration folder' {
         foreach ($name in 'Open-SetupConfig', 'Get-SetupKeyList', 'Get-SetupPatch', 'Save-SetupConfig', 'Merge-SetupChange', 'Get-SetupFolderFinding', 'Test-SetupSaveAllowed', 'Enter-SetupLock', 'Exit-SetupLock', 'Clear-SetupLeftover') {
             Get-Command -Name $name -CommandType Function | Should -Not -BeNullOrEmpty
         }

@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 2c: the integrity ledger
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  Every run that wrote closes with one signed seal (integrity_seal). A seal carries the facts of the run, the cheap invariants of the tables,
 //  the hash of the previous seal and the hash of the whole set of ranges (integrity_range). A range is a block of at most RangeRows new rows of
@@ -62,7 +61,7 @@ namespace ExchangeLogReport
     public sealed class IntegrityState
     {
         public bool Started, Checked, Valid;
-        public long LastSeq, LastRunId, LastTimeMs;
+        public long LastSeq, LastTimeMs;
         public string KeyId, Reason, Hash;
         public List<IntegrityNote> Notes = new List<IntegrityNote>();
         public string Summary;
@@ -301,7 +300,7 @@ namespace ExchangeLogReport
         /// Reads the rows of a table with an id in [from, to] in id order and gives them to emit; a block ends after RangeRows rows (the digest of
         /// the block is made by the caller through the hasher it passes). Used by the seal (new rows), the retention (a range read again) and the full verification.
         /// </summary>
-        void ScanRows(string table, long fromId, long toId, int blockRows, SqliteTransaction tx, Func<RangeScan, bool> onBlock, CancellationToken cancel)
+        void ScanRows(string table, long fromId, long toId, int blockRows, Func<RangeScan, bool> onBlock, CancellationToken cancel)
         {
             string columns = SealedColumns[table];
             int count = columns.Split(',').Length;
@@ -343,17 +342,17 @@ namespace ExchangeLogReport
         }
 
         /// <summary>Digest, row count and time bounds of the rows of one range as they are now (the first block of an unbounded scan).</summary>
-        RangeScan ScanRange(string table, long fromId, long toId, SqliteTransaction tx, CancellationToken cancel)
+        RangeScan ScanRange(string table, long fromId, long toId, CancellationToken cancel)
         {
             RangeScan result = null;
-            ScanRows(table, fromId, toId, 0, tx, scan => { result = scan; return false; }, cancel);
+            ScanRows(table, fromId, toId, 0, scan => { result = scan; return false; }, cancel);
             return result ?? new RangeScan { Rows = 0, Digest = "", MinMs = 0, MaxMs = 0 };
         }
 
-        string TailDigest(string table, long id, SqliteTransaction tx)
+        string TailDigest(string table, long id)
         {
             if (id <= 0) return "";
-            var scan = ScanRange(table, id, id, tx, CancellationToken.None);
+            var scan = ScanRange(table, id, id, CancellationToken.None);
             return scan.Rows == 1 ? scan.Digest : "";
         }
 
@@ -487,7 +486,7 @@ namespace ExchangeLogReport
                     {
                         if (!any || range.MaxMs < tableMin) { DeleteRange(range, tx); ranges.Remove(range); continue; }
                         if (range.MinMs >= tableMin) continue;
-                        var scan = ScanRange(table, range.From, range.To, tx, CancellationToken.None);
+                        var scan = ScanRange(table, range.From, range.To, CancellationToken.None);
                         if (scan.Rows == 0) { DeleteRange(range, tx); ranges.Remove(range); continue; }
                         range.To = scan.LastId; range.Rows = scan.Rows; range.MinMs = scan.MinMs; range.MaxMs = scan.MaxMs; range.Digest = scan.Digest; range.Seal = seq;
                         using (var c = Command("UPDATE integrity_range SET to_id=@t,row_count=@r,min_ms=@mi,max_ms=@ma,digest=@d,seal=@s WHERE tbl=@tb AND from_id=@f;", tx))
@@ -504,7 +503,7 @@ namespace ExchangeLogReport
                     long added = 0, nextFrom = from;
                     if (maxId >= from)
                     {
-                        ScanRows(table, from, maxId, IntegrityLedger.RangeRows, tx, scan =>
+                        ScanRows(table, from, maxId, IntegrityLedger.RangeRows, scan =>
                         {
                             touched.Add(new RangeRow { Table = table, From = nextFrom, To = scan.LastId, Rows = scan.Rows, MinMs = scan.MinMs, MaxMs = scan.MaxMs, Digest = scan.Digest, Seal = seq });
                             nextFrom = scan.LastId + 1;
@@ -527,7 +526,7 @@ namespace ExchangeLogReport
                     long newLast = Math.Max(maxId, 0);
                     // The highest id that exists now: the next run's rows all have a higher one.
                     lastIds[table] = newLast;
-                    tails[table] = TailDigest(table, newLast, tx);
+                    tails[table] = TailDigest(table, newLast);
                     if (table == "message_event") result.NewMessages = added; else result.NewSmtp = added;
                 }
                 result.Ranges = ranges.Count;
@@ -627,7 +626,7 @@ namespace ExchangeLogReport
                 state.Checked = false; state.Summary = "Integrity: no seal yet. The first collection of this version writes the first one.";
                 return state;
             }
-            state.Started = true; state.LastSeq = last.Seq; state.LastRunId = last.RunId; state.LastTimeMs = last.TimeMs; state.KeyId = last.KeyId; state.Reason = last.Reason; state.Hash = last.Hash;
+            state.Started = true; state.LastSeq = last.Seq; state.LastTimeMs = last.TimeMs; state.KeyId = last.KeyId; state.Reason = last.Reason; state.Hash = last.Hash;
             string problem;
             if (!VerifySeal(last, null, out problem))
             {
@@ -670,7 +669,7 @@ namespace ExchangeLogReport
                     using (var c = Command("SELECT COALESCE(MAX(id),0) FROM " + table + ";")) maxId = Convert.ToInt64(c.ExecuteScalar(), CultureInfo.InvariantCulture);
                     if (maxId < lastId) { changed.Add(table + " (rows removed)"); continue; }
                     string tail = FactText(last.Facts, table, "tail");
-                    if (tail.Length > 0 && !string.Equals(TailDigest(table, lastId, null), tail, StringComparison.Ordinal)) changed.Add(table + " (a sealed row)");
+                    if (tail.Length > 0 && !string.Equals(TailDigest(table, lastId), tail, StringComparison.Ordinal)) changed.Add(table + " (a sealed row)");
                 }
                 try
                 {
@@ -785,7 +784,7 @@ namespace ExchangeLogReport
                 {
                     if (range.Seal > knownLast) { result.Valid = false; result.Findings.Add(Note("RangeSeal", "Integrity: a range of " + range.Table + " (ids " + range.From.ToString(CultureInfo.InvariantCulture) + " to " + range.To.ToString(CultureInfo.InvariantCulture) + ") names a seal that does not exist.", range.Seal)); }
                 }
-                var scan = ScanRange(range.Table, range.From, range.To, null, cancel);
+                var scan = ScanRange(range.Table, range.From, range.To, cancel);
                 result.Rows += scan.Rows;
                 if (scan.Rows != range.Rows || !string.Equals(scan.Digest ?? "", range.Digest, StringComparison.Ordinal))
                 {

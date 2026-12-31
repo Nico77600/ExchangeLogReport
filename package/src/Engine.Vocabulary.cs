@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, shared vocabulary
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The types several parts of the engine agree on:
 //    ResultFamily, ResultCode, MessageMarks   the vocabulary of the result of a message. The numbers are stored in

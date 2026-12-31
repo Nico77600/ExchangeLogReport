@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report and portal: servers to decommission
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The Servers to decommission view: for each server of Report.DecommissionServers, two questions read from the stored data, each judged on its own:
 //  is client access still used, is SMTP still used. The report carries the answer as ext.decommission; the portal serves it at GET /api/decommission
@@ -157,7 +156,6 @@ namespace ExchangeLogReport
             internal readonly HashSet<string> FrontUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase), BackUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             // SMTP
             internal long Received, Sent, Relayed, Delivered, Submitted, TrackedReceived, SmtpLast, TrackingLast;
-            internal bool TrackingKnown;
             internal readonly HashSet<string> Clients = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             internal readonly SortedSet<string> Connectors = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             internal readonly List<SmtpWho> Who = new List<SmtpWho>();
@@ -411,7 +409,6 @@ namespace ExchangeLogReport
         static void Tracking(Reader db, DecommissionQuery q, Figures f, bool flow, bool stat)
         {
             long a = Store.FloorHour(q.From), b = Store.CeilHour(q.To);
-            f.TrackingKnown = flow;
             if (f.Edge && stat)
             {
                 // The messages that came in from the Internet (direction 1) and from the organization (direction 2), in the period and the hour of the last one before its end.

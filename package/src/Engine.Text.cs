@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 1: text helpers
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //  The src\Engine.*.cs files are compiled together by ExchangeLogReport.psm1
 //  the first time they are used (and again whenever one of them changes).
 //
@@ -564,36 +563,6 @@ namespace ExchangeLogReport
     /// <summary>Time conversions. Parsing is done by hand: it runs once per log line.</summary>
     public static class TimeUtil
     {
-        static int Digits(string s, int start, int count)
-        {
-            int v = 0;
-            for (int i = start; i < start + count; i++)
-            {
-                char c = s[i];
-                if (c < '0' || c > '9') return -1;
-                v = v * 10 + (c - '0');
-            }
-            return v;
-        }
-
-        /// <summary>"2026-10-01T08:03:55.018Z" or "2026-10-01 08:03:42" (UTC) to Unix ms.</summary>
-        public static bool TryParseUtc(string s, out long ms)
-        {
-            ms = 0;
-            if (s == null || s.Length < 19) return false;
-            int y = Digits(s, 0, 4), mo = Digits(s, 5, 2), d = Digits(s, 8, 2), h = Digits(s, 11, 2), mi = Digits(s, 14, 2), se = Digits(s, 17, 2);
-            if (y < 1900 || mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || se < 0 || se > 60) return false;
-            int frac = 0, p = 19, digits = 0;
-            if (p < s.Length && s[p] == '.')
-            {
-                p++;
-                while (p < s.Length && s[p] >= '0' && s[p] <= '9') { if (digits < 3) { frac = frac * 10 + (s[p] - '0'); digits++; } p++; }
-                while (digits < 3) { frac *= 10; digits++; }
-            }
-            try { ms = new DateTimeOffset(y, mo, d, h, mi, Math.Min(se, 59), frac, TimeSpan.Zero).ToUnixTimeMilliseconds(); return true; }
-            catch (ArgumentOutOfRangeException) { return false; }
-        }
-
         static int Digits(byte[] s, int start, int count)
         {
             int v = 0;
@@ -632,7 +601,7 @@ namespace ExchangeLogReport
             return frac;
         }
 
-        /// <summary>Same as TryParseUtc(string), on the bytes of a field.</summary>
+        /// <summary>"2026-10-01T08:03:55.018Z" or "2026-10-01 08:03:42" (UTC), in the bytes of a field, to Unix ms.</summary>
         public static bool TryParseUtc(byte[] s, int start, int length, out long ms)
         {
             ms = 0;

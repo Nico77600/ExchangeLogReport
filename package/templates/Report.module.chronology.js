@@ -465,7 +465,7 @@
         case "RESUBMIT": return this.newCopy(i, x);
         case "AGENTINFO": return this.agent(x);
         case "EXPAND": return this.expand(x);
-        case "RESOLVE": return this.resolved(i, x);
+        case "RESOLVE": return this.resolved(x);
         case "REDIRECT": return this.redirected(x);
         case "TRANSFER": return this.split(i, x);
         case "SEND": case "SENDEXTERNAL": return this.sent(i, x);
@@ -600,7 +600,7 @@
       } else this.fold(x);
     }
 
-    resolved(i, x) {
+    resolved(x) {
       const b = x.Rcpts.length ? x.Rcpts[0] : undefined;
       if (isEmpty(x.Related) || isEmpty(b)) { this.fold(x); return; }
       this.make("AddressResolved", x, "done", this.X("AddressResolved", "a", this.cap(x.Related, 80), "b", this.cap(b, 80)), "");
@@ -997,8 +997,6 @@
 
     // ------------------------------------------------------------------ output
 
-    timeOfMs(ms, offset) { return ms > 0 ? Math.floor(ms / 1000) + offset : null; }
-
     itemJson(it) {
       const o = { id: it.Id, mark: it.Mark, time: this.time(it.Step), ms: ((it.Ms % 1000) + 1000) % 1000, text: it.Text, sub: it.Sub };
       const hover = this.hover(isEmpty(it.Sub) ? it.Text : it.Text + "\n" + it.Sub);
@@ -1047,7 +1045,7 @@
 
     write() {
       if (this.items.length === 0 && this.dashed.length === 0) return null;
-      const R = this.R, book = this.book;
+      const R = this.R;
       this.assignSendings();
       this.foldRuns();
       const list = (R.sl || []).map(([number, start]) => ({ Number: number, StartMs: start }));

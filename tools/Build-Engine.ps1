@@ -40,7 +40,6 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.2.0
 #>
 [CmdletBinding()]
 param(

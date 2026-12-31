@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, the definition of the collector set of the performance counters and the three blocks that create, check and remove it
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The tool creates nothing on an Exchange server. It prints text that an administrator pastes in Windows PowerShell on the server itself. Every character
 //  of that text is a constant of this file or comes from the constants of Engine.CounterCatalogue.cs: no server name, no path of the configuration, no

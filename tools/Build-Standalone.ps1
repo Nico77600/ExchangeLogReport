@@ -35,7 +35,6 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.1.0
 #>
 [CmdletBinding(DefaultParameterSetName = 'Build')]
 param(
@@ -449,7 +448,7 @@ foreach ($required in @('src\Engine.Anonymise.cs', 'src\Engine.Chronology.cs', '
         'src\Engine.ReportMailStatistics.cs', 'src\Engine.ReportOnboarding.cs', 'src\Engine.ReportQueues.cs', 'src\Engine.ResultModel.cs', 'src\Engine.Schema14.cs', 'src\Engine.Schema15.cs',
         'src\Engine.ServeBrowser.cs', 'src\Engine.ServeDevices.cs', 'src\Engine.ServeQueues.cs', 'src\Engine.ServeStatistics.cs', 'src\Engine.ViewClientAccess.cs', 'src\Engine.ViewDecommission.cs', 'src\Engine.ViewHealth.cs', 'src\Engine.ViewMailFlow.cs',
         'src\Engine.ViewSummary.cs', 'src\Engine.ViewUsage.cs', 'src\Engine.Vocabulary.cs', 'src\Engine.ZoneMapper.cs',
-        'src\Storage.Integrity.cs', 'src\Storage.Schema14Verification.cs', 'src\Storage.Schema15Verification.cs')) {
+        'src\Storage.Integrity.cs', 'src\Storage.Schema14Verification.cs')) {
     if (-not (Test-Path -LiteralPath (Join-Path $destination $required))) { throw "Required package file missing: $required" }
 }
 foreach ($required in @('templates\Report.module.devices.js', 'templates\Report.module.onboarding.js', 'templates\Report.module.mailstats.js', 'templates\Report.module.chronology.js', 'templates\Report.module.messages.js',

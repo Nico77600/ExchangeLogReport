@@ -2,41 +2,8 @@
 //  Exchange Log Report - engine, statements prepared on the SQLite handle
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
-// =============================================================================
-// =============================================================================
-//  Exchange Log Report - engine, part 6: collection pipeline
-// -----------------------------------------------------------------------------
-//  Author  : Nicolas Fabert
-//  Version : 3.1.0
-//
-//  1. Plan    the folders of every server and source are listed in parallel; a file
-//             is read when it is new (modified within BackfillDays) or has grown.
-//  2. Parse   N threads (Collection.Parallelism) read and parse one file each, every
-//             server and source at the same time. Files are taken oldest first, from
-//             two streams merged in proportion to their planned bytes (ParseSchedule):
-//               main     HttpProxy first: it teaches the "domain\sam" form of the
-//                        accounts; then IIS, MAPI and ActiveSync back end, IMAP, POP:
-//                        they use the accounts learnt from HttpProxy, so they start
-//                        once every HttpProxy file is applied
-//               filler   SMTP and message tracking: no link with the other files. Cheap
-//                        to parse and long to write, they keep the apply thread busy
-//                        while the main stream is parsed (and the threads busy while
-//                        the main stream waits for the last HttpProxy file)
-//  3. Apply   one thread writes the database: one transaction per batch of files
-//             (Collection.BatchSeconds / BatchRows), the read position of every file
-//             saved with its rows. A file that cannot be read is reported and left
-//             for the next collection; a database error stops the collection.
-//  PowerShell polls the run (progress, sources finished) every few hundred ms.
 // =============================================================================
 using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport
@@ -61,8 +28,6 @@ namespace ExchangeLogReport
             _index = new int[parameters];
             for (int i = 0; i < parameters; i++) _index[i] = SQLitePCL.raw.sqlite3_bind_parameter_index(_stmt, "@p" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
-
-        public void Use(SqliteTransaction tx) { }
 
         /// <summary>Rowid of the row the last successful INSERT of the connection created (read right after Run() returned a change).</summary>
         public long LastRowId { get { return SQLitePCL.raw.sqlite3_last_insert_rowid(_db); } }

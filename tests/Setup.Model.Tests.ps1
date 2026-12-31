@@ -754,8 +754,8 @@ Describe 'Nothing outside the package folder is opened, no server is contacted' 
         $findings.Key | Should -Contain 'Collection.IdentityMapFile'
         @($findings | Where-Object Key -eq 'Collection.IdentityMapFile').Kind | Should -Be 'Outside'
         $verdict.NotRead.Key | Should -Contain 'Collection.IdentityMapFile'
-        (Get-SetupFreeSpace -Settings $verdict.Settings -Root $m.Root).Known | Should -BeFalse
-        (Get-SetupFreeSpace -Settings $verdict.Settings -Root $m.Root).Note | Should -Match 'network share'
+        (Get-SetupFreeSpace -Settings $verdict.Settings).Known | Should -BeFalse
+        (Get-SetupFreeSpace -Settings $verdict.Settings).Note | Should -Match 'network share'
         $clock.Elapsed.TotalSeconds | Should -BeLessThan 30
         (@(Get-SetupCheck $m) | Where-Object Id -eq 'Path').Count | Should -BeGreaterThan 1
         Get-SetupDiff $m | ForEach-Object { $_.Valid } | Should -BeTrue

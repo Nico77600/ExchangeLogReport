@@ -41,7 +41,7 @@ button.ms-tile:hover { border-color:var(--cp-accent); }
     if (source) box.append(el("p", "ms-source", source));
     return box;
   }
-  function table(columns, rows, options = {}) {
+  function table(columns, rows) {
     const t = el("table", "ms-table"), head = el("tr");
     for (const c of columns) { const th = el("th", c.num ? "num" : null, c.label); head.append(th); }
     t.append(head);

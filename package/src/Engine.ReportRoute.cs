@@ -6,7 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ExchangeLogReport
@@ -50,7 +49,7 @@ namespace ExchangeLogReport
                 public Step Partner, Recv, Fed;                // Send: its Receive, the tracking RECEIVE it fed; RECEIVE: the Send that fed it
                 public Step Entry;                             // Receive entering the organization: the tracking RECEIVE it queued on its server, and back
                 public int Sub;                                // 0: not resolved yet, -1: being resolved
-                public bool Dead, Folded, RootOwn;
+                public bool Dead, Folded;
                 public HashSet<string> Left;                   // DELIVER: recipients not folded into a hop
                 public List<string> Expanded;                  // DROP: lists expanded on another server
                 public List<int> Kept;                         // DROP: indexes of the recipients that were really dropped

@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 5: client sessions and back-end correlation
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  A client session is what one client did for one user on one day, until it
 //  stays idle longer than SessionIdleMinutes. Its key depends on the protocol:
@@ -88,7 +87,7 @@ namespace ExchangeLogReport
         public string User, Ip, MailboxGuid, Instance, Type, Cafe, Software, Version, Mode, Text, RequestId;
         public string Upn;   // MAPI back end: the UPN of the authenticated user (SID evidence)
         public string Mailbox;   // ActiveSync back end: the address of the mailbox the line opened (SmtpAdrs), read only when its user is a SID
-        public string Agent, Device, Error, Access, Needle, Needle2, HasCmd;
+        public string Agent, Device, Error, Access, Needle, Needle2;
     }
 
     /// <summary>
@@ -565,7 +564,6 @@ namespace ExchangeLogReport
                 {
                     using (var tx = _store.Begin())
                     {
-                        writer.Use(tx);
                         try
                         {
                             flushed = FlushIdentities();
@@ -769,7 +767,6 @@ namespace ExchangeLogReport
                         var counts = new RenameCounts();
                         using (var tx = _store.Begin())
                         {
-                            _writer.Use(tx);
                             _tx = tx;
                             try
                             {
@@ -820,7 +817,6 @@ namespace ExchangeLogReport
                         List<IdentityEntry> flushed = null;
                         using (var tx = _store.Begin())
                         {
-                            _writer.Use(tx);
                             try
                             {
                                 flushed = FlushIdentities();
@@ -895,7 +891,7 @@ namespace ExchangeLogReport
             using (var c = cmd("DELETE FROM access_usage WHERE user=@x;")) c.ExecuteNonQuery();
             RenameClients(tx, from, to, counts);
             using (var c = cmd("UPDATE access_event SET user=@n WHERE user=@x;")) counts.Events += c.ExecuteNonQuery();
-            RenameSessions(tx, from, to, counts, cmd);
+            RenameSessions(tx, counts, cmd);
         }
 
         /// <summary>
@@ -952,7 +948,7 @@ namespace ExchangeLogReport
         /// client_session: user and key renamed (the key is "day|user|rest"); then the sessions of one key that overlap within SessionIdleMinutes merge,
         /// the stored session with the smaller id surviving, as FindSession merges the sessions a request bridges (steps re-pointed, absorbed rows deleted).
         /// </summary>
-        void RenameSessions(SqliteTransaction tx, string from, string to, RenameCounts counts, Func<string, SqliteCommand> cmd)
+        void RenameSessions(SqliteTransaction tx, RenameCounts counts, Func<string, SqliteCommand> cmd)
         {
             const string matches = " WHERE user=@x AND substr(skey,1,length(day)+length(@x)+2) = day||'|'||@x||'|'";
             const string renamed = "day||'|'||@n||'|'||substr(skey,length(day)+length(@x)+3)";
@@ -1031,13 +1027,13 @@ namespace ExchangeLogReport
 
         // ================================================================ sessions in memory (apply thread)
 
-        static string SessionKey(string day, string user, string protocol, string ip, string agent, string device, string mailboxGuid, string instance)
+        static string SessionKey(string day, string user, string protocol, string ip, string agent, string mailboxGuid, string instance)
         {
-            return day + "|" + user + "|" + SessionKeyRest(protocol, ip, agent, device, mailboxGuid, instance);
+            return day + "|" + user + "|" + SessionKeyRest(protocol, ip, agent, mailboxGuid, instance);
         }
 
         /// <summary>Session key after "day|user|" (computed by the parse threads; the account is made canonical by the apply thread).</summary>
-        static string SessionKeyRest(string protocol, string ip, string agent, string device, string mailboxGuid, string instance)
+        static string SessionKeyRest(string protocol, string ip, string agent, string mailboxGuid, string instance)
         {
             string p = protocol ?? "Other";
             switch (p.ToLowerInvariant())
@@ -1371,8 +1367,8 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
 
         void LoadStoredDays()
         {
-            // A session key starts with its day: one seek per stored day in ix_session_key. SELECT DISTINCT day read
-            // every session (24 s at the start of each collection on a hard disk of the lab).
+            // A session key starts with its day: one seek per stored day in ix_session_key. SELECT DISTINCT day would
+            // read every session.
             using (var c = _store.Command("SELECT skey FROM client_session WHERE skey > @after ORDER BY skey LIMIT 1;"))
             {
                 var after = c.Parameters.Add("@after", SqliteType.Text);
@@ -1478,14 +1474,10 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
 
         void AddToSession(ApplyFile f, AccessRecord r, bool failure, bool slow)
         {
-            if (r.FromBackEnd && r.Session == null) return;
-            var s = r.Session;
-            if (s == null)
-            {
-                string day = r.Day;
-                string key = day + "|" + r.User + "|" + r.KeyRest;
-                s = FindSession(key, r.TimeMs, () => NewSession(key, day, r.User, r.Protocol));
-            }
+            if (r.FromBackEnd) return;
+            string day = r.Day;
+            string key = day + "|" + r.User + "|" + r.KeyRest;
+            var s = FindSession(key, r.TimeMs, () => NewSession(key, day, r.User, r.Protocol));
             Touch(s);
             Extend(s, r.TimeMs);
             bool head = TakeHeadPlace(s, r.TimeMs);
@@ -1531,7 +1523,7 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
             bool soft = !kept && (head || starts);
             bool notable = kept || soft;
             // Most requests of a long session are folded into the last batch step: the step object is created only when it is kept.
-            if (!FoldStep(s, fs, r.TimeMs, front, back, action, failure ? 1 : 0, r.DurationMs, notable))
+            if (!FoldStep(fs, r.TimeMs, front, back, action, failure ? 1 : 0, r.DurationMs, notable))
             {
                 var step = new SessionStep
                 {
@@ -1599,7 +1591,7 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
         /// The folding of AddStep for a step of one request (count 1) that is not created yet: true when the request was added to the last
         /// batch step of its file, false when AddStep must be called with the step (same rules, same order).
         /// </summary>
-        bool FoldStep(ClientSession s, FileSteps fs, long t, string front, string back, string action, int failures, long ms, bool notable)
+        bool FoldStep(FileSteps fs, long t, string front, string back, string action, int failures, long ms, bool notable)
         {
             var last = fs.Last;
             bool full = fs.Count >= _o.MaxSegmentSteps && !(failures > 0 && fs.Count < 2 * _o.MaxSegmentSteps);
@@ -1921,11 +1913,11 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
                 // names the person. Without the instance or the mailbox, two people on one address can share the key: no evidence.
                 string name = b.Upn ?? b.User, sid;
                 if (name != null && b.Instance != null && b.MailboxGuid != null && !SidForm(name)
-                    && _sidKeys.TryGetValue(day + "|" + SessionKeyRest("Mapi", b.Ip, null, null, b.MailboxGuid, b.Instance), out sid) && sid != null)
+                    && _sidKeys.TryGetValue(day + "|" + SessionKeyRest("Mapi", b.Ip, null, b.MailboxGuid, b.Instance), out sid) && sid != null)
                     _identities.Add(sid, IdentityMap.MapiBackEnd, name, 1, b.T, b.T, IdentityNow());
             }
             string user = Canonical(b.User);
-            string key = SessionKey(day, user, "Mapi", b.Ip, null, null, b.MailboxGuid, b.Instance);
+            string key = SessionKey(day, user, "Mapi", b.Ip, null, b.MailboxGuid, b.Instance);
             var s = FindSession(key, b.T, () => NewSession(key, day, user, "Mapi"));
             Touch(s);
             Extend(s, b.T);
@@ -2115,7 +2107,7 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
             }
             string user = Canonical(b.User);
             string day = _days.Day(b.T);
-            string key = SessionKey(day, user, "Eas", null, b.Agent, b.Device, null, null);
+            string key = SessionKey(day, user, "Eas", null, b.Agent, null, null);
             var s = FindSession(key, b.T, () => NewSession(key, day, user, "Eas"));
             Touch(s);
             Extend(s, b.T);
@@ -2348,7 +2340,7 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
                 {
                     // One connection more for the session of this client.
                     string day = _days.Day(l.T);
-                    string key = SessionKey(day, user, protocol, x.ClientIp, null, null, null, null);
+                    string key = SessionKey(day, user, protocol, x.ClientIp, null, null, null);
                     var s = FindSession(key, l.T, () => NewSession(key, day, user, protocol));
                     if (l.T >= _o.DetailCutoffMs) { s.Connections++; Touch(s); }
                 }
@@ -2390,7 +2382,6 @@ first_error,last_error,backend,connections,auth_modes,field_ms FROM client_sessi
             using (var tx = _store.Begin())
             {
                 _writer = writer;
-                _writer.Use(tx);
                 _tx = tx;
                 var touched = new HashSet<ClientSession>();
                 try

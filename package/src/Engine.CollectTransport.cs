@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, collection of the transport history
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The queue log, the connectivity log and the performance log (kinds QueueLog, Connectivity and PerfLog of the collector). The parse stage of a
 //  kind reads the new part of a file and returns the new read position; the apply stage writes what the parse stage kept.

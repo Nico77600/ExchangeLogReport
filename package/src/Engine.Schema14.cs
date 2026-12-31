@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 2b: schema 14
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  Schema 14 adds, in one step after schema 13:
 //    smtp_connection_hour  additive counters of the SMTP sessions per hour, with or without mail
@@ -46,7 +45,7 @@ namespace ExchangeLogReport
 
         internal const string RulesVersionKey = "recipient_rules_version", RecomputeKey = "schema14_recompute",
             SmtpConnectionsSinceKey = "smtp_connections_since_ms", TlsDetailSinceKey = "tls_detail_since_ms", CustomDataSinceKey = "custom_data_since_ms",
-            EasEvidenceScanKey = "identity_evidence_scan_eas", DiscoverLastKey = "discover_last_ms";
+            DiscoverLastKey = "discover_last_ms";
 
         /// <summary>
         /// true: the opening of a database leaves the recomputation of the message rows in message_rollup_dirty (the end of a collection that defers its
@@ -141,7 +140,7 @@ namespace ExchangeLogReport
 
         // ------------------------------------------------------------------ the hooks
 
-        /// <summary>Counts the queued rollup rows in the hourly statistics and the queued SMTP hours in the TLS counts (the statistics lot); called where the rollups are reconciled, in the same transaction.</summary>
+        /// <summary>Counts the queued rollup rows in the hourly statistics and the queued SMTP hours in the TLS counts; called where the rollups are reconciled, in the same transaction.</summary>
         partial void RefreshSchema14Derived(SqliteTransaction tx);
 
         /// <summary>The retention of the schema-14 tables; the three cutoffs are those of Purge. LastSchema14Purged is the number of rows it removed.</summary>

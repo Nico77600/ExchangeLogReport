@@ -189,7 +189,7 @@
     return row;
   }
 
-  function chronologyNode(chrono, onTech) {
+  function chronologyNode(chrono) {
     const box = api.make("div");
     const several = (chrono.sendings || []).length > 1;
     for (const sending of chrono.sendings || []) {
@@ -214,7 +214,7 @@
     return __exl.chronology ? __exl.chronology.of(data) : null;
   }
 
-  function banners(chrono, row) {
+  function banners(chrono) {
     const box = api.make("div");
     for (const mark of chrono.marks || []) {
       if (!mark || !mark.text) continue;
@@ -351,7 +351,7 @@
     root.append(api.make("p", "msg-note", "Grouped by server, in the order the message travelled. Times are those of the server logs."));
     root.append(chronologyNode(chrono));
 
-    const banner = banners(chrono, row);
+    const banner = banners(chrono);
     const messageId = cell(row, "Message ID");
     root.append(api.make("h3", null, messageId ? "Is it one message? (identity)" : "Identity"));
     root.append(kv([

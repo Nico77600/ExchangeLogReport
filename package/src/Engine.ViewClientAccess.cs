@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report and portal: client access view
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The figures of the Client access view: the tiles (failed and slow requests, sessions with failures, slow sessions), the client requests over time,
 //  and one entry per protocol (requests, failures, users, average and slowest latency seen by the clients, the kind of authentication in use). The report

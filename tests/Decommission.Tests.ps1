@@ -489,13 +489,13 @@ Describe 'Servers to decommission in the page' -Tag 'Browser' -Skip:$script:NoEd
     It 'marks the listed servers on their lines of the Mail flow overview and on their cards of Queues over time' {
         Open-Fresh $script:ListedUrl
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#views .vbtn")].find(b => b.textContent === "Mail flow").click(), true' | Out-Null
-        Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-overview-mail .mf-panel td[data-server]").length > 0' 60 | Should -BeTrue
+        Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-overview-mail .mf-panel td[data-server] .pill.decom").length > 0' 60 | Should -BeTrue
         $lines = Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-overview-mail .mf-panel td[data-server]")].map(c => c.dataset.server + ":" + c.querySelectorAll(".pill.decom").length).join(",")'
         $lines | Should -Match 'DEMO02:1'
         $lines | Should -Match 'DEMO03:1'
         $lines | Should -Not -Match 'DEMO01:1'
         Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tabs button")].find(b => b.firstChild.textContent === "Queues over time").click(), true' | Out-Null
-        Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues summary[data-server]").length > 0' 60 | Should -BeTrue
+        Wait-ExlJs $script:Edge 'document.querySelectorAll("#tab-panel-queues summary[data-server] .pill.decom").length > 0' 60 | Should -BeTrue
         $cards = Invoke-ExlJs $script:Edge '[...document.querySelectorAll("#tab-panel-queues summary[data-server]")].map(c => c.dataset.server + ":" + c.querySelectorAll(".pill.decom").length).join(",")'
         $cards | Should -Match 'DEMO0[23]:1'
         $cards | Should -Not -Match 'DEMO01:1'

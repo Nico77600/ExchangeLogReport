@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, report of the health of the host
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The state of the collection host in the report header (ReportBuilder.ContributeHealth, declared in Engine.Report.cs, is implemented here):
 //  the scheduled tasks and the age of the Discover directory, as the host script read them, copied to ext.health; the connectors and transport

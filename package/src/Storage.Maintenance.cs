@@ -3,12 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
-using ExchangeLogReport;
 using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport.Storage;

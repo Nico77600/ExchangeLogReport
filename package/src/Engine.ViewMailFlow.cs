@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine: mail flow overview
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The figures of the Mail flow overview: five tiles (slower than the late limit, refused or not delivered or pending, deferred, back pressure, highest
 //  queue) and one line per server; for an Edge Transport report six tiles (received from the Internet, sent to the Internet, refused during SMTP, slower than the

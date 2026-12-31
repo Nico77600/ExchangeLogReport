@@ -79,7 +79,6 @@ namespace ExchangeLogReport
             long _bytes;
             public readonly long LimitBytes;
             public long Reads { get; private set; }
-            public long DecodedBytes { get; private set; }
 
             public TranscriptCache(Store store, long limit) { _store = store; LimitBytes = limit; }
 
@@ -96,7 +95,6 @@ namespace ExchangeLogReport
                     text = S(row[0]);
                 Reads++;
                 long bytes = ReportMemory.Bytes(text) + 128;
-                if (text != null) DecodedBytes += text.Length * 2L;
                 if (bytes <= LimitBytes)
                 {
                     while (_bytes + bytes > LimitBytes && _recent.Count > 0)

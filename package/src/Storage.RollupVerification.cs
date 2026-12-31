@@ -3,12 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using ExchangeLogReport;
 using Microsoft.Data.Sqlite;
 
 namespace ExchangeLogReport.Storage;
@@ -378,9 +375,8 @@ CREATE TABLE message_rollup_dirty(kind TEXT NOT NULL,identity TEXT COLLATE BINAR
                 limits.ExecuteNonQuery();
             }
             string? sortDirectory = PointReads ? null : SortDirectory(db, version);
-            // The rows derived by the lots of the version are verified by their own code, outside the snapshot transaction below.
+            // The rows derived in schema 14 are verified by their own code, outside the snapshot transaction below.
             if (version >= 14) VerifySchema14Derived(db, storedOrder);
-            if (version >= 15) VerifySchema15Derived(db);
             using var tx = db.BeginTransaction(deferred: true);
             SqliteCommand Command(string sql)
             {

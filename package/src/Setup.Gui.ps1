@@ -965,7 +965,6 @@ function New-SetupPageServers {
     [void]$card.Body.Children.Add($row2)
     [void]$page.Children.Add($card.Card)
 
-    $policy = Get-SetupSavePolicy -Model $model
     $discover = New-SetupCard (Get-SetupText 'servers.discover.card')
     $line = New-SetupStack 'Horizontal'
     $button = New-SetupButton (Get-SetupText 'button.discover') 'Servers.Discover'
@@ -1505,7 +1504,6 @@ function New-SetupPageStart {
     if ($model.SaveResult -and $model.SaveResult.CredentialError) { [void]$page.Children.Add((New-SetupMessage 'warn' (Get-SetupText 'start.credential.failed' @($model.SaveResult.CredentialError)))) }
     $card = New-SetupCard (Get-SetupText 'start.card') (Get-SetupText 'start.lead')
     $list = New-SetupStack
-    $policy = Get-SetupSavePolicy -Model $model
     $enabled = $model.Facts.Elevated -and -not @($model.Facts.Findings).Count -and -not $model.Busy
     $firstOpen = $true
     foreach ($step in @(Get-SetupCommandRows -Model $model)) {
@@ -1751,7 +1749,6 @@ function Show-SetupDialog {
     foreach ($name in 'Header', 'StepperCard', 'PageScroll', 'Actions') { $c[$name].IsEnabled = $false }
     [System.Windows.Input.KeyboardNavigation]::SetTabNavigation($c.DialogCard, [System.Windows.Input.KeyboardNavigationMode]::Cycle)
     $c.Overlay.Visibility = [System.Windows.Visibility]::Visible
-    $first = @($c.DialogButtons.Children | Where-Object IsEnabled | Select-Object -Last 1)
     $null = $c.Overlay.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Loaded, [Action]{ [void]$script:SetupGui.Controls.DialogCard.MoveFocus([System.Windows.Input.TraversalRequest]::new([System.Windows.Input.FocusNavigationDirection]::First)) })
 }
 

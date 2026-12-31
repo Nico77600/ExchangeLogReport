@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, part 2: SQLite store
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  Tables (all times in Unix ms, UTC)
 //    run              one row per execution
@@ -84,7 +83,7 @@ namespace ExchangeLogReport
         /// <summary>SQLite page cache of a collection, in KB (set before opening the store; 256 MB by default).</summary>
         public static int CacheKilobytes = 262144;
         /// <summary>Page size of a NEW database (an existing one keeps its own). 16 KB: fewer and larger writes, on a
-        /// hard disk the copy of the WAL into the database took 2.6 times less time than with 4 KB pages (lab, 2.0.0).</summary>
+        /// hard disk the copy of the WAL into the database takes less than half the time it takes with 4 KB pages.</summary>
         public static int PageSize = 16384;
         readonly SqliteConnection _db;
         SqliteTransaction _reportSnapshot;
@@ -877,23 +876,6 @@ SELECT id FROM source_file WHERE server=@s AND kind=@k AND file_key=@fk;", tx))
                 c.Parameters.AddWithValue("@l", f.Lines); c.Parameters.AddWithValue("@kp", f.Kept); c.Parameters.AddWithValue("@n", f.Noise);
                 c.Parameters.AddWithValue("@u", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 c.ExecuteNonQuery();
-            }
-        }
-
-        public void AddNoise(long runId, string server, string kind, Dictionary<string, long> reasons, SqliteTransaction tx)
-        {
-            if (reasons == null || reasons.Count == 0) return;
-            using (var c = Command(@"INSERT INTO noise(run_id,server,kind,reason,lines) VALUES(@r,@s,@k,@why,@n)
-ON CONFLICT(run_id,server,kind,reason) DO UPDATE SET lines=lines+excluded.lines;", tx))
-            {
-                var pr = c.Parameters.Add("@r", SqliteType.Integer); var ps = c.Parameters.Add("@s", SqliteType.Text);
-                var pk = c.Parameters.Add("@k", SqliteType.Text); var pw = c.Parameters.Add("@why", SqliteType.Text);
-                var pn = c.Parameters.Add("@n", SqliteType.Integer);
-                foreach (var kv in reasons)
-                {
-                    pr.Value = runId; ps.Value = server; pk.Value = kind; pw.Value = kv.Key; pn.Value = kv.Value;
-                    c.ExecuteNonQuery();
-                }
             }
         }
 

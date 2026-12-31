@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0.0' }
 
-# The stored result of a message (lot P05, step c): the reconciliation writes the family, the code, the sendings and the marks of every message from
+# The stored result of a message: the reconciliation writes the family, the code, the sendings and the marks of every message from
 # its events, in the collection and in the recomputation; the portal lists, filters and counts on them; the verification recomputes them. The
 # result follows the end of the logs, the expiry time, the set of collected servers and the Discover snapshots, without a new event.
 

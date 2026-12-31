@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, portal: mail statistics
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The mail statistics in the portal: GET /api/smtp/statistics (route registered in Engine.Serve.cs), which takes the parameters of every selection
 //  and direction (Inbound, Outbound or Internal; Receive, Send and the spellings of the tracking log are accepted). The answer has the shape of
@@ -12,7 +11,6 @@
 // =============================================================================
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
 namespace ExchangeLogReport
 {

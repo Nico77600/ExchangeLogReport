@@ -2,7 +2,6 @@
 //  Exchange Log Report - engine, anonymised report
 // -----------------------------------------------------------------------------
 //  Author  : Nicolas Fabert
-//  Version : 3.1.0
 //
 //  The anonymised export (ReportBuilder.ApplyAnonymisation, declared in Engine.Report.cs, is implemented here): it runs last, on the finished
 //  datasets, and transforms every column by its class (Engine.Vocabulary.cs):

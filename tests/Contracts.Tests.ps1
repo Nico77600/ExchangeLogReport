@@ -446,8 +446,9 @@ Describe 'Result vocabulary' {
         ([ExchangeLogReport.StatClasses]::SizeKb -join ',') | Should -BeExactly '10,100,1024,10240,25600'
     }
 
-    It 'classifies a message as no result until the rules are written' {
-        $result = Invoke-Internal 'ExchangeLogReport.ResultModel' 'Classify' $null @($null, $null, $null, $null, 0L, 0L)
+    It 'gives no result for a message without a journey and without rules' {
+        $context = [Activator]::CreateInstance([ExchangeLogReport.Store].Assembly.GetType('ExchangeLogReport.ResultContext', $true))
+        $result = Invoke-Internal 'ExchangeLogReport.ResultModel' 'ClassifyJourney' $null @($null, $context)
         [string]$result.Family | Should -BeExactly 'None'
         [string]$result.Code | Should -BeExactly 'Unknown'
         $result.Sendings | Should -Be 1

@@ -765,7 +765,7 @@ try {
                 $exitCode = if ($mail.Refused.Count) { 2 } else { 0 }
             }
             else {
-                $advice = Get-ExlMailFailureAdvice -Settings $settings -Cause $mail.Cause -Error $mail.Error
+                $advice = Get-ExlMailFailureAdvice -Settings $settings -Cause $mail.Cause
                 Write-ExlErrorBlock -Title 'Test message not sent' -Values $values -Cause $advice.Cause -Detail $mail.Error -NextSteps $advice.NextSteps
                 $exitCode = 1
             }
@@ -1054,7 +1054,7 @@ try {
         }
         $values = [ordered]@{}
         $values['Period'] = @('Calendar', $periodText)
-        $byView = Get-ExlReportSummaryValue -Report $report -ReportType $ReportType -DecommissionServers $settings.Report.DecommissionServers
+        $byView = Get-ExlReportSummaryValue -Report $report -DecommissionServers $settings.Report.DecommissionServers
         foreach ($key in $byView.Keys) { $values[$key] = $byView[$key] }
         $values['Folder'] = @('Folder', $report.Folder)
         if ($report.HtmlPath) { $values['Open'] = @('Report', $report.HtmlPath) }

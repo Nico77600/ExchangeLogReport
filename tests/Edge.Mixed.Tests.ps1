@@ -108,7 +108,7 @@ Describe 'A report of Mailbox servers and Edge Transport servers' {
         @($summary['items'] | ForEach-Object { $_['id'] }) | Should -Be @('read', 'mail', 'client', 'usage', 'health')
     }
     It 'counts the Edge servers apart in the command line box, and says its Mail flow as a report of Mailbox servers does' {
-        $r = & (Get-Module ExchangeLogReport) { param($report) Get-ExlReportSummaryValue -Report $report -ReportType Detailed -DecommissionServers @() } $script:Mixed.Result
+        $r = & (Get-Module ExchangeLogReport) { param($report) Get-ExlReportSummaryValue -Report $report -DecommissionServers @() } $script:Mixed.Result
         $r['Servers'][1] | Should -Match '^4 in the report · \d+ really used · 3 Edge Transport$'
         @($r.Keys) | Should -Contain 'Client access'
         @($r.Keys) | Should -Contain 'Usage'

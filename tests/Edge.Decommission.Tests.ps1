@@ -130,7 +130,7 @@ Describe 'Servers to decommission in the rest of the report' {
         $item[0]['text'] | Should -Match 'still used: EDGE01, EDGE02'
     }
     It 'writes the line of the command line box: the servers listed, which are ready, and what is still used' {
-        $r = & (Get-Module ExchangeLogReport) { param($report) Get-ExlReportSummaryValue -Report $report -ReportType Usage -DecommissionServers @('EDGE01', 'EDGE02', 'EDGE03') } $script:Report
+        $r = & (Get-Module ExchangeLogReport) { param($report) Get-ExlReportSummaryValue -Report $report -DecommissionServers @('EDGE01', 'EDGE02', 'EDGE03') } $script:Report
         $lines = @($r['Decommission'])
         $lines[0] | Should -Be 'Broom'
         $lines[1] | Should -Be "3 server(s) listed $([char]0x00B7) 1 ready to remove"

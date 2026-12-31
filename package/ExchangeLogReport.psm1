@@ -2916,7 +2916,6 @@ function Start-ExlServe {
     foreach ($warning in $decommission.Warnings) { Write-ExlItem Warn $warning }
     $cancel = [Threading.CancellationTokenSource]::new()
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $stopReason = $null
     # Notices of the portal while it runs: what needs the operator's eye is shown at once; the rest is in the summary.
     $show = {
         $kind = $null; $text = $null
@@ -4259,7 +4258,7 @@ function Get-ExlReportSummaryValue {
         report itself (its counts, its servers and the description of its views); a figure that the report does not hold is left out, and so is a view
         whose figures are not there.
     #>
-    param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][ValidateSet('Usage', 'Detailed')][string]$ReportType, [AllowNull()][string[]]$DecommissionServers)
+    param([Parameter(Mandatory)]$Report, [AllowNull()][string[]]$DecommissionServers)
     $dot = [char]0x00B7
     $counts = if ($Report.PSObject.Properties['Counts'] -and $Report.Counts) { $Report.Counts } else { @{} }
     $ext = if ($Report.PSObject.Properties['Ext']) { $Report.Ext }
@@ -5449,7 +5448,6 @@ $script:IntegrityKeyName = 'ExchangeLogReport.seal.key'
 $script:IntegrityPublicKeyName = 'ExchangeLogReport.seal.pub'
 $script:IntegrityKeyFormat = 1
 $script:IntegrityEntropyBytes = 32
-$script:IntegrityWarned = $false
 
 function Get-ExlIntegrityPath {
     <# The signing key file and its public key file: in the folder of the configuration file (or of the package, without a settings object). #>
@@ -7058,7 +7056,7 @@ function Get-ExlMailFailureAdvice {
         What a failed send means and what to check, from the cause the engine named (SmtpSender: it does not depend on the language of Windows).
         Returns Cause (one line) and NextSteps. The text of the system is shown apart, once, by the caller.
     #>
-    param([Parameter(Mandatory)]$Settings, [string]$Cause, [string]$Error)
+    param([Parameter(Mandatory)]$Settings, [string]$Cause)
     $m = $Settings.Mail
     $target = '{0}:{1}' -f $m.SmtpServer, $m.Port
     $guide = 'User guide, chapter 3, step 7 (Option: receive the reports by e-mail).'

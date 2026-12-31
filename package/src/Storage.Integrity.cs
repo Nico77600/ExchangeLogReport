@@ -7,12 +7,10 @@
 // migration), so the same command verifies the source and the copy.
 #nullable enable
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using ExchangeLogReport;
 
 namespace ExchangeLogReport.Storage;
 

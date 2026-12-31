@@ -153,7 +153,6 @@ $required = @($signed) + @(
     'src\Storage.RollupVerification.cs'
     'src\Storage.Safety.cs'
     'src\Storage.Schema14Verification.cs'
-    'src\Storage.Schema15Verification.cs'
     'lib\sqlite\Microsoft.Data.Sqlite.dll'
     'lib\sqlite\SQLitePCLRaw.core.dll'
     'lib\sqlite\SQLitePCLRaw.provider.e_sqlite3.dll'
