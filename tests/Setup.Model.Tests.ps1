@@ -370,6 +370,10 @@ Describe 'The check of a candidate has a real time limit' {
         (Get-SetupVerdict $m).Valid | Should -BeTrue
         $slow = New-TestModel $script:Four
         $slow.Model.Worker = $null
+        # The check itself is made slow: a quick one can end before the wait begins, and its answer is then given, whatever the limit.
+        $setup = [powershell]::Create((Get-SetupWorker -Model $slow.Model).Runspace)
+        try { [void]$setup.AddScript('function global:Invoke-SetupValidation { param($Data, $Root, $Path, $PathsFile) Start-Sleep -Seconds 60 }').Invoke(); $setup.HadErrors | Should -BeFalse }
+        finally { $setup.Dispose() }
         $previous = $script:SetupValidationSeconds
         try {
             $script:SetupValidationSeconds = 0.001
