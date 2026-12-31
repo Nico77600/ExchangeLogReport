@@ -97,7 +97,7 @@ internal sealed record StorageOptions(string Database, StorageMode StorageMode)
 
 public static class StorageCli
 {
-    internal static string Version { get; private set; } = "3.3.1";
+    internal static string Version { get; private set; } = "3.3.2";
 
     private const string Usage =
         "Read-only audit:\n" +

@@ -56,6 +56,20 @@ Describe 'The host' {
         } finally { $case.Store.Dispose() }
     }
 
+    It 'gives the engine the retention of the queue history (Storage) of the configuration, which is a dictionary' {
+        $case = New-Case
+        try {
+            $global:ExlAsked = @{}
+            Mock -ModuleName ExchangeLogReport Set-ExlOption { $global:ExlAsked[$Name] = $Value; $true }
+            $settings = [ordered]@{ Sources = [pscustomobject]@{ PerformanceCounters = $true; PerformanceCounterDatabases = $true }; Servers = @([pscustomobject]@{ Name = 'bad\name'; Role = 'Mailbox' })
+                Storage = [ordered]@{ QueueRetentionDays = 30; QueueDetailRetentionDays = 7 }; Zone = [TimeZoneInfo]::Utc }
+            $now = 1795000000000
+            [void](Invoke-ExlCounterCollection -Store $case.Store -Settings $settings -NowMs $now)
+            $global:ExlAsked['QueueCutoffMs'] | Should -Be ($now - 30L * 86400000)
+            $global:ExlAsked['QueueDetailCutoffMs'] | Should -Be ($now - 7L * 86400000)
+        } finally { $case.Store.Dispose(); Remove-Variable ExlAsked -Scope Global }
+    }
+
     It 'shows one line per server: the age of the newest sample, or no measurement, and says when the source is off' {
         $case = New-Case
         try {

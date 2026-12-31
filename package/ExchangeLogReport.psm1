@@ -21,7 +21,7 @@
 
 .NOTES
     Author  : Nicolas Fabert
-    Version : 3.3.1
+    Version : 3.3.2
     History : see CHANGELOG.md
 
     This Script is a Personal project.
@@ -32,7 +32,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:ToolVersion = '3.3.1'
+$script:ToolVersion = '3.3.2'
 $script:ToolRoot = $PSScriptRoot
 # The owner certificate pinned by the verifier (src\Test-PackageIntegrity.ps1) and by the entry script; PackageVerified is set once the
 # verifier has accepted the tree in this process. VerifiedManifest then holds what the verifier returned: the root, the SHA256 that the signed
@@ -2995,7 +2995,7 @@ function Get-ExlCollectedUntil {
         Write-ExlLog 'DEBUG' "The end of the last collection could not be read for the start of the portal: $($_.Exception.Message)"
         return [pscustomobject]@{ Ms = $null; Text = $null }
     }
-    $text = if ($null -eq $last) { 'no collection recorded yet' } else { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Zone), (Format-ExlDuration ([Math]::Max(0, $NowMs - $last) / 1000.0)) }
+    $text = if ($null -eq $last) { 'no collection recorded yet' } else { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Zone), (Format-ExlDuration ([Math]::Max(0L, $NowMs - $last) / 1000.0)) }
     return [pscustomobject]@{ Ms = $last; Text = $text }
 }
 function Test-ExlReportUsesDataAsCollected {
@@ -3059,7 +3059,7 @@ function Resolve-ExlReportCollection {
         finally { $store.Dispose() }
     }
     $maxAge = [int]$Settings.Report.MaxDataAgeMinutes
-    $when = if ($null -ne $last) { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Settings.Zone), (Format-ExlDuration ([Math]::Max(0, $NowMs - $last) / 1000.0)) }
+    $when = if ($null -ne $last) { 'collected until {0} ({1} ago)' -f (Format-ExlLocalTime $last $Settings.Zone), (Format-ExlDuration ([Math]::Max(0L, $NowMs - $last) / 1000.0)) }
     $r = [pscustomobject]@{ Collect = $false; NoData = $false; LastMs = $last; Text = $when }
     if ($Collect) {
         $r.Collect = $true
@@ -3693,9 +3693,10 @@ function Invoke-ExlCounterCollection {
         $request.Server = [string]$server.Name
         $request.Role = if ($server.Role -eq 'Edge') { 'Edge' } else { 'Mailbox' }
         $request.Databases = [bool]$sources.PerformanceCounterDatabases
-        if ($Settings.PSObject.Properties['Storage'] -and $Settings.Storage) {
-            [void](Set-ExlOption -Options $request -Name 'QueueCutoffMs' -Value ($NowMs - [long]$Settings.Storage.QueueRetentionDays * 86400000L))
-            [void](Set-ExlOption -Options $request -Name 'QueueDetailCutoffMs' -Value ($NowMs - [long]$Settings.Storage.QueueDetailRetentionDays * 86400000L))
+        $storage = Get-ExlMember $Settings 'Storage'
+        if ($storage) {
+            [void](Set-ExlOption -Options $request -Name 'QueueCutoffMs' -Value ($NowMs - [long]$storage.QueueRetentionDays * 86400000L))
+            [void](Set-ExlOption -Options $request -Name 'QueueDetailCutoffMs' -Value ($NowMs - [long]$storage.QueueDetailRetentionDays * 86400000L))
         }
         $requests.Add($request)
     }
@@ -4262,7 +4263,9 @@ function Get-ExlReportSummaryValue {
     $dot = [char]0x00B7
     $counts = if ($Report.PSObject.Properties['Counts'] -and $Report.Counts) { $Report.Counts } else { @{} }
     $ext = if ($Report.PSObject.Properties['Ext']) { $Report.Ext }
-    $serverRows = if ($Report.PSObject.Properties['ServerRows'] -and $Report.ServerRows) { $Report.ServerRows } else { @() }
+    # Assigned directly: the output of an if statement would turn a list of one row into the cells of that row.
+    $serverRows = @()
+    if ($Report.PSObject.Properties['ServerRows'] -and $Report.ServerRows) { $serverRows = $Report.ServerRows }
     $serverColumns = @(if ($Report.PSObject.Properties['Schema'] -and $Report.Schema -and $Report.Schema.ContainsKey('servers')) { $Report.Schema['servers'] | ForEach-Object { $_.Name } })
     $number = { param([string]$Name) if ($counts.ContainsKey($Name)) { [long]$counts[$Name] } }
     # The total of a column of the servers dataset: the figure of the header tile of the page, which sums the same column.
@@ -5006,9 +5009,10 @@ function Get-ExlDiscoverHealth {
     $dates = [Collections.Generic.List[datetime]]::new()
     $recorded = [Collections.Generic.List[datetime]]::new()
     $zero = [datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-    if ($Settings.PSObject.Properties['Discovery'] -and $Settings.Discovery -and $Settings.Discovery.When) {
+    $written = Get-ExlMember (Get-ExlMember $Settings 'Discovery') 'When'
+    if ($written) {
         $when = [datetimeoffset]::MinValue
-        if ([datetimeoffset]::TryParse([string]$Settings.Discovery.When, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$when)) { $dates.Add($when.UtcDateTime) }
+        if ([datetimeoffset]::TryParse([string]$written, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$when)) { $dates.Add($when.UtcDateTime) }
     }
     if ($Store) {
         try {
@@ -5019,8 +5023,9 @@ function Get-ExlDiscoverHealth {
         catch { Write-ExlLog 'DEBUG' "The date of the last Discover snapshot could not be read: $($_.Exception.Message)" }
     }
     try {
-        if ($Settings.PSObject.Properties['PathsFile'] -and $Settings.PathsFile) {
-            $folder = Join-Path (Split-Path ([string]$Settings.PathsFile) -Parent) 'discovery'
+        $pathsFile = [string](Get-ExlMember $Settings 'PathsFile')
+        if ($pathsFile) {
+            $folder = Join-Path (Split-Path $pathsFile -Parent) 'discovery'
             if (Test-Path -LiteralPath $folder -PathType Container) {
                 foreach ($file in [IO.Directory]::EnumerateFiles($folder, 'ExchangeLogReport.directory.*.json')) {
                     $m = [regex]::Match([IO.Path]::GetFileName($file), '^ExchangeLogReport\.directory\.(\d{8}T\d{6}Z)\.json$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -5074,9 +5079,10 @@ function Import-ExlDirectorySnapshot {
     #>
     param([Parameter(Mandatory)]$Store, [Parameter(Mandatory)]$Settings)
     $engine = Get-ExlDirectoryEngine
-    if (-not $engine -or -not $Settings.PSObject.Properties['PathsFile'] -or -not $Settings.PathsFile) { return }
+    $pathsFile = [string](Get-ExlMember $Settings 'PathsFile')
+    if (-not $engine -or -not $pathsFile) { return }
     try {
-        $import = $engine::Import($Store, [IO.Path]::Combine([IO.Path]::GetDirectoryName([string]$Settings.PathsFile), 'discovery'))
+        $import = $engine::Import($Store, [IO.Path]::Combine([IO.Path]::GetDirectoryName($pathsFile), 'discovery'))
         foreach ($line in @($import.Messages)) {
             $m = Split-ExlEngineMessage $line
             if (-not $m) { continue }

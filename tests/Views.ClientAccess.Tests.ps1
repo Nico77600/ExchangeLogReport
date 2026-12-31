@@ -171,6 +171,20 @@ Describe 'The figures in the description of a report' {
         $t['unresolved'] | Should -Be 0
         $f['serverSide']['collected'] | Should -BeFalse
     }
+    It 'says that performance counters are collected when an hour or a day of the period holds one for a server of the selection' {
+        $end = $script:Day + 86400000
+        $path = New-ClientDatabase 'counters'
+        $add = { param([string]$Sql) $store = [ExchangeLogReport.Store]::new($path, $false, 'synthetic'); try { $store.Exec($Sql) } finally { $store.Dispose() } }
+        $collected = { param([hashtable]$Options = @{}) (Get-Figures (Get-Report $path $script:Day $end $Options))['serverSide']['collected'] }
+        & $add "INSERT INTO perf_stat_hour(hour_ms,server,counter,instance,n,sum,min,max) VALUES($($script:Day - 2 * $script:Hour),'EX1',14,0,60,600,5,20),($end,'EX1',14,0,60,600,5,20);"
+        & $collected | Should -BeFalse -Because 'both hours are outside the period'
+        & $add "INSERT INTO perf_stat_hour(hour_ms,server,counter,instance,n,sum,min,max) VALUES($($script:Day + 3 * $script:Hour),'EX1',14,0,60,600,5,20);"
+        & $collected | Should -BeTrue
+        & $collected @{ Servers = [string[]]@('ex1') } | Should -BeTrue
+        & $collected @{ Servers = [string[]]@('EX2') } | Should -BeFalse
+        & $add "INSERT INTO perf_stat_day(day_ms,server,counter,instance,n,sum,min,max) VALUES($($script:Day),'EX2',14,0,1440,14400,5,20);"
+        & $collected @{ Servers = [string[]]@('ex2') } | Should -BeTrue
+    }
     It 'gives one entry per protocol, most requests first, with its users, failures, latency and the kind of authentication in use' {
         $f = Get-Figures (Get-Report $script:Database $script:Day ($script:Day + 86400000))
         @($f['protocols'] | ForEach-Object { $_['protocol'] }) -join ',' | Should -BeExactly 'Mapi,Eas,Ews'

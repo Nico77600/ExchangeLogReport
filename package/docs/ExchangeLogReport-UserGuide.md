@@ -1,9 +1,9 @@
 ---
 title: Exchange Log Report
 subtitle: User guide
-version: 3.3.1
+version: 3.3.2
 author: Nicolas Fabert
-updated: 2026-12-08
+updated: 2026-12-31
 ---
 
 # Exchange Log Report — User guide
@@ -861,6 +861,8 @@ Add `-Collect` to read the new lines first whatever the age of the data, `-NoCol
 **You should see:** the usual table. The first command after an update (this one, a report, even with `-NoCollect`, or the hourly collection) brings the database to the format of the new version, once. On a very large database this can take several minutes: try it first on a copy ([chapter 11, step 3](#11-database-maintenance-rare)). The tool says what it is going to change, the size of the database and how long it expects the recomputation to take, then continues without asking anything; if it is stopped, the next command finishes the work.
 
 **If not:** *The database must be upgraded once for this version before it can be read, and a collection is running*: the hourly collection is working. The command waited 2 minutes for it. Run the command again when the collection has finished (a few minutes later).
+
+**From 3.3.0 or 3.3.1 to 3.3.2.** Replace the files of the tool and keep your `config` and `data` folders. The next collection reads what `-Mode Discover` recorded: the names of the transport rules and connectors, and *Sent to Edge*, then appear in the reports and the portal. If you have not run `-Mode Discover` since version 3.2, run it once.
 
 **From 3.2 to 3.3.** Replace the files of the tool, keep your `config` and `data` folders, then run the command above once, from a console run as administrator.
 

@@ -171,11 +171,30 @@ namespace ExchangeLogReport
                 { "tiles", tiles },
                 { "chart", Chart(q, perHour, perDay, oldest) },
                 { "protocols", list },
-                { "serverSide", new Dictionary<string, object>(StringComparer.Ordinal) { { "collected", false } } }
+                { "serverSide", new Dictionary<string, object>(StringComparer.Ordinal) { { "collected", CountersCollected(command, q) } } }
             };
             var off = NotCollected(command, q);
             if (off.Length > 0) result["notCollected"] = off;
             return result;
+        }
+
+        /// <summary>A performance counter is stored for a server of the selection in the period, in the hours that are kept or in the days they were rolled up into.</summary>
+        static bool CountersCollected(Func<string, SqliteCommand> command, ClientAccessQuery q)
+        {
+            var wanted = (q.Servers ?? new string[0]).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
+            string servers = wanted.Length == 0 ? "" : " AND server COLLATE NOCASE IN (" + string.Join(",", wanted.Select((x, i) => "@cs" + i.ToString(CultureInfo.InvariantCulture))) + ")";
+            foreach (var table in new[] { new { Name = "perf_stat_hour", Time = "hour_ms", Span = Store.HourMs }, new { Name = "perf_stat_day", Time = "day_ms", Span = 24 * Store.HourMs } })
+            {
+                using (var c = command("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='" + table.Name + "';")) if (L(c.ExecuteScalar()) == 0) continue;
+                using (var c = command("SELECT EXISTS(SELECT 1 FROM " + table.Name + " WHERE " + table.Time + ">@ca AND " + table.Time + "<@cb" + servers + ");"))
+                {
+                    c.Parameters.AddWithValue("@ca", q.From - table.Span);
+                    c.Parameters.AddWithValue("@cb", q.To);
+                    for (int i = 0; i < wanted.Length; i++) c.Parameters.AddWithValue("@cs" + i.ToString(CultureInfo.InvariantCulture), wanted[i]);
+                    if (L(c.ExecuteScalar()) != 0) return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The servers of the selection that are not read for client access (server_profile, at the end of the period), by name; none when no server says so.</summary>

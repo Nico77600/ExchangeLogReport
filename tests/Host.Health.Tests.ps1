@@ -367,7 +367,7 @@ Describe 'Discover: age of the directory' {
         function New-DiscoverSettings([string]$Name, $When = $null, [int]$MaxAge = 30) {
             $dir = Join-Path $TestDrive $Name
             [void][IO.Directory]::CreateDirectory((Join-Path $dir 'discovery'))
-            [pscustomobject]@{
+            [ordered]@{
                 PathsFile = Join-Path $dir 'ExchangeLogReport.paths.psd1'
                 Discovery = $(if ($When) { [pscustomobject]@{ When = $When } })
                 Collection = [pscustomobject]@{ DiscoverMaxAgeDays = $MaxAge }
@@ -1453,7 +1453,7 @@ namespace ExlFake {
         }
         $script:Fake = 'ExlFake.Directory' -as [type]
         $script:Settings = Import-ExlConfiguration -Path (New-HealthConfig 'engine') -Root $script:Root
-        $script:Settings | Add-Member -NotePropertyName PathsFile -NotePropertyValue 'C:\Tool\config\ExchangeLogReport.paths.psd1' -Force
+        $script:Settings['PathsFile'] = 'C:\Tool\config\ExchangeLogReport.paths.psd1'
         function Reset-Fake { $script:Fake::ImportCalls = 0; $script:Fake::StatusCalls = 0; $script:Fake::Fail = $false; $script:Fake::ImportMessages = @(); $script:Fake::StatusWarnings = @(); $script:Fake::StatusJson = '{}' }
     }
 
@@ -1535,15 +1535,14 @@ namespace ExlFake {
 
     It 'imports a real snapshot file and answers from it (runs when the engine has the directory import)' {
         if (-not ('ExchangeLogReport.DiscoverDirectory' -as [type])) { Set-ItResult -Skipped -Because 'the engine has no directory import yet'; return }
-        $dir = Join-Path $TestDrive 'real-discover'
-        $paths = Join-Path $dir 'config\ExchangeLogReport.paths.psd1'
-        $folder = Join-Path $dir 'config\discovery'
+        $config = New-HealthConfig 'real-discover-db'
+        $folder = Join-Path (Split-Path $config -Parent) 'discovery'
         [void][IO.Directory]::CreateDirectory($folder)
         $taken = [datetime]::UtcNow.AddDays(-2)
         $json = '{"schema":1,"takenUtc":"' + $taken.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture) + '","by":"CONTOSO\\admin","via":"test","transportRules":[{"guid":"00000000-0000-0000-0000-000000000001","name":"Rule one","state":"Enabled","mode":"Enforce","priority":0}],"sendConnectors":[],"edgeServers":[]}'
         [IO.File]::WriteAllText((Join-Path $folder ('ExchangeLogReport.directory.{0}.json' -f $taken.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture))), $json)
-        $settings = Import-ExlConfiguration -Path (New-HealthConfig 'real-discover-db') -Root $script:Root
-        $settings | Add-Member -NotePropertyName PathsFile -NotePropertyValue $paths -Force
+        # The settings as the configuration gives them, without a member added by the test: a run gets the same object.
+        $settings = Import-ExlConfiguration -Path $config -Root $script:Root
         $store = Open-ExlStore -Settings $settings
         try {
             & $script:Module { param($st, $s) Import-ExlDirectorySnapshot -Store $st -Settings $s 6>$null } $store $settings

@@ -6045,6 +6045,12 @@ Describe 'Summary box by view' {
         $r['Client access'] | Should -Be @('People', "2,193 requests $script:Dot 44 real user(s)", "100 client session(s) $script:Dot 6 with failures $script:Dot 11 slow")
     }
 
+    It 'gives the same lines for a report on one server' {
+        $r = Get-Summary (New-SummaryReport @{ servers = 1; users = 44 } @{ views = $script:Views } @(, $script:Rows[0])) 'Usage'
+        $r['Servers'] | Should -Be @('Server', "1 in the report $script:Dot 1 really used")
+        $r['Mail flow'][1] | Should -Be '60 messages'
+    }
+
     It 'leaves out a figure or a view that the report does not hold' {
         $none = Get-Summary (New-SummaryReport @{ servers = 2 } @{} @() -WithoutServers) 'Usage'
         @($none.Keys) | Should -Be @('Servers')

@@ -1,15 +1,15 @@
 {
   "name": "ExchangeLogReport",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "visibility": "public",
   "status": "release",
   "runtimeIdentifier": "win-x64",
   "sqliteTools": {
-    "version": "3.54.1",
-    "url": "https://www.sqlite.org/2026/sqlite-tools-win-x64-3540100.zip",
-    "archiveSha256": "fb20997ade5583a5fbf1e36db7bc3c82c9416b3f314f16961e1572aa4e49487d",
-    "archiveSha3_256": "e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987",
-    "executableSha256": "3627c4ce2632949ee6d795c92e0a33f68fb30235f0a55a7719f0636414d8e1d3"
+    "version": "3.55.0",
+    "url": "https://www.sqlite.org/2026/sqlite-tools-win-x64-3550000.zip",
+    "archiveSha256": "dc37d68b0009281e489531dbd76b078161e5d002a08056ec4f79e6e31542ebfe",
+    "archiveSha3_256": "44f171f4e6a60b71f07863c30047862cf0a0d0dc980e9db2c11bb14ed447d890",
+    "executableSha256": "12fcfacba589ec810d824688074c7b5065e0f117378fc5a50a3816a9dc158b18"
   },
   "sqliteLibraries": {
     "directory": "lib/sqlite",
@@ -18,14 +18,14 @@
         "id": "Microsoft.Data.Sqlite.Core",
         "license": "MIT",
         "supplier": "Microsoft",
-        "version": "11.0.0",
-        "url": "https://www.nuget.org/api/v2/package/Microsoft.Data.Sqlite.Core/11.0.0",
-        "packageSha256": "4ce7240fcbb5dbeac2c2784aa39bf1dee334f89d684ec5d37de7aef3544b3dbe",
+        "version": "11.0.1",
+        "url": "https://www.nuget.org/api/v2/package/Microsoft.Data.Sqlite.Core/11.0.1",
+        "packageSha256": "4bfef7526e9dfbd6edca7a762e11de850127aebfee3ba39465694885328767c2",
         "files": [
           {
             "path": "Microsoft.Data.Sqlite.dll",
             "packagePath": "lib/net10.0/Microsoft.Data.Sqlite.dll",
-            "sha256": "18088975944ebf82225e4584991736be68c2b941ec19a748d7dd65df89872a3b"
+            "sha256": "18cd89acaf99e13a66cc73423ce3cf941769f6e71360f761ce2b8ef552b47c6d"
           }
         ]
       },
@@ -78,30 +78,30 @@
         "id": "SQLite",
         "license": "LicenseRef-PublicDomain",
         "supplier": "SQLite",
-        "version": "3.54.1",
-        "sqliteVersion": "3.54.1",
-        "url": "https://www.nuget.org/api/v2/package/SQLite/3.54.1",
-        "packageSha256": "a08ea100e02c7bc6a502905f0dc7630a6af8ce68df5c96d92032e9efb0ec5244",
+        "version": "3.55.0",
+        "sqliteVersion": "3.55.0",
+        "url": "https://www.nuget.org/api/v2/package/SQLite/3.55.0",
+        "packageSha256": "9642674f2a192e383ece726c47a3c104ab926b8034864c300ecdd2ccb201279d",
         "files": [
           {
             "path": "runtimes/win-x64/e_sqlite3.dll",
             "packagePath": "runtimes/win-x64/native/e_sqlite3.dll",
-            "sha256": "922ab7ff7e47ef2694ca5f62adbefcc44c637bf5d082488c286816ed5d06363f"
+            "sha256": "5b003f2bda18edbf84cec3c0a8deb2a1b3b7bd1a045937c77f6e698c8b705bb4"
           },
           {
             "path": "runtimes/win-arm64/e_sqlite3.dll",
             "packagePath": "runtimes/win-arm64/native/e_sqlite3.dll",
-            "sha256": "549b40e3b7cb088ae09a27ede1db9bfba465ca1ebb12573e0c7326de63ae47d3"
+            "sha256": "18d9d96c426b9c4a02636fe3b60798ba8cbed8e39e907aa63eec3d55be311907"
           }
         ]
       }
     ]
   },
   "powerShell": {
-    "version": "7.7.0",
-    "dotNetRuntimeVersion": "11.0.0",
-    "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip",
-    "sha256": "7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f",
+    "version": "7.7.1",
+    "dotNetRuntimeVersion": "11.0.1",
+    "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip",
+    "sha256": "8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48",
     "runtimeConfiguration": {
       "file": "pwsh.runtimeconfig.json",
       "anchor": "\"configProperties\": {",

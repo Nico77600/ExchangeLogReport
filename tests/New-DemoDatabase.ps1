@@ -36,8 +36,8 @@ $config = @"
     Servers = @($($servers -join ','))
     Sources = @{}
     Noise = @{ $($noise -join "`n") }
-    Collection = @{ StaleSourceHours = 0 }
-    Storage = @{ DatabasePath = $(& $quoted $database) }
+    Collection = @{ StaleSourceHours = 0; BackfillDays = 365 }
+    Storage = @{ DatabasePath = $(& $quoted $database); RetentionDays = 3650; DetailRetentionDays = 3650; QueueDetailRetentionDays = 3650; QueueRetentionDays = 3650 }
     Report = @{ OutputPath = $(& $quoted (Join-Path $Destination 'legacy-baseline')); Formats = @('Csv','Html') }
     Logging = @{ Path = $(& $quoted (Join-Path $Destination 'logs')) }
     Mail = @{ Enabled = `$false }

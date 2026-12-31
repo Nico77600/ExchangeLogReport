@@ -144,8 +144,8 @@ Describe 'Explicit copy-only SQLite storage maintenance' {
         $output = Join-Path $work 'audit.json'
         $r = Invoke-Storage @('--storage-audit', '--database', $source, '--output', $output)
         $r.Code | Should -Be 0 -Because $r.Error
-        $r.Json.sqliteVersion | Should -Be '3.54.1'
-        $r.Json.nativeSqliteVersion | Should -Be '3.54.1'
+        $r.Json.sqliteVersion | Should -Be '3.55.0'
+        $r.Json.nativeSqliteVersion | Should -Be '3.55.0'
         $r.Json.dbstatAvailable | Should -BeTrue
         $r.Json.objects.name | Should -Contain 'message_event'
         $r.Json.objects.name | Should -Contain 'ix_msg_flow'
